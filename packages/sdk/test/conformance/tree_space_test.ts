@@ -39,6 +39,8 @@ import path from 'path';
 import { describe, it } from 'vitest';
 import { checksString, parseScript, runScript, setRunEngine } from './runner';
 import { spaceRulesOf } from './flat_rules';
+import { setFlatEventTap } from '@yorkie-js/sdk/src/document/operation/flat_tree_edit_operation';
+import { flatTreeOf } from '@yorkie-js/sdk/src/document/crdt/flat_events';
 import {
   FlatIndexStats,
   setFlatViewCheck,
@@ -55,6 +57,24 @@ describe.runIf(IN && OUT)('tree space', () => {
     }
     const check = !!process.env.SPACE_CHECK;
     setFlatViewCheck(check);
+    // SPACE_EVENTS=<file>: every event computation as jsonl (script id, the
+    // views as trees and the changes), for yorkie to compute its own from
+    const eventsOut = process.env.SPACE_EVENTS;
+    const events: Array<string> = [];
+    let cur = '';
+    if (eventsOut) {
+      setFlatEventTap((before, after, fine, block) => {
+        events.push(
+          JSON.stringify({
+            id: cur,
+            before: flatTreeOf(before),
+            after: flatTreeOf(after),
+            fine,
+            block,
+          }),
+        );
+      });
+    }
     const files: Array<string> = [];
     for (const dir of IN!.split(',')) {
       for (const f of readdirSync(dir)) {
@@ -67,6 +87,7 @@ describe.runIf(IN && OUT)('tree space', () => {
       let rec: Record<string, unknown>;
       try {
         const s = parseScript(readFileSync(f, 'utf8'), path.basename(f));
+        cur = s.id;
         setRunEngine(
           ENGINE === 'flat'
             ? { flat: true, rules: spaceRulesOf(s.id) }
@@ -97,6 +118,10 @@ describe.runIf(IN && OUT)('tree space', () => {
     }
     setRunEngine({ flat: false });
     setFlatViewCheck(false);
+    setFlatEventTap(undefined);
+    if (eventsOut) {
+      writeFileSync(eventsOut, events.join('\n') + '\n');
+    }
     if (check) {
       writeFileSync(`${OUT}.check.json`, JSON.stringify(FlatIndexStats));
     }

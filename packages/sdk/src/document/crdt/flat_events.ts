@@ -656,7 +656,8 @@ function flatViewChangesIn(
 /**
  * `flatViewChanges` compares two views of one tree. The block index keeps
  * the nodes of the blocks a change did not touch, so the views share them:
- * the common blocks at both ends are skipped by identity and only the
+ * the common blocks at both ends are skipped by identity, the ends equal
+ * by value are stripped as the whole comparison strips them, and only the
  * window between them is compared.
  */
 export function flatViewChanges(
@@ -707,17 +708,30 @@ export function flatViewChanges(
     const fine = flatViewChangesIn(schema, x.children, y.children, base + 1);
     if (fine.length) return { fine, block: [] };
   }
-  const bm = viewNodes(bc.slice(p, bc.length - s));
-  const am = viewNodes(ac.slice(p, ac.length - s));
-  const [p2, s2] = window(bm, am);
-  if (p2 === bm.length - s2 && p2 === am.length - s2)
+  // The whole comparison strips the common ends by value, not identity:
+  // an inserted node equal to the node after it is placed after that node.
+  // Strip the same ends, going past the blocks shared by identity where
+  // their neighbours are equal by value. Text at the root is joined across
+  // nodes, so there the whole comparison is used.
+  if (bc.some((n) => n.isText()) || ac.some((n) => n.isText())) {
+    return flatTreeChanges(schema, flatTreeOf(before), flatTreeOf(after));
+  }
+  const same = (x: FlatNode, y: FlatNode) =>
+    x === y || nodeEqual(viewNodes([x])[0], viewNodes([y])[0]);
+  let pv = p;
+  while (pv < bc.length && pv < ac.length && same(bc[pv], ac[pv])) pv++;
+  let sv = 0;
+  while (
+    sv < bc.length - pv &&
+    sv < ac.length - pv &&
+    same(bc[bc.length - 1 - sv], ac[ac.length - 1 - sv])
+  )
+    sv++;
+  if (pv === bc.length - sv && pv === ac.length - sv)
     return { fine: [], block: [] };
-  const from = base + sizeOf(bm.slice(0, p2));
-  const block = replaceEdits(
-    'block',
-    from,
-    from + sizeOf(bm.slice(p2, bm.length - s2)),
-    am.slice(p2, am.length - s2),
-  );
+  for (let i = p; i < pv; i++) base += bc[i].size();
+  const bm = viewNodes(bc.slice(pv, bc.length - sv));
+  const am = viewNodes(ac.slice(pv, ac.length - sv));
+  const block = replaceEdits('block', base, base + sizeOf(bm), am);
   return { fine: diffChildren(schema, bm, am, base), block };
 }

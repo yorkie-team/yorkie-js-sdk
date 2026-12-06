@@ -37,6 +37,7 @@ import {
 } from '@yorkie-js/sdk/src/document/crdt/flat_view';
 import {
   EvNode,
+  FlatTreeChange,
   flatTreeChanges,
   flatTreeOf,
   flatViewChanges,
@@ -88,6 +89,27 @@ export function bookFlatSizeDelta(root: CRDTRoot, tree: CRDTFlatTree): void {
 }
 
 /**
+ * `FlatEventTap` sees the views an operation went between and the changes
+ * computed from them (for tests that compare the events with yorkie's).
+ */
+export type FlatEventTap = (
+  before: FlatView,
+  after: FlatView,
+  fine: Array<FlatTreeChange>,
+  block: Array<FlatTreeChange>,
+) => void;
+
+let flatEventTap: FlatEventTap | undefined;
+
+/**
+ * `setFlatEventTap` sets the tap that sees every event computation
+ * (undefined: none).
+ */
+export function setFlatEventTap(tap: FlatEventTap | undefined): void {
+  flatEventTap = tap;
+}
+
+/**
  * `flatOpInfos` are the events of an operation on a FlatTree: the
  * fine-grained changes from the view before it to the view after it (or the
  * changed blocks replaced), as Tree events. Nothing visible: no event.
@@ -117,6 +139,7 @@ export function flatOpInfos(
       }
     }
   }
+  flatEventTap?.(before, after, fine, block);
   const changes = fine.length ? fine : block;
   if (!changes.length) {
     return [];

@@ -314,6 +314,32 @@ describe('FlatTree', () => {
     });
   });
 
+  it('places an inserted node after its equal neighbours, as yorkie does', () => {
+    const [d1, d2] = newPair({
+      type: 'doc',
+      children: [{ type: 'p', children: [{ type: 'text', value: 'abcd' }] }],
+    });
+    const events: Array<any> = [];
+    d2.subscribe('$.t', (e) => {
+      if (e.type === 'remote-change') events.push(...e.value.operations);
+    });
+    // splits at the end of the text, each putting an empty paragraph
+    // before the empty ones: the whole comparison strips the equal ends by
+    // value and reports each after them
+    for (let i = 0; i < 3; i++) {
+      d1.update((r) => r.t.edit(5, 5, undefined, 1));
+      syncFlat(d1, d2);
+    }
+    expect(d2.getRoot().t.toXML()).toBe(
+      '<doc><p>abcd</p><p></p><p></p><p></p></doc>',
+    );
+    expect(events.map((e) => [e.type, e.from, e.to])).toEqual([
+      ['tree-edit', 6, 6],
+      ['tree-edit', 8, 8],
+      ['tree-edit', 10, 10],
+    ]);
+  });
+
   it('refuses rules that make no view schema', () => {
     expect(
       () =>
