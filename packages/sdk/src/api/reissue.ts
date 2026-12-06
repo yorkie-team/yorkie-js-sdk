@@ -203,7 +203,7 @@ class TicketReissuer {
 
   /**
    * `walkNestedElement` rewrites the tickets inside the encoded value of an
-   * Object, Array or Tree element: the wire carries those as the bytes of a
+   * Object, Array, Tree or FlatTree element: the wire carries those as the bytes of a
    * JSONElement, out of reach of the field walk.
    */
   private walkNestedElement(element: PbJSONElementSimple): void {
@@ -211,6 +211,7 @@ class TicketReissuer {
       case PbValueType.JSON_OBJECT:
       case PbValueType.JSON_ARRAY:
       case PbValueType.TREE:
+      case PbValueType.FLAT_TREE:
         break;
       default:
         return;

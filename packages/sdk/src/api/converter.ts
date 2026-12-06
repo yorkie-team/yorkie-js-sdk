@@ -138,7 +138,42 @@ import {
   TreeRestoreSpanSchema as PbTreeRestoreSpanSchema,
   TreeRestoreSpan as PbTreeRestoreSpan,
   RevisionSummary as PbRevisionSummary,
+  FlatTreeTokens as PbFlatTreeTokens,
+  FlatTreeTokensSchema as PbFlatTreeTokensSchema,
+  FlatTreeTokenSchema as PbFlatTreeTokenSchema,
+  FlatTreeMarker as PbFlatTreeMarker,
+  FlatTreeMarkerSchema as PbFlatTreeMarkerSchema,
+  FlatTreeAnchorSchema as PbFlatTreeAnchorSchema,
+  FlatTreePendingRangeSchema as PbFlatTreePendingRangeSchema,
+  FlatTreeAttrSchema as PbFlatTreeAttrSchema,
+  FlatTreeAttrWrite as PbFlatTreeAttrWrite,
+  FlatTreeAttrWriteSchema as PbFlatTreeAttrWriteSchema,
+  FlatTreeRestoreSpan as PbFlatTreeRestoreSpan,
+  FlatTreeRestoreSpanSchema as PbFlatTreeRestoreSpanSchema,
+  FlatTreeNodeSchema as PbFlatTreeNodeSchema,
+  JSONElement_FlatTree as PbJSONElement_FlatTree,
+  JSONElement_FlatTreeSchema as PbJSONElement_FlatTreeSchema,
+  Operation_FlatTreeEdit as PbOperation_FlatTreeEdit,
+  Operation_FlatTreeEditSchema as PbOperation_FlatTreeEditSchema,
+  Operation_FlatTreeStyle as PbOperation_FlatTreeStyle,
+  Operation_FlatTreeStyleSchema as PbOperation_FlatTreeStyleSchema,
+  TreeNodeRule as PbTreeNodeRule,
+  TreeNodeRuleSchema as PbTreeNodeRuleSchema,
 } from '@yorkie-js/sdk/src/api/yorkie/v1/resources_pb';
+import {
+  CRDTFlatTree,
+  FlatAnchor,
+  FlatAttrWrite,
+  FlatGhost,
+  FlatMarker,
+  FlatRestoreSpan,
+  FlatToken,
+  FlatTokens,
+} from '@yorkie-js/sdk/src/document/crdt/flat_tree';
+import type { FlatTreeRule } from '@yorkie-js/sdk/src/document/crdt/flat_rules';
+import { FlatTreeEditOperation } from '@yorkie-js/sdk/src/document/operation/flat_tree_edit_operation';
+import { FlatTreeStyleOperation } from '@yorkie-js/sdk/src/document/operation/flat_tree_style_operation';
+import type { RestoreMode } from '@yorkie-js/sdk/src/document/operation/edit_operation';
 import { IncreaseOperation } from '@yorkie-js/sdk/src/document/operation/increase_operation';
 import {
   CounterType,
@@ -342,6 +377,13 @@ function toElementSimple(element: CRDTElement): PbJSONElementSimple {
       type: PbValueType.TREE,
       createdAt: toTimeTicket(element.getCreatedAt()),
       value: treeToBytes(element),
+    });
+  }
+  if (element instanceof CRDTFlatTree) {
+    return create(PbJSONElementSimpleSchema, {
+      type: PbValueType.FLAT_TREE,
+      createdAt: toTimeTicket(element.getCreatedAt()),
+      value: flatTreeToBytes(element),
     });
   }
 
@@ -669,6 +711,12 @@ function toOperation(operation: Operation): PbOperation {
     );
     pbOperation.body.case = 'arraySet';
     pbOperation.body.value = pbArraySetOperation;
+  } else if (operation instanceof FlatTreeEditOperation) {
+    pbOperation.body.case = 'flatTreeEdit';
+    pbOperation.body.value = toFlatTreeEdit(operation);
+  } else if (operation instanceof FlatTreeStyleOperation) {
+    pbOperation.body.case = 'flatTreeStyle';
+    pbOperation.body.value = toFlatTreeStyle(operation);
   } else {
     throw new YorkieError(Code.ErrUnimplemented, 'unimplemented operation');
   }
@@ -1022,6 +1070,9 @@ export function toElement(element: CRDTElement): PbJSONElement {
   if (element instanceof CRDTTree) {
     return toTree(element);
   }
+  if (element instanceof CRDTFlatTree) {
+    return toFlatTree(element);
+  }
 
   throw new YorkieError(Code.ErrUnimplemented, `unimplemented element`);
 }
@@ -1295,6 +1346,8 @@ function fromElementSimple(pbElementSimple: PbJSONElementSimple): CRDTElement {
       );
     case PbValueType.TREE:
       return dropSplitLinksInElement(bytesToTree(pbElementSimple.value)!);
+    case PbValueType.FLAT_TREE:
+      return bytesToFlatTree(pbElementSimple.value);
     case PbValueType.NULL:
     case PbValueType.BOOLEAN:
     case PbValueType.INTEGER:
@@ -1785,6 +1838,10 @@ export function fromOperation(pbOperation: PbOperation): Operation | undefined {
       fromElementSimple(pbArraySetOperation!.value!),
       fromTimeTicket(pbArraySetOperation!.executedAt)!,
     );
+  } else if (pbOperation.body.case === 'flatTreeEdit') {
+    return fromFlatTreeEdit(pbOperation.body.value);
+  } else if (pbOperation.body.case === 'flatTreeStyle') {
+    return fromFlatTreeStyle(pbOperation.body.value);
   } else {
     throw new YorkieError(Code.ErrUnimplemented, `unimplemented operation`);
   }
@@ -2039,6 +2096,8 @@ export function fromElement(pbElement: PbJSONElement): CRDTElement {
     return fromCounter(pbElement.body.value!);
   } else if (pbElement.body.case === 'tree') {
     return fromTree(pbElement.body.value!);
+  } else if (pbElement.body.case === 'flatTree') {
+    return fromFlatTree(pbElement.body.value!);
   } else {
     throw new YorkieError(Code.ErrUnimplemented, `unimplemented element`);
   }
@@ -2059,6 +2118,8 @@ function fromSchemaRules(pbRules: Array<PbRule>): Array<Rule> {
         content: tn.content,
         marks: tn.marks,
         group: tn.group,
+        ...(tn.tableRole ? { tableRole: tn.tableRole } : {}),
+        ...(tn.scoped ? { scoped: true } : {}),
       }));
     }
     return rule as Rule;
@@ -2270,6 +2331,619 @@ function uint8ArrayToBase64(bytes: Uint8Array): string {
 function bytesToChangeID(bytes: Uint8Array): ChangeID {
   const pbChangeID = fromBinary(PbChangeIDSchema, bytes);
   return fromChangeID(pbChangeID);
+}
+
+// FlatTree: protobuf conversion of `CRDTFlatTree` and its operations, as
+// yorkie's api/converter/flat_tree.go does. Consecutive characters travel as
+// one string, a run of ghost characters as its length, and a node links its
+// insPrev only to a node written before it.
+
+/**
+ * `invalidFlatTree` is the error a malformed FlatTree payload is refused
+ * with.
+ */
+function invalidFlatTree(why: string): YorkieError {
+  return new YorkieError(Code.ErrInvalidArgument, `flat tree: ${why}`);
+}
+
+/**
+ * `hasFlatGhostChars` tells whether the run holds a character a ghost purge
+ * dropped.
+ */
+function hasFlatGhostChars(value: FlatTokens): boolean {
+  return value.tokens.some((t) => t === FlatGhost);
+}
+
+/**
+ * `toFlatTreeTokens` converts the given model to Protobuf format.
+ */
+function toFlatTreeTokens(value: FlatTokens): PbFlatTreeTokens {
+  // A run of ghost characters tells a ghost by itself: the flag is written
+  // only for a ghost that kept nothing but markers.
+  const pbTokens = create(PbFlatTreeTokensSchema, {
+    ghost: value.ghost && !hasFlatGhostChars(value),
+  });
+  if (value.scope) {
+    pbTokens.scope = toTextNodeID(value.scope);
+  }
+  let chars = '';
+  let ghosts = 0;
+  const flush = () => {
+    if (chars) {
+      pbTokens.tokens.push(
+        create(PbFlatTreeTokenSchema, {
+          body: { case: 'chars', value: chars },
+        }),
+      );
+      chars = '';
+    }
+    if (ghosts) {
+      pbTokens.tokens.push(
+        create(PbFlatTreeTokenSchema, {
+          body: { case: 'ghost', value: ghosts },
+        }),
+      );
+      ghosts = 0;
+    }
+  };
+  for (const t of value.tokens) {
+    if (t === FlatGhost) {
+      if (chars) {
+        flush();
+      }
+      ghosts++;
+      continue;
+    }
+    if (ghosts) {
+      flush();
+    }
+    if (typeof t === 'string') {
+      chars += t;
+      continue;
+    }
+    flush();
+    pbTokens.tokens.push(
+      create(PbFlatTreeTokenSchema, {
+        body: { case: 'marker', value: toFlatTreeMarker(t as FlatMarker) },
+      }),
+    );
+  }
+  flush();
+  return pbTokens;
+}
+
+/**
+ * `toFlatTreeAttrWrites` converts the given model to Protobuf format.
+ */
+function toFlatTreeAttrWrites(
+  writes: Array<FlatAttrWrite>,
+): Array<PbFlatTreeAttrWrite> {
+  return writes.map((w) =>
+    create(PbFlatTreeAttrWriteSchema, {
+      key: w.key,
+      value: w.value,
+      isRemoved: w.removed,
+    }),
+  );
+}
+
+/**
+ * `fromFlatTreeAttrWrites` converts the given Protobuf format to model
+ * format.
+ */
+function fromFlatTreeAttrWrites(
+  pbWrites: Array<PbFlatTreeAttrWrite>,
+): Array<FlatAttrWrite> {
+  return pbWrites
+    .filter((w) => !!w)
+    .map((w) => ({ key: w.key, value: w.value, removed: w.isRemoved }));
+}
+
+/**
+ * `toFlatTreeMarker` converts the given model to Protobuf format.
+ */
+function toFlatTreeMarker(m: FlatMarker): PbFlatTreeMarker {
+  const pbMarker = create(PbFlatTreeMarkerSchema, {
+    type: m.type,
+    colKey: m.colKey,
+    level: m.getLevel(),
+  });
+  if (m.materialized) {
+    pbMarker.materialized = create(PbFlatTreeAnchorSchema, {
+      after: m.materialized.after,
+    });
+    if (m.materialized.id) {
+      pbMarker.materialized.id = toTextNodeID(m.materialized.id);
+    }
+  }
+  if (m.deepenEnd) {
+    pbMarker.deepenEnd = toTextNodeID(m.deepenEnd);
+  }
+  if (m.splitOf) {
+    pbMarker.splitOf = toTextNodeID(m.splitOf);
+  }
+  for (const r of m.pending) {
+    const pbRange = create(PbFlatTreePendingRangeSchema, {
+      ticket: toTimeTicket(r.ticket),
+      writes: toFlatTreeAttrWrites(r.writes),
+    });
+    if (r.last) {
+      pbRange.last = toTextNodeID(r.last);
+    }
+    pbMarker.pendingRanges.push(pbRange);
+  }
+  for (const a of m.attrs) {
+    pbMarker.attrs.push(
+      create(PbFlatTreeAttrSchema, {
+        key: a.key,
+        value: a.value,
+        updatedAt: toTimeTicket(a.updatedAt),
+        isRemoved: a.removed,
+      }),
+    );
+  }
+  return pbMarker;
+}
+
+/**
+ * `fromOptionalTextNodeID` converts an optional id (undefined: none).
+ */
+function fromOptionalTextNodeID(
+  pbID?: PbTextNodeID,
+): RGATreeSplitNodeID | undefined {
+  if (!pbID) {
+    return;
+  }
+  if (!pbID.createdAt) {
+    throw invalidFlatTree('text node id without a ticket');
+  }
+  return fromTextNodeID(pbID);
+}
+
+/**
+ * `fromRequiredTicket` converts a ticket that must be there.
+ */
+function fromRequiredTicket(pb: PbTimeTicket | undefined, field: string) {
+  const ticket = fromTimeTicket(pb);
+  if (!ticket) {
+    throw invalidFlatTree(`${field} missing`);
+  }
+  return ticket;
+}
+
+/**
+ * `fromFlatTreeTokens` converts the given Protobuf format to model format.
+ */
+function fromFlatTreeTokens(pbTokens?: PbFlatTreeTokens): FlatTokens {
+  if (!pbTokens) {
+    throw invalidFlatTree('tokens missing');
+  }
+  const tokens: Array<FlatToken> = [];
+  for (const pbToken of pbTokens.tokens) {
+    const body = pbToken.body;
+    switch (body.case) {
+      case 'chars':
+        for (const ch of body.value) {
+          tokens.push(ch);
+        }
+        break;
+      case 'ghost':
+        for (let i = 0; i < body.value; i++) {
+          tokens.push(FlatGhost);
+        }
+        break;
+      case 'marker':
+        tokens.push(fromFlatTreeMarker(body.value));
+        break;
+      default:
+        throw invalidFlatTree('token body missing');
+    }
+  }
+  const value = new FlatTokens(tokens, fromOptionalTextNodeID(pbTokens.scope));
+  value.ghost = pbTokens.ghost || hasFlatGhostChars(value);
+  return value;
+}
+
+/**
+ * `fromFlatTreeMarker` converts the given Protobuf format to model format.
+ */
+function fromFlatTreeMarker(pbMarker?: PbFlatTreeMarker): FlatMarker {
+  if (!pbMarker) {
+    throw invalidFlatTree('marker missing');
+  }
+  const marker = new FlatMarker(pbMarker.type, pbMarker.level);
+  marker.colKey = pbMarker.colKey;
+  if (pbMarker.materialized) {
+    const id = fromOptionalTextNodeID(pbMarker.materialized.id);
+    // The start of the document has no id and is never after a token.
+    if (!id && pbMarker.materialized.after) {
+      throw invalidFlatTree('materialized after no token');
+    }
+    marker.materialized = new FlatAnchor(id, pbMarker.materialized.after);
+  }
+  if (pbMarker.deepenEnd) {
+    // Only a marker made for a virtual node deepens what it held.
+    if (!marker.materialized) {
+      throw invalidFlatTree('deepen_end on a marker not materialized');
+    }
+    marker.deepenEnd = fromOptionalTextNodeID(pbMarker.deepenEnd);
+  }
+  marker.splitOf = fromOptionalTextNodeID(pbMarker.splitOf);
+  let prev: TimeTicket | undefined;
+  for (const pbRange of pbMarker.pendingRanges) {
+    if (!pbRange) {
+      throw invalidFlatTree('pending range missing');
+    }
+    const ticket = fromRequiredTicket(
+      pbRange.ticket,
+      'flat_tree_pending_range.ticket',
+    );
+    if (prev && !ticket.after(prev)) {
+      throw invalidFlatTree('pending ranges out of ticket order');
+    }
+    prev = ticket;
+    marker.pending.push({
+      ticket,
+      last: fromOptionalTextNodeID(pbRange.last),
+      writes: fromFlatTreeAttrWrites(pbRange.writes),
+    });
+  }
+  for (const pbAttr of pbMarker.attrs) {
+    if (!pbAttr) {
+      throw invalidFlatTree('attribute missing');
+    }
+    marker.attrs.push({
+      key: pbAttr.key,
+      value: pbAttr.value,
+      removed: pbAttr.isRemoved,
+      updatedAt: fromRequiredTicket(
+        pbAttr.updatedAt,
+        'flat_tree_attr.updated_at',
+      ),
+    });
+  }
+  return marker;
+}
+
+/**
+ * `toFlatTreeRestoreSpans` converts the given model to Protobuf format.
+ */
+function toFlatTreeRestoreSpans(
+  spans: Array<FlatRestoreSpan> | undefined,
+): Array<PbFlatTreeRestoreSpan> {
+  return (spans ?? []).map((span) =>
+    create(PbFlatTreeRestoreSpanSchema, {
+      createdAt: toTimeTicket(span.createdAt),
+      start: span.start,
+      end: span.end,
+      value: toFlatTreeTokens(span.value),
+    }),
+  );
+}
+
+/**
+ * `fromFlatTreeRestoreSpans` converts the given Protobuf format to model
+ * format, refusing a span without a ticket or whose range does not cover its
+ * tokens.
+ */
+function fromFlatTreeRestoreSpans(
+  pbSpans: Array<PbFlatTreeRestoreSpan>,
+): Array<FlatRestoreSpan> {
+  return pbSpans.map((pbSpan) => {
+    const malformed = () =>
+      new YorkieError(
+        Code.ErrInvalidArgument,
+        'malformed restore span: missing timestamp or invalid range',
+      );
+    if (!pbSpan) {
+      throw malformed();
+    }
+    const createdAt = fromRequiredTicket(
+      pbSpan.createdAt,
+      'flat_tree_restore_span.created_at',
+    );
+    if (pbSpan.start < 0 || pbSpan.end < pbSpan.start) {
+      throw malformed();
+    }
+    const value = fromFlatTreeTokens(pbSpan.value);
+    if (value.length !== pbSpan.end - pbSpan.start) {
+      throw malformed();
+    }
+    return { createdAt, start: pbSpan.start, end: pbSpan.end, value };
+  });
+}
+
+/**
+ * `toFlatTreeEdit` encodes an edit; the scope of its content travels as
+ * FlatTreeEdit.scope.
+ */
+function toFlatTreeEdit(op: FlatTreeEditOperation): PbOperation_FlatTreeEdit {
+  const pbEdit = create(PbOperation_FlatTreeEditSchema, {
+    parentCreatedAt: toTimeTicket(op.getParentCreatedAt()),
+    from: toTextNodePos(op.getFromPos()),
+    to: toTextNodePos(op.getToPos()),
+    executedAt: toTimeTicket(op.getExecutedAt()),
+  });
+  const content = op.getContent();
+  if (content) {
+    pbEdit.content = toFlatTreeTokens(content);
+    pbEdit.scope = pbEdit.content.scope;
+    pbEdit.content.scope = undefined;
+  }
+  const mode = op.getRestoreMode();
+  if (mode) {
+    pbEdit.restoreSpans = toFlatTreeRestoreSpans(op.getRestoreSpans());
+    pbEdit.retombstoneSpans = toFlatTreeRestoreSpans(op.getRetombstoneSpans());
+    pbEdit.restoreMode =
+      mode === 'retombstone'
+        ? PbRestoreMode.RETOMBSTONE
+        : PbRestoreMode.RESTORE;
+  }
+  return pbEdit;
+}
+
+/**
+ * `fromFlatTreeEdit` converts the given Protobuf format to model format.
+ */
+function fromFlatTreeEdit(
+  pbEdit: PbOperation_FlatTreeEdit,
+): FlatTreeEditOperation {
+  const parentCreatedAt = fromRequiredTicket(
+    pbEdit.parentCreatedAt,
+    'flat_tree_edit.parent_created_at',
+  );
+  if (!pbEdit.from || !pbEdit.to) {
+    throw invalidFlatTree('edit range missing');
+  }
+  const from = fromTextNodePos(pbEdit.from);
+  const to = fromTextNodePos(pbEdit.to);
+  const executedAt = fromRequiredTicket(
+    pbEdit.executedAt,
+    'flat_tree_edit.executed_at',
+  );
+  let content: FlatTokens | undefined;
+  if (pbEdit.content) {
+    content = fromFlatTreeTokens(pbEdit.content);
+    content.scope = fromOptionalTextNodeID(pbEdit.scope);
+  }
+  const restoreSpans = fromFlatTreeRestoreSpans(pbEdit.restoreSpans);
+  const retombstoneSpans = fromFlatTreeRestoreSpans(pbEdit.retombstoneSpans);
+  let mode: RestoreMode | undefined;
+  if (pbEdit.restoreMode === PbRestoreMode.RESTORE) {
+    mode = 'restore';
+  } else if (pbEdit.restoreMode === PbRestoreMode.RETOMBSTONE) {
+    mode = 'retombstone';
+  }
+  if (!mode && (restoreSpans.length || retombstoneSpans.length)) {
+    throw new YorkieError(
+      Code.ErrInvalidArgument,
+      'malformed restore span: restore spans without a restore mode',
+    );
+  }
+  return FlatTreeEditOperation.create(
+    parentCreatedAt,
+    from,
+    to,
+    content,
+    executedAt,
+    mode ? restoreSpans : undefined,
+    mode,
+    mode ? retombstoneSpans : undefined,
+  );
+}
+
+/**
+ * `toFlatTreeStyle` converts the given model to Protobuf format.
+ */
+function toFlatTreeStyle(
+  op: FlatTreeStyleOperation,
+): PbOperation_FlatTreeStyle {
+  const pbStyle = create(PbOperation_FlatTreeStyleSchema, {
+    parentCreatedAt: toTimeTicket(op.getParentCreatedAt()),
+    markerId: toTextNodeID(op.getMarkerID()),
+    writes: toFlatTreeAttrWrites(op.getWrites()),
+    executedAt: toTimeTicket(op.getExecutedAt()),
+  });
+  const last = op.getLast();
+  if (last) {
+    pbStyle.last = toTextNodeID(last);
+  }
+  return pbStyle;
+}
+
+/**
+ * `fromFlatTreeStyle` converts the given Protobuf format to model format.
+ */
+function fromFlatTreeStyle(
+  pbStyle: PbOperation_FlatTreeStyle,
+): FlatTreeStyleOperation {
+  const parentCreatedAt = fromRequiredTicket(
+    pbStyle.parentCreatedAt,
+    'flat_tree_style.parent_created_at',
+  );
+  const markerID = fromOptionalTextNodeID(pbStyle.markerId);
+  if (!markerID) {
+    throw invalidFlatTree('style marker missing');
+  }
+  const executedAt = fromRequiredTicket(
+    pbStyle.executedAt,
+    'flat_tree_style.executed_at',
+  );
+  return FlatTreeStyleOperation.create(
+    parentCreatedAt,
+    markerID,
+    fromFlatTreeAttrWrites(pbStyle.writes),
+    fromOptionalTextNodeID(pbStyle.last),
+    executedAt,
+  );
+}
+
+/**
+ * `toFlatTreeRules` carries the view schema of a FlatTree as TreeNodeRule,
+ * the message of a project schema's rules.
+ */
+function toFlatTreeRules(
+  rules: Array<FlatTreeRule> | undefined,
+): Array<PbTreeNodeRule> {
+  return (rules ?? []).map((r) =>
+    create(PbTreeNodeRuleSchema, {
+      nodeType: r.nodeType,
+      content: r.content,
+      marks: r.marks,
+      group: r.group,
+      tableRole: r.tableRole ?? '',
+      scoped: r.scoped ?? false,
+    }),
+  );
+}
+
+/**
+ * `fromFlatTreeRules` converts the given Protobuf format to model format.
+ */
+function fromFlatTreeRules(
+  pbRules: Array<PbTreeNodeRule>,
+): Array<FlatTreeRule> | undefined {
+  if (!pbRules.length) {
+    return;
+  }
+  return pbRules.map((r) => {
+    const rule: FlatTreeRule = {
+      nodeType: r.nodeType,
+      content: r.content,
+      marks: r.marks,
+      group: r.group,
+    };
+    if (r.tableRole) {
+      rule.tableRole = r.tableRole;
+    }
+    if (r.scoped) {
+      rule.scoped = true;
+    }
+    return rule;
+  });
+}
+
+/**
+ * `toFlatTree` converts the given model to Protobuf format.
+ */
+function toFlatTree(tree: CRDTFlatTree): PbJSONElement {
+  const pbTree = create(PbJSONElement_FlatTreeSchema, {
+    createdAt: toTimeTicket(tree.getCreatedAt()),
+    movedAt: toTimeTicket(tree.getMovedAt()),
+    removedAt: toTimeTicket(tree.getRemovedAt()),
+    rootType: tree.getRootType(),
+    rules: toFlatTreeRules(tree.getRules()),
+  });
+  // insPrev only to a node written before this one: a reader links what it
+  // has already read.
+  const emitted = new Set<string>();
+  for (const node of tree.getRGA()) {
+    const value = node.getValue();
+    if (!value) {
+      continue;
+    }
+    const pbNode = create(PbFlatTreeNodeSchema, {
+      id: toTextNodeID(node.getID()),
+      value: toFlatTreeTokens(value),
+      removedAt: toTimeTicket(node.getRemovedAt()),
+      removalEvents: node.getRemovalEvents().map((t) => toTimeTicket(t)!),
+    });
+    if (node.getInsPrev() && emitted.has(node.getInsPrevID().toIDString())) {
+      pbNode.insPrevId = toTextNodeID(node.getInsPrevID());
+    }
+    emitted.add(node.getID().toIDString());
+    pbTree.nodes.push(pbNode);
+  }
+  return create(PbJSONElementSchema, {
+    body: { case: 'flatTree', value: pbTree },
+  });
+}
+
+/**
+ * `fromFlatTree` converts the given Protobuf format to model format.
+ */
+function fromFlatTree(pbTree: PbJSONElement_FlatTree): CRDTFlatTree {
+  const createdAt = fromRequiredTicket(
+    pbTree.createdAt,
+    'json_flat_tree.created_at',
+  );
+  const rga = new RGATreeSplit<FlatTokens>();
+  const decoded = new Map<string, RGATreeSplitNode<FlatTokens>>();
+  let current = rga.getHead();
+  for (const pbNode of pbTree.nodes) {
+    if (!pbNode) {
+      throw invalidFlatTree('node missing');
+    }
+    const id = fromOptionalTextNodeID(pbNode.id);
+    if (!id) {
+      throw invalidFlatTree('node id missing');
+    }
+    const node = RGATreeSplitNode.create(id, fromFlatTreeTokens(pbNode.value));
+    node.setRemovedAt(fromTimeTicket(pbNode.removedAt));
+    if (pbNode.removalEvents.length) {
+      const events = pbNode.removalEvents.map((e) =>
+        fromRequiredTicket(e, 'flat_tree_node.removal_events'),
+      );
+      // Refused rather than dropped, as Go does.
+      try {
+        node.setRemovalEvents(events);
+      } catch (err) {
+        throw invalidFlatTree(
+          `flat_tree_node.removal_events: ${(err as Error).message}`,
+        );
+      }
+    }
+    current = rga.insertAfter(current, node);
+    if (pbNode.insPrevId) {
+      const insPrevID = fromOptionalTextNodeID(pbNode.insPrevId)!;
+      const insPrev = decoded.get(insPrevID.toIDString());
+      if (
+        !insPrev ||
+        !insPrevID.hasSameCreatedAt(id) ||
+        insPrevID.getOffset() >= id.getOffset()
+      ) {
+        throw invalidFlatTree(
+          'insPrev must name an earlier piece of the same insertion',
+        );
+      }
+      current.setInsPrev(insPrev);
+    }
+    decoded.set(id.toIDString(), current);
+  }
+  const tree = new CRDTFlatTree(rga, createdAt, pbTree.rootType);
+  try {
+    tree.setRules(fromFlatTreeRules(pbTree.rules));
+  } catch (err) {
+    throw new YorkieError(
+      Code.ErrInvalidArgument,
+      `json_flat_tree.rules: ${(err as Error).message}`,
+    );
+  }
+  tree.setMovedAt(fromTimeTicket(pbTree.movedAt));
+  tree.setRemovedAt(fromTimeTicket(pbTree.removedAt));
+  return tree;
+}
+
+/**
+ * `flatTreeToBytes` and `bytesToFlatTree` carry a FlatTree inside
+ * JSONElementSimple (the value of a Set or Add), as `treeToBytes` does.
+ */
+function flatTreeToBytes(tree: CRDTFlatTree): Uint8Array {
+  return toBinary(PbJSONElementSchema, toFlatTree(tree));
+}
+
+/**
+ * `bytesToFlatTree` creates a FlatTree from the given bytes.
+ */
+function bytesToFlatTree(bytes?: Uint8Array): CRDTFlatTree {
+  if (!bytes) {
+    throw new YorkieError(Code.ErrInvalidArgument, 'bytes is empty');
+  }
+  const pbElement = fromBinary(PbJSONElementSchema, bytes);
+  if (pbElement.body.case !== 'flatTree') {
+    throw new YorkieError(Code.ErrUnimplemented, 'unimplemented element');
+  }
+  return fromFlatTree(pbElement.body.value);
 }
 
 /**
