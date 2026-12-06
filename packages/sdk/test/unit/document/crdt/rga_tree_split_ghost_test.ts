@@ -26,6 +26,7 @@ import {
   RGATreeSplitPos,
 } from '@yorkie-js/sdk/src/document/crdt/rga_tree_split';
 import { GCPair } from '@yorkie-js/sdk/src/document/crdt/gc';
+import { CRDTTextValue } from '@yorkie-js/sdk/src/document/crdt/text';
 import { CRDTRoot } from '@yorkie-js/sdk/src/document/crdt/root';
 import { TimeTicket } from '@yorkie-js/sdk/src/document/time/ticket';
 import { VersionVector } from '@yorkie-js/sdk/src/document/time/version_vector';
@@ -231,6 +232,26 @@ describe('RGATreeSplit ghost purge', () => {
     expect(f.text()).toBe('ad');
     expect(kept).toEqual({ data: 0, meta: 0 });
     expect(f.nodes()).not.toContain(node);
+  });
+
+  it('unlinks a value that cannot be a ghost', () => {
+    // With ghost purging on, a value that cannot be a ghost is unlinked as
+    // before: kept in place it would never be collected.
+    const s = RGATreeSplit.create<CRDTTextValue>();
+    s.setGhostPurge(true);
+    const tick = (l: number) => TimeTicket.of(BigInt(l), 0, actorA);
+    s.edit(
+      [s.indexToPos(0), s.indexToPos(0)],
+      tick(1),
+      CRDTTextValue.create('abcd'),
+    );
+    const [, pairs] = s.edit([s.indexToPos(1), s.indexToPos(3)], tick(2));
+    expect(pairs.length).toBe(1);
+    const node = pairs[0].child as RGATreeSplitNode<CRDTTextValue>;
+
+    expect(s.purge(node)).toBeUndefined();
+    expect(s.toString()).toBe('ad');
+    expect(s.findNode(node.getID())).not.toBe(node);
   });
 });
 

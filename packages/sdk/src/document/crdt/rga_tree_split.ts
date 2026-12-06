@@ -2505,7 +2505,11 @@ export class RGATreeSplit<T extends RGATreeSplitValue> implements GCParent {
    * `purge` physically purges the given node from RGATreeSplit.
    */
   public purge(node: RGATreeSplitNode<T>): PurgeResult | void {
-    if (this.ghostPurge) {
+    // A value that cannot be a ghost is unlinked as without ghost purging.
+    const value = node.getValue() as unknown as
+      | Partial<GhostableValue>
+      | undefined;
+    if (this.ghostPurge && typeof value?.toGhost === 'function') {
       return { live: this.purgeToGhost(node) };
     }
     this.unlink(node);
@@ -2519,7 +2523,7 @@ export class RGATreeSplit<T extends RGATreeSplitValue> implements GCParent {
    */
   private purgeToGhost(node: RGATreeSplitNode<T>): DataSize {
     const kept = { data: 0, meta: 0 };
-    (node.getValue() as unknown as Partial<GhostableValue>).toGhost?.();
+    (node.getValue() as unknown as GhostableValue).toGhost();
     addDataSizes(kept, node.getDataSize());
 
     let ghost = node;
