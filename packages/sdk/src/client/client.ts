@@ -2843,6 +2843,15 @@ export class Client {
 
     attachment.changeSyncMode(syncMode);
 
+    // Let a parked document back into the sync loop. A refused push now marks
+    // the attachment on every path, so an explicit `sync(doc)` or a push made
+    // while the document was Manual parks it too — and for those the loop
+    // never ran, so the accepted push that is the only other way out would
+    // never be attempted. Asking for a different mode is the app saying it
+    // wants this document driven again; a document the server still refuses
+    // is parked once more by the first rejection that follows.
+    attachment.clearWriteRejected();
+
     // NOTE(hackerwins): In non-pushpull mode, the client does not receive
     // change events from the server. Therefore, we need to set
     // `changeEventReceived` to true to sync the local and remote changes.
@@ -3867,7 +3876,8 @@ export class Client {
             // resending the same pack cannot change its verdict. Only this
             // attachment is parked; the loop keeps syncing the rest and keeps
             // the channel heartbeats going. An explicit `client.sync(doc)`
-            // after the document is shrunk clears it.
+            // after the document is shrunk clears it, and so does asking for
+            // a different sync mode.
             if (attachment.isWriteRejected()) {
               continue;
             }

@@ -199,6 +199,62 @@ describe('Server rejections that resending cannot fix', () => {
     assert.strictEqual(deactivated, 1, 'DeactivateClient is still sent');
   });
 
+  it('unparks a document parked off the loop when its sync mode changes', async () => {
+    const err = rejection(
+      Code.ErrDocumentSizeExceedsLimit,
+      'document size exceeds limit',
+    );
+    const { client, doc } = await attachedToRejectingServer(err);
+
+    await client.sync(doc).catch(() => {});
+    const attachment = (client as any).attachmentMap.get(doc.getKey());
+    assert.isTrue(attachment.isWriteRejected());
+
+    // The push that was refused was made off the loop, so the accepted push
+    // that is the only other way out would never be attempted: the loop skips
+    // a parked attachment, and nothing here would call `sync(doc)` again.
+    let pushes = 0;
+    (client as any).rpcClient.pushPullChanges = async (req: any) => {
+      pushes++;
+      const pack = converter.fromChangePack(req.changePack);
+      const acked = pack
+        .getChanges()
+        .reduce(
+          (max: number, change: any) =>
+            Math.max(max, change.getID().getClientSeq()),
+          pack.getCheckpoint().getClientSeq(),
+        );
+      return create(PushPullChangesResponseSchema, {
+        changePack: create(ChangePackSchema, {
+          documentKey: doc.getKey(),
+          checkpoint: create(CheckpointSchema, {
+            serverSeq: 0n,
+            clientSeq: acked,
+          }),
+        }),
+      });
+    };
+    // A failed stream creation is handled as an ordinary disconnect and
+    // retried past the end of this test.
+    (client as any).rpcClient.watch = () => {
+      throw new Error('no watch stream in this test');
+    };
+
+    await client.changeSyncMode(doc, SyncMode.Realtime);
+    assert.isFalse(
+      attachment.isWriteRejected(),
+      'the mode switch puts the document back on the loop',
+    );
+
+    (client as any).runSyncLoop();
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    assert.isAbove(pushes, 0, 'the loop carries the document again');
+    assert.isFalse(doc.hasLocalChanges(), 'the pushed change was acked');
+
+    (client as any).deactivating = true;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  });
+
   it('marks the rejection before sync-failed reaches a subscriber', async () => {
     const err = rejection(
       Code.ErrDocumentSizeExceedsLimit,
