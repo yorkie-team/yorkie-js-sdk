@@ -21,7 +21,12 @@
 
 import { createHash } from 'crypto';
 import { Document, Indexable } from '@yorkie-js/sdk/src/document/document';
-import { Tree } from '@yorkie-js/sdk/src/yorkie';
+import { FlatTree, Tree } from '@yorkie-js/sdk/src/yorkie';
+import {
+  CRDTFlatTree,
+  FlatMarker,
+} from '@yorkie-js/sdk/src/document/crdt/flat_tree';
+import type { FlatTreeRule } from '@yorkie-js/sdk/src/document/crdt/flat_rules';
 import {
   CRDTTree,
   CRDTTreeNode,
@@ -40,6 +45,23 @@ import {
 } from '@yorkie-js/sdk/src/document/time/version_vector';
 
 export type GenKind = 'ins' | 'split' | 'del' | 'merge' | 'style';
+
+/**
+ * `RunEngine` is the tree a run builds: a Tree, or a FlatTree (Tree v3)
+ * with the given rules as its view schema (none: no schema). It mirrors
+ * the Go runner's flatEngine and flatRules.
+ */
+export type RunEngine = { flat: boolean; rules?: Array<FlatTreeRule> };
+
+let runEngine: RunEngine = { flat: false };
+
+/**
+ * `setRunEngine` sets the tree the following runs build (the tree space's
+ * SPACE_ENGINE=flat).
+ */
+export function setRunEngine(engine: RunEngine): void {
+  runEngine = engine;
+}
 
 /**
  * `ScriptNode` is a tree node of a script: a text node or an element.
@@ -518,7 +540,7 @@ function toTreeNode(n: ScriptNode): TreeNode {
 /**
  * `treeOp` runs one edit, style or removeStyle op on the tree.
  */
-function treeOp(t: Tree, op: TreeOp) {
+function treeOp(t: Tree | FlatTree, op: TreeOp) {
   if (op.op === 'edit') {
     if (op.contents) {
       t.editBulk(op.from, op.to, op.contents.map(toTreeNode), op.split ?? 0);
@@ -570,7 +592,7 @@ function describeEdit(
   return `edit(${from},${to})`;
 }
 
-type TestDoc = Document<{ t: Tree }>;
+type TestDoc = Document<{ t: Tree | FlatTree }>;
 export type Mode = 'off' | 'minvv';
 type Entry = { author: number; changes?: Array<Change<Indexable>> };
 
@@ -617,6 +639,10 @@ function minVV(rows: Array<VersionVector>): VersionVector {
  * node ids built from their fields.
  */
 export function shapeOf(doc: TestDoc): string {
+  const elem = doc.getRootObject().get('t');
+  if (elem instanceof CRDTFlatTree) {
+    return flatShapeOf(elem);
+  }
   const walk = (node: CRDTTreeNode): string => {
     const createdAt = node.id.getCreatedAt();
     const id = `${createdAt.getLamport()}:${createdAt.getActorID()}:${node.id.getOffset()}`;
@@ -625,6 +651,30 @@ export function shapeOf(doc: TestDoc): string {
     return `${node.type}#${id}${x}[${node.allChildren.map(walk).join(',')}]`;
   };
   return walk((doc.getRootObject().get('t') as unknown as CRDTTree).getRoot());
+}
+
+/**
+ * `flatShapeOf` is the shape of a FlatTree: its live tokens, with the
+ * attributes of a marker in key order (their order is not state).
+ */
+function flatShapeOf(tree: CRDTFlatTree): string {
+  const out: Array<string> = [];
+  for (const node of tree.getRGA()) {
+    const value = node.getValue();
+    if (!value || node.isRemoved()) continue;
+    for (const t of value.tokens) {
+      if (t instanceof FlatMarker) {
+        const attrs = t.attrs
+          .filter((a) => !a.removed)
+          .map((a) => `${a.key}=${a.value}`)
+          .sort();
+        out.push(`<${t.type}:${t.getLevel()}{${attrs.join(',')}}${t.colKey}>`);
+      } else if (typeof t === 'string') {
+        out.push(t);
+      }
+    }
+  }
+  return out.join('');
 }
 
 /**
@@ -1044,7 +1094,9 @@ export class Replay {
     const rootNode = toTreeNode(node) as ElementNode;
     rootNode.children = rootNode.children ?? [];
     this.docs[0].update((root) => {
-      root.t = new Tree(rootNode);
+      root.t = runEngine.flat
+        ? new FlatTree(rootNode, { rules: runEngine.rules })
+        : new Tree(rootNode);
     });
     const initChanges = hop(this.docs[0].createChangePack()).getChanges();
     const ack = (seq: number, changes: Array<Change<Indexable>>) =>
