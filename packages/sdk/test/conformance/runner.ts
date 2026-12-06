@@ -29,6 +29,8 @@ import {
   TreeNode,
 } from '@yorkie-js/sdk/src/document/crdt/tree';
 import { converter } from '@yorkie-js/sdk/src/api/converter';
+import { NearDos, nearStep } from './near';
+import { pickStep } from './pick';
 import { Change } from '@yorkie-js/sdk/src/document/change/change';
 import { ChangePack } from '@yorkie-js/sdk/src/document/change/change_pack';
 import { Checkpoint } from '@yorkie-js/sdk/src/document/change/checkpoint';
@@ -82,6 +84,17 @@ export type Step =
   | { r: number; op: 'undo' | 'redo' | 'pull' | 'sync' | 'snapshot' }
   | { op: 'exchange'; orders?: Array<Array<number>> }
   | { op: 'expect'; xml: Array<string>; label?: string }
+  // edits next to a marker found in the replica's view (Go's near.go)
+  | {
+      r: number;
+      op: 'near';
+      find: string;
+      do: string;
+      text?: string;
+      attrs?: Record<string, string>;
+    }
+  // one edit the view offers, taken by the seed (Go's pick.go)
+  | { r: number; op: 'pick'; seed: number }
   | {
       r: number;
       op: 'gen';
@@ -147,9 +160,11 @@ const OpFields: Record<string, Record<string, boolean>> = {
   snapshot: {},
   expect: { xml: true, label: false },
   gen: { k: true, f: true, g: true, h: true, v: true },
+  near: { find: true, do: true, text: false, attrs: false },
+  pick: { seed: true },
 };
 // The ops and fields format v1 does not have.
-const V2Ops = new Set(['update', 'exchange', 'expect']);
+const V2Ops = new Set(['update', 'exchange', 'expect', 'near', 'pick']);
 const V2Fields = new Set(['contents']);
 // Ops that take no `r`, and the ops an `update` may hold.
 const Replicaless = new Set(['exchange', 'expect']);
@@ -336,6 +351,31 @@ function checkStep(st: unknown, s: Script, nested = false): string | undefined {
     }
     for (let j = 0; j < xml.length; j++) {
       if (typeof xml[j] !== 'string') return `xml[${j}] is not a string`;
+    }
+  }
+  if (op === 'near') {
+    if (typeof st.do !== 'string' || !NearDos.has(st.do)) {
+      return `unknown near action "${st.do}"`;
+    }
+    if (typeof st.find !== 'string' || [...st.find].length !== 1) {
+      return 'find must be one rune';
+    }
+    if (hasOwn(st, 'attrs')) {
+      const attrs = st.attrs;
+      if (!isObject(attrs)) return 'attrs is not an object';
+      for (const k of Object.keys(attrs)) {
+        if (typeof attrs[k] !== 'string') return `attrs.${k} is not a string`;
+      }
+    }
+  }
+  if (op === 'pick') {
+    const seed = st.seed;
+    if (
+      !Number.isInteger(seed) ||
+      (seed as number) < 0 ||
+      (seed as number) > 0xffffffff
+    ) {
+      return `seed ${seed} is not a uint32`;
     }
   }
   if (op === 'style') {
@@ -934,6 +974,20 @@ export class Replay {
         });
       case 'gen':
         return this.local(s.r, (doc) => resolveGen(doc, s));
+      case 'near':
+        return this.local(s.r, (doc) => {
+          const op = nearStep(xmlOf(doc), s);
+          if (!op) return '';
+          doc.update((root) => treeOp(root.t, op));
+          return `near(${s.find}).${describeOp(op)}`;
+        });
+      case 'pick':
+        return this.local(s.r, (doc) => {
+          const op = pickStep(xmlOf(doc), s);
+          if (!op) return '';
+          doc.update((root) => treeOp(root.t, op));
+          return `pick(${s.seed}).${describeOp(op)}`;
+        });
       case 'pull': {
         const idx = this.pull(s.r);
         this.lines.push(idx < 0 ? `pull ${d} -` : `pull ${d} <- #${idx}`);
