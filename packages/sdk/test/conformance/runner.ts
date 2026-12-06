@@ -48,7 +48,15 @@ import {
   VersionVector,
 } from '@yorkie-js/sdk/src/document/time/version_vector';
 
-export type GenKind = 'ins' | 'split' | 'del' | 'merge' | 'style';
+export type GenKind = 'ins' | 'split' | 'del' | 'merge' | 'style' | SpanGenKind;
+
+/**
+ * `SpanGenKind` is a generator kind of the span families (Go's
+ * generator_span.go). It resolves on the text slots of spans,
+ * `<doc><p><span>…</span>…</p>…</doc>`, so a script that carries one starts
+ * from a tree init.
+ */
+export type SpanGenKind = 'sins' | 'ssplit' | 'senter' | 'senter11' | 'sdel';
 
 /**
  * `RunEngine` is the tree a run builds: a Tree, or a FlatTree (Tree v3)
@@ -231,7 +239,15 @@ const DeliveryOps: Record<string, string> = {
   sync: 'log',
   exchange: 'exchange',
 };
-const GenKinds = new Set(['ins', 'split', 'del', 'merge', 'style']);
+const SpanGenKinds = new Set(['sins', 'ssplit', 'senter', 'senter11', 'sdel']);
+const GenKinds = new Set([
+  'ins',
+  'split',
+  'del',
+  'merge',
+  'style',
+  ...SpanGenKinds,
+]);
 const SDKs = new Set(['go', 'js']);
 
 /**
@@ -351,8 +367,13 @@ function checkStep(st: unknown, s: Script, nested = false): string | undefined {
   if (hasOwn(DeliveryOps, op) && DeliveryOps[op] !== s.delivery) {
     return `op "${op}" is not valid with delivery "${s.delivery}"`;
   }
-  if (op === 'gen' && isObject(s.init)) {
-    return `op "${op}" needs a string init`;
+  if (op === 'gen') {
+    const span = SpanGenKinds.has(st.k as string);
+    if (span && !isObject(s.init)) {
+      return `gen kind "${st.k}" needs a tree init`;
+    } else if (!span && isObject(s.init)) {
+      return `op "${op}" needs a string init`;
+    }
   }
   const allowed = OpFields[op];
   for (const k of Object.keys(st)) {
@@ -1240,6 +1261,7 @@ export class Replay {
  * returns its description, or '' when there is no candidate.
  */
 function resolveGen(doc: TestDoc, s: Extract<Step, { op: 'gen' }>): string {
+  if (SpanGenKinds.has(s.k)) return resolveSpanGen(doc, s);
   const ps = paras(doc);
   if (s.k === 'ins' || s.k === 'split') {
     const slots: Array<number> = [];
@@ -1289,6 +1311,75 @@ function resolveGen(doc: TestDoc, s: Extract<Step, { op: 'gen' }>): string {
     return `style(${base},${to},${key}=${s.v})`;
   }
   throw new Error(`unknown gen kind: ${s.k}`);
+}
+
+/**
+ * `spanSlots` lists every text slot of every live span of `doc` in document
+ * order, as `[index, offset in the span's text, length of that text]`, the
+ * Go runner's spanSlots. A span's text is the concatenation of its text
+ * children; lengths are UTF-16 code units.
+ */
+function spanSlots(doc: TestDoc): Array<[number, number, number]> {
+  type Node = { type: string; value?: string; children?: Array<Node> };
+  const root = JSON.parse(doc.getRoot().t.toJSON()) as Node;
+  const out: Array<[number, number, number]> = [];
+  let idx = 0;
+  for (const p of root.children ?? []) {
+    idx++; // <p>
+    for (const sp of p.children ?? []) {
+      if (sp.type === 'text') {
+        idx += sp.value!.length;
+        continue;
+      }
+      idx++; // <span>
+      let size = 0;
+      for (const c of sp.children ?? []) {
+        if (c.type === 'text') size += c.value!.length;
+      }
+      for (let k = 0; k <= size; k++) out.push([idx + k, k, size]);
+      idx += size + 1; // text, </span>
+    }
+    idx++; // </p>
+  }
+  return out;
+}
+
+/**
+ * `resolveSpanGen` resolves a span generator event on `doc` as the Go
+ * runner's genSpan does: `sins` inserts text, `ssplit` splits the span,
+ * `senter` splits the span and its paragraph in one edit (level 2),
+ * `senter11` does the same in two edits of one update (the span, then the
+ * paragraph between the two halves), `sdel` deletes inside the span. It
+ * returns '' when there is no candidate.
+ */
+function resolveSpanGen(doc: TestDoc, s: Extract<Step, { op: 'gen' }>): string {
+  const slots = spanSlots(doc);
+  if (!slots.length) return '';
+  const [idx, inner, size] = slots[Math.floor(s.f * slots.length)];
+  switch (s.k) {
+    case 'sins':
+      doc.update((r) => r.t.edit(idx, idx, { type: 'text', value: s.v }));
+      return describeEdit(idx, idx, s.v);
+    case 'ssplit':
+      doc.update((r) => r.t.edit(idx, idx, undefined, 1));
+      return describeEdit(idx, idx, '', 1);
+    case 'senter':
+      doc.update((r) => r.t.edit(idx, idx, undefined, 2));
+      return describeEdit(idx, idx, '', 2);
+    case 'senter11':
+      doc.update((r) => {
+        r.t.edit(idx, idx, undefined, 1);
+        r.t.edit(idx + 1, idx + 1, undefined, 1);
+      });
+      return `update[${describeEdit(idx, idx, '', 1)};${describeEdit(idx + 1, idx + 1, '', 1)}]`;
+    case 'sdel': {
+      if (inner >= size) return '';
+      const len = 1 + Math.floor(s.g * Math.min(2, size - inner));
+      doc.update((r) => r.t.edit(idx, idx + len));
+      return describeEdit(idx, idx + len);
+    }
+  }
+  throw new Error(`unknown span gen kind: ${s.k}`);
 }
 
 /**
