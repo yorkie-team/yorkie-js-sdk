@@ -25,8 +25,10 @@ import {
 import {
   CRDTFlatTree,
   FlatAnchor,
+  FlatGhost,
   FlatMarker,
   FlatToken,
+  FlatTokens,
 } from '@yorkie-js/sdk/src/document/crdt/flat_tree';
 import {
   FlatSchema,
@@ -236,6 +238,65 @@ describe('CRDTFlatTree', () => {
 
     tree.restore(spans, tick(3), from);
     expect(tree.toXML()).toBe('<root><p>abc</p></root>');
+  });
+
+  describe('refuses a restore it cannot refill', () => {
+    // A restore span whose value has no character where a ghost lost one
+    // would leave a live run holding a ghost: invisible, never collected and
+    // encoded differently. It is refused before anything changes.
+    const setup = () => {
+      const tree = CRDTFlatTree.create(tick(1), flatParas('abcd'), 'root');
+      const head = RGATreeSplitNodeID.of(tick(1), 0);
+      const from = RGATreeSplitPos.of(head, 3);
+      const to = RGATreeSplitPos.of(head, 5);
+      const [pairs, , spans] = tree.edit([from, to], undefined, tick(2));
+      for (const pair of pairs) {
+        pair.parent.purge(pair.child);
+      }
+      return { tree, from, spans };
+    };
+    const cases: Record<string, Array<FlatToken>> = {
+      'a marker where a character was': [new FlatMarker('p', 1), 'c'],
+      'a ghost where a character was': ['b', FlatGhost],
+      'fewer tokens than the span': ['b'],
+    };
+    for (const [name, value] of Object.entries(cases)) {
+      it(name, () => {
+        const { tree, from, spans } = setup();
+        const xml = tree.toXML();
+        const nodes = tree.toTestString();
+        const size = tree.getDataSize();
+        const bad = [{ ...spans[0], value: new FlatTokens(value) }];
+        expect(() => tree.validateRestore(bad)).toThrow(
+          'invalid restore span value',
+        );
+        expect(() => tree.restore(bad, tick(3), from)).toThrow(
+          'invalid restore span value',
+        );
+        expect(tree.toXML()).toBe(xml);
+        expect(tree.toTestString()).toBe(nodes);
+        expect(tree.getDataSize()).toEqual(size);
+
+        tree.restore(spans, tick(4), from);
+        expect(tree.toXML()).toBe('<root><p>abcd</p></root>');
+      });
+    }
+  });
+
+  it('refills a ghost only when no character is missing', () => {
+    const ghost = new FlatTokens([FlatGhost, FlatGhost]);
+    ghost.ghost = true;
+    const source = new FlatTokens(['a', new FlatMarker('p', 1)]);
+    expect(ghost.canRefill(source, 0)).toBe(false);
+    expect(() => ghost.refill(source, 0)).toThrow();
+    expect(ghost.ghost).toBe(true);
+    expect(ghost.tokens).toEqual([FlatGhost, FlatGhost]);
+
+    const full = new FlatTokens(['x', 'b', 'c']);
+    expect(ghost.canRefill(full, 1)).toBe(true);
+    ghost.refill(full, 1);
+    expect(ghost.ghost).toBe(false);
+    expect(ghost.toString()).toBe('bc');
   });
 
   it('keeps a range write pending until GC purges it', () => {

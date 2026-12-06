@@ -30,6 +30,7 @@ import {
   TimeTicketSize,
 } from '@yorkie-js/sdk/src/document/time/ticket';
 import { VersionVector } from '@yorkie-js/sdk/src/document/time/version_vector';
+import { Code, YorkieError } from '@yorkie-js/sdk/src/util/error';
 import { CRDTElement } from '@yorkie-js/sdk/src/document/crdt/element';
 import {
   RGATreeSplit,
@@ -490,18 +491,48 @@ export class FlatTokens {
   }
 
   /**
+   * `canRefill` tells whether a restore span value starting `offset` tokens
+   * before this run gives a character for every ghost of the run it covers.
+   */
+  public canRefill(from: unknown, offset: number): boolean {
+    const source = (from as FlatTokens).tokens;
+    for (let i = 0; i < this.tokens.length; i++) {
+      if (
+        this.tokens[i] !== FlatGhost ||
+        offset + i < 0 ||
+        offset + i >= source.length
+      ) {
+        continue;
+      }
+      if (typeof source[offset + i] !== 'string') {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
    * `refill` puts back the characters of a ghost from a restore span value,
-   * `offset` being where this run starts in it.
+   * `offset` being where this run starts in it. The run stops being a ghost
+   * only when no ghost character is left, so a value that misses one throws,
+   * and the run is left as it was.
    */
   public refill(from: unknown, offset: number): void {
     const source = (from as FlatTokens).tokens;
     for (let i = 0; i < this.tokens.length; i++) {
-      if (this.tokens[i] !== FlatGhost || offset + i >= source.length) {
-        continue;
+      if (
+        this.tokens[i] === FlatGhost &&
+        typeof source[offset + i] !== 'string'
+      ) {
+        throw new YorkieError(
+          Code.ErrInvalidArgument,
+          `refill a ghost: the span has no character at ${offset + i}`,
+        );
       }
-      const s = source[offset + i];
-      if (typeof s === 'string') {
-        this.tokens[i] = s;
+    }
+    for (let i = 0; i < this.tokens.length; i++) {
+      if (this.tokens[i] === FlatGhost) {
+        this.tokens[i] = source[offset + i];
       }
     }
     this.ghost = false;
@@ -864,15 +895,35 @@ export class CRDTFlatTree extends CRDTElement {
   }
 
   /**
+   * `validateRestore` checks that `restore` can revive every span, so an
+   * undo that re-removes some runs and revives others can be refused before
+   * it changes anything (see `RGATreeSplit.validateRestore`).
+   */
+  public validateRestore(spans: Array<FlatRestoreSpan>): void {
+    this.rga.validateRestore(spans);
+  }
+
+  /**
    * `restore` revives the spans under their original identities (undo).
+   * Spans that cannot be restored are refused before anything changes.
    */
   public restore(
     spans: Array<FlatRestoreSpan>,
     executedAt: TimeTicket,
     fallbackAnchor?: RGATreeSplitPos,
   ) {
+    // refused before anything changes
+    this.validateRestore(spans);
     this.version++;
-    const result = this.rga.restore(spans, executedAt, fallbackAnchor);
+    let result;
+    try {
+      result = this.rga.restore(spans, executedAt, fallbackAnchor);
+    } catch (err) {
+      // Past the check only a broken invariant throws, with some spans
+      // restored: the view is rebuilt whole.
+      this.flatDirtyAll = true;
+      throw err;
+    }
     for (const node of result[1]) {
       this.noteDeepening(node.getValue());
     }

@@ -408,6 +408,12 @@ export class FlatTreeEditOperation extends Operation {
       (isRetombstone ? this.restoreSpans : this.retombstoneSpans) ?? [];
     const total: DataSize = { data: 0, meta: 0 };
 
+    // Refused before the re-removal, so a restore that cannot be done leaves
+    // the tree as it was.
+    if (toRestore.length) {
+      tree.validateRestore(toRestore);
+    }
+
     // The reverse names only the pieces the removal was recorded on, as
     // `CRDTFlatTree.edit` does: naming it on a piece someone else removed
     // would cancel a removal that piece never had.

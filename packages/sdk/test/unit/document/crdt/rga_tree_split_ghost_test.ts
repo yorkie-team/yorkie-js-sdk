@@ -82,6 +82,11 @@ class GhostValue implements GhostableValue {
     this.ghost = true;
   }
 
+  /** `canRefill` is always true: the tests give whole spans. */
+  public canRefill(): boolean {
+    return true;
+  }
+
   /** `refill` gets the characters back from a removed span. */
   public refill(from: unknown, offset: number): void {
     this.s = String(from).substring(offset, offset + this.n);

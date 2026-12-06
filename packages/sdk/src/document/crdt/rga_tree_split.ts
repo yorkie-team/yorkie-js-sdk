@@ -54,6 +54,12 @@ export interface ValueChange<T> {
  */
 export interface GhostableValue {
   toGhost(): void;
+  /**
+   * `canRefill` tells whether `refill` can put back every ghost character of
+   * the value that a restore span value starting `offset` tokens before it
+   * covers; `refill` puts them back, and throws when one is missing.
+   */
+  canRefill(from: unknown, offset: number): boolean;
   refill(from: unknown, offset: number): void;
   /**
    * `isGhost` tells whether a ghost purge has stripped this value. A ghost is
@@ -1288,6 +1294,47 @@ export class RGATreeSplit<T extends RGATreeSplitValue> implements GCParent {
   }
 
   /**
+   * `validateRestore` checks that `restore` can revive every span: the value
+   * of a span holds as many tokens as the span and gives a character for
+   * every ghost character it covers (see `GhostableValue.canRefill`). It
+   * throws before anything changes otherwise.
+   */
+  public validateRestore(spans: Array<RestoreSpan<T>>): void {
+    for (const span of spans) {
+      if (
+        span.start < 0 ||
+        span.end < span.start ||
+        span.value.length !== span.end - span.start
+      ) {
+        throw new YorkieError(
+          Code.ErrInvalidArgument,
+          `invalid restore span value: [${span.start}, ${span.end}) holds ${span.value.length} tokens`,
+        );
+      }
+      for (const piece of this.findPiecesOverlapping(
+        span.createdAt,
+        span.start,
+        span.end,
+      )) {
+        const g = piece.getValue() as unknown as
+          | Partial<GhostableValue>
+          | undefined;
+        if (!g?.isGhost?.()) {
+          continue;
+        }
+        if (
+          !g.canRefill?.(span.value, piece.getID().getOffset() - span.start)
+        ) {
+          throw new YorkieError(
+            Code.ErrInvalidArgument,
+            `invalid restore span value: [${span.start}, ${span.end}) misses a character of a ghost`,
+          );
+        }
+      }
+    }
+  }
+
+  /**
    * `restore` re-establishes the characters described by `spans` under
    * their ORIGINAL identities. For each span, per overlapping region:
    *   - live piece exists       → skip (idempotent; another undo restored it)
@@ -1326,6 +1373,9 @@ export class RGATreeSplit<T extends RGATreeSplitValue> implements GCParent {
     DataSize,
     Array<GCPair>,
   ] {
+    // Checked before anything changes, so a span that cannot be restored
+    // leaves the tree as it was.
+    this.validateRestore(spans);
     const untombstoned: Array<RGATreeSplitNode<T>> = [];
     const recreated: Array<RGATreeSplitNode<T>> = [];
     const liveDiff = { data: 0, meta: 0 };
@@ -1385,9 +1435,12 @@ export class RGATreeSplit<T extends RGATreeSplitValue> implements GCParent {
             if (live) {
               // A ghost gets its content back from the span (content never
               // changes, so the span's copy is the content).
-              (
-                target.getValue() as unknown as Partial<GhostableValue>
-              ).refill?.(span.value, target.getID().getOffset() - span.start);
+              if (ghostSize) {
+                (target.getValue() as unknown as GhostableValue).refill(
+                  span.value,
+                  target.getID().getOffset() - span.start,
+                );
+              }
               // Repair splay weights on the path to root (length 0 → len).
               this.treeByIndex.splayNode(target);
               if (ghostSize) {
