@@ -92,6 +92,12 @@ export type TreeNodeRule = {
   content?: string;
   marks?: string;
   group?: string;
+  /**
+   * `tableRole` ("table", "row" or "cell") and `scoped` are read by the view
+   * schema of a FlatTree; the project schema validator ignores them.
+   */
+  tableRole?: string;
+  scoped?: boolean;
 };
 
 export type YorkieTypeRule = {

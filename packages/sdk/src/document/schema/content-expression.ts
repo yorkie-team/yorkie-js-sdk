@@ -68,7 +68,8 @@ function tokenize(expr: string): Array<Token> {
       i++;
     } else {
       let name = '';
-      while (i < expr.length && /[a-zA-Z0-9_]/.test(expr[i])) {
+      // A name may hold '-' ("inline-text"), as Go's contentexpr takes it.
+      while (i < expr.length && /[a-zA-Z0-9_-]/.test(expr[i])) {
         name += expr[i];
         i++;
       }
@@ -300,4 +301,96 @@ export function matchContentExpression(
     valid: false,
     error: `Unexpected child at position ${Math.max(...positions)}`,
   };
+}
+
+/**
+ * `appendNew` appends the items not in `out` yet.
+ */
+function appendNew(out: Array<string>, items: Array<string>): Array<string> {
+  for (const s of items) {
+    if (!out.includes(s)) {
+      out.push(s);
+    }
+  }
+  return out;
+}
+
+/**
+ * `contentExprNames` returns the node types the expression names anywhere,
+ * groups resolved, in expression order and without repeats (Go's
+ * contentexpr `Expr.Names`).
+ */
+export function contentExprNames(
+  expr: ContentExpr,
+  resolver: (name: string) => Array<string>,
+): Array<string> {
+  const out: Array<string> = [];
+  const walk = (e: ContentExpr) => {
+    if (e.type === 'node') {
+      appendNew(out, resolver(e.nodeType!));
+      return;
+    }
+    for (const c of e.children ?? []) {
+      walk(c);
+    }
+  };
+  walk(expr);
+  return out;
+}
+
+/**
+ * `contentExprNullable` tells whether the expression matches no children:
+ * its start state is accepting (Go's contentexpr `Expr.Nullable`).
+ */
+export function contentExprNullable(expr: ContentExpr): boolean {
+  switch (expr.type) {
+    case 'node':
+      return false;
+    case 'sequence':
+      return (expr.children ?? []).every((c) => contentExprNullable(c));
+    case 'alternative':
+      return (expr.children ?? []).some((c) => contentExprNullable(c));
+    case 'repeat':
+      return (expr.min ?? 0) === 0 || contentExprNullable(expr.children![0]);
+  }
+  return false;
+}
+
+/**
+ * `contentExprFirst` returns the node types that can come first, groups
+ * resolved, in expression order and without repeats: the edges of the start
+ * state of ProseMirror's ContentMatch, in their order (Go's contentexpr
+ * `Expr.First`).
+ */
+export function contentExprFirst(
+  expr: ContentExpr,
+  resolver: (name: string) => Array<string>,
+): Array<string> {
+  switch (expr.type) {
+    case 'node':
+      return appendNew([], resolver(expr.nodeType!));
+    case 'sequence': {
+      const out: Array<string> = [];
+      for (const c of expr.children ?? []) {
+        appendNew(out, contentExprFirst(c, resolver));
+        if (!contentExprNullable(c)) {
+          break;
+        }
+      }
+      return out;
+    }
+    case 'alternative': {
+      const out: Array<string> = [];
+      for (const c of expr.children ?? []) {
+        appendNew(out, contentExprFirst(c, resolver));
+      }
+      return out;
+    }
+    case 'repeat':
+      if (expr.max === 0) {
+        return [];
+      }
+      return contentExprFirst(expr.children![0], resolver);
+  }
+  return [];
 }
