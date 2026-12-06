@@ -59,6 +59,7 @@ import type {
 } from '@yorkie-js/sdk/src/document/crdt/tree';
 import { addDataSizes, DataSize } from '@yorkie-js/sdk/src/util/resource';
 import { Code, YorkieError } from '@yorkie-js/sdk/src/util/error';
+import { logger } from '@yorkie-js/sdk/src/util/logger';
 
 /**
  * `findFlatTree` returns the FlatTree created at the given time.
@@ -139,14 +140,36 @@ export function flatOpInfos(
   // The operation has already run: an event that cannot be located must
   // not undo that, or a replica would apply half a pack. Fine changes that
   // cannot be located give way to the block fallback, and should that not
-  // be located either, the events go out without paths.
+  // be located either, to one replacement of the whole content, which a
+  // binding applies right where empty paths would read as the start.
   let paths = flatChangePaths(before, changes);
   if (!paths && changes !== block && block.length) {
     changes = block;
     paths = flatChangePaths(before, changes);
   }
-  const located: Array<[Array<number>, Array<number>]> =
-    paths ?? changes.map(() => [[], []]);
+  if (!paths) {
+    logger.warn(
+      '[FlatTree] the events of an operation could not be located; ' +
+        'sending one replacement of the whole content instead',
+    );
+    const whole = flatTreeOf(before);
+    const end = before.len();
+    changes = [
+      {
+        kind: 'replace',
+        from: 0,
+        to: end,
+        value: flatTreeOf(after).children ?? [],
+      },
+    ];
+    paths = [
+      [
+        evIndexToPath(whole, 0) ?? [0],
+        evIndexToPath(whole, end) ?? [whole.children?.length ?? 0],
+      ],
+    ];
+  }
+  const located = paths;
   const path = root.createPath(tree.getCreatedAt());
   // events carry attribute values as the user wrote them (as Tree does);
   // the views keep the stored strings

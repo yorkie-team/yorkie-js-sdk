@@ -23,6 +23,7 @@ import { maxVectorOf } from '@yorkie-js/sdk/test/helper/helper';
 import type { TreeChange } from '@yorkie-js/sdk/src/document/crdt/tree';
 import { converter } from '@yorkie-js/sdk/src/api/converter';
 import { CRDTFlatTree } from '@yorkie-js/sdk/src/document/crdt/flat_tree';
+import { logger } from '@yorkie-js/sdk/src/util/logger';
 import { FlatView } from '@yorkie-js/sdk/src/document/crdt/flat_view';
 
 const A1 = '000000000000000000000001';
@@ -227,17 +228,40 @@ describe('FlatTree', () => {
       .mockImplementation(() => {
         throw new Error('no path');
       });
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+    let warned = 0;
     try {
       syncFlat(d1, d2);
     } finally {
+      warned = warn.mock.calls.length;
       spy.mockRestore();
+      warn.mockRestore();
     }
     expect(d2.getRoot().t.toXML()).toBe(d1.getRoot().t.toXML());
+    // Each goes out as one replacement of the whole content, which a binding
+    // applies right; empty paths would read as the start of the document.
+    expect(warned).toBeGreaterThan(0);
+    const p = (text: string) => ({
+      type: 'p',
+      children: text ? [{ type: 'text', value: text }] : [],
+    });
     expect(events.length).toBe(2);
-    for (const e of events) {
-      expect(e.fromPath).toEqual([]);
-      expect(e.toPath).toEqual([]);
-    }
+    expect(events[0]).toMatchObject({
+      type: 'tree-edit',
+      from: 0,
+      to: 4,
+      fromPath: [0],
+      toPath: [1],
+      value: [p('X')],
+    });
+    expect(events[1]).toMatchObject({
+      type: 'tree-edit',
+      from: 0,
+      to: 3,
+      fromPath: [0],
+      toPath: [1],
+      value: [p(''), p('X')],
+    });
   });
 
   it('lives beside a Tree in one document', () => {
