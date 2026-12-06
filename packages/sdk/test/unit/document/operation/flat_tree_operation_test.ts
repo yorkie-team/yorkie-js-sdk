@@ -1,0 +1,214 @@
+/*
+ * Copyright 2026 The Yorkie Authors. All rights reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// A port of yorkie's pkg/document/operations/flat_tree_test.go.
+
+import { describe, it, expect } from 'vitest';
+import {
+  InitialTimeTicket,
+  TimeTicket,
+} from '@yorkie-js/sdk/src/document/time/ticket';
+import { VersionVector } from '@yorkie-js/sdk/src/document/time/version_vector';
+import {
+  RGATreeSplitNodeID,
+  RGATreeSplitPos,
+} from '@yorkie-js/sdk/src/document/crdt/rga_tree_split';
+import {
+  CRDTFlatTree,
+  FlatMarker,
+  FlatRestoreSpan,
+  FlatToken,
+  FlatTokens,
+} from '@yorkie-js/sdk/src/document/crdt/flat_tree';
+import { FlatTextType } from '@yorkie-js/sdk/src/document/crdt/flat_rules';
+import { CRDTObject } from '@yorkie-js/sdk/src/document/crdt/object';
+import { CRDTRoot } from '@yorkie-js/sdk/src/document/crdt/root';
+import { OpSource } from '@yorkie-js/sdk/src/document/operation/operation';
+import { FlatTreeEditOperation } from '@yorkie-js/sdk/src/document/operation/flat_tree_edit_operation';
+import { FlatTreeStyleOperation } from '@yorkie-js/sdk/src/document/operation/flat_tree_style_operation';
+import { Code, YorkieError } from '@yorkie-js/sdk/src/util/error';
+import type { DocSize } from '@yorkie-js/sdk/src/util/resource';
+
+const actor = 'aaaaaaaaaaaaaaaaaaaaaaaa';
+const tick = (lamport: number) => TimeTicket.of(BigInt(lamport), 0, actor);
+
+/**
+ * `newFlatTreeTestRoot` builds a root holding a FlatTree under key "t" with
+ * <root><p>abc</p><p>def</p></root>: tokens p, text, a, b, c, p, text, d,
+ * e, f as one insertion.
+ */
+function newFlatTreeTestRoot(): [CRDTRoot, CRDTFlatTree] {
+  const tokens: Array<FlatToken> = [];
+  for (const s of ['abc', 'def']) {
+    tokens.push(new FlatMarker('p', 1), new FlatMarker(FlatTextType, 2));
+    for (const ch of s) {
+      tokens.push(ch);
+    }
+  }
+  const createdAt = TimeTicket.of(1n, 1, actor);
+  const tree = CRDTFlatTree.create(createdAt, tokens, 'root');
+  const obj = CRDTObject.create(InitialTimeTicket);
+  obj.set('t', tree, createdAt);
+  const root = new CRDTRoot(obj);
+  expect(tree.toXML()).toBe('<root><p>abc</p><p>def</p></root>');
+  return [root, tree];
+}
+
+/**
+ * `sizeOf` copies a document size: the root keeps changing its own.
+ */
+function sizeOf(root: CRDTRoot): DocSize {
+  const s = root.getDocSize();
+  return { live: { ...s.live }, gc: { ...s.gc } };
+}
+
+/**
+ * `expectRebuiltSize` checks that root's document size is the one a root
+ * rebuilt from a copy of its content computes.
+ */
+function expectRebuiltSize(root: CRDTRoot) {
+  expect(sizeOf(root.deepcopy())).toEqual(sizeOf(root));
+}
+
+/**
+ * `vectorOf` is a version vector holding the actor at the given lamport.
+ */
+function vectorOf(lamport: number): VersionVector {
+  const vv = new VersionVector();
+  vv.set(actor, BigInt(lamport));
+  return vv;
+}
+
+describe('TestFlatTreeEdit', () => {
+  it('an undo after GC revives the removed tokens in place', () => {
+    const [root, tree] = newFlatTreeTestRoot();
+    const head = RGATreeSplitNodeID.of(TimeTicket.of(1n, 1, actor), 0);
+
+    // remove "bc"
+    const edit = FlatTreeEditOperation.create(
+      tree.getCreatedAt(),
+      RGATreeSplitPos.of(head, 3),
+      RGATreeSplitPos.of(head, 5),
+      undefined,
+      tick(2),
+    );
+    let res = edit.execute(root, OpSource.Local);
+    // Go checks res.Observable; JS reports what it observed as op infos.
+    expect(res.opInfos.length).toBeGreaterThan(0);
+    expect(tree.toXML()).toBe('<root><p>a</p><p>def</p></root>');
+    expect(res.reverseOp).toBeInstanceOf(FlatTreeEditOperation);
+    const reverse = res.reverseOp as FlatTreeEditOperation;
+    expect(reverse.getRestoreMode()).toBe('restore');
+
+    // every replica knows the removal: GC strips it to a ghost
+    const purged = root.garbageCollect(vectorOf(2));
+    expect(purged).toBe(1);
+    expect(reverse.getRestoreSpans()![0].value.toString()).toBe('bc');
+    expectRebuiltSize(root);
+
+    reverse.setExecutedAt(tick(3));
+    res = reverse.execute(root, OpSource.UndoRedo);
+    expect(res.opInfos.length).toBeGreaterThan(0);
+    expect(tree.toXML()).toBe('<root><p>abc</p><p>def</p></root>');
+    expectRebuiltSize(root);
+
+    // and the redo removes it again
+    expect(res.reverseOp).toBeInstanceOf(FlatTreeEditOperation);
+    const redo = res.reverseOp as FlatTreeEditOperation;
+    expect(redo.getRestoreMode()).toBe('retombstone');
+    redo.setExecutedAt(tick(4));
+    redo.execute(root, OpSource.UndoRedo);
+    expect(tree.toXML()).toBe('<root><p>a</p><p>def</p></root>');
+  });
+
+  it('a restore identity the change cannot know is refused', () => {
+    const [root, tree] = newFlatTreeTestRoot();
+    const other = 'bbbbbbbbbbbbbbbbbbbbbbbb';
+    const span: FlatRestoreSpan = {
+      createdAt: TimeTicket.of(9n, 0, other),
+      start: 0,
+      end: 1,
+      value: new FlatTokens(['x']),
+    };
+    // Go passes no positions; the JS operation takes them, so it gets the
+    // head of the tree, which the restore does not read.
+    const pos = RGATreeSplitPos.of(
+      RGATreeSplitNodeID.of(tree.getCreatedAt(), 0),
+      0,
+    );
+    const edit = FlatTreeEditOperation.create(
+      tree.getCreatedAt(),
+      pos,
+      pos,
+      undefined,
+      tick(2),
+      [span],
+      'restore',
+    );
+    let err: unknown;
+    try {
+      edit.execute(root, OpSource.Remote, vectorOf(2));
+    } catch (e) {
+      err = e;
+    }
+    // Go: ErrorIs(err, ErrUnknownRestoreIdentity); JS has no separate
+    // error, so the code and the message stand in for it.
+    expect(err).toBeInstanceOf(YorkieError);
+    expect((err as YorkieError).code).toBe(Code.ErrInvalidArgument);
+    expect((err as YorkieError).message).toBe(
+      'restore span identity is not causally known',
+    );
+  });
+});
+
+describe('TestFlatTreeStyle', () => {
+  it('a range write waits in GC and its reverse writes the previous value back', () => {
+    const [root, tree] = newFlatTreeTestRoot();
+    const created = TimeTicket.of(1n, 1, actor);
+    const marker = RGATreeSplitNodeID.of(created, 0);
+    const last = RGATreeSplitNodeID.of(created, 4);
+
+    const style = FlatTreeStyleOperation.create(
+      tree.getCreatedAt(),
+      marker,
+      [{ key: 'k', value: 'v', removed: false }],
+      last,
+      tick(2),
+    );
+    const res = style.execute(root, OpSource.Local);
+    expect(tree.toXML()).toBe('<root><p k="v">abc</p><p>def</p></root>');
+    // the range write waits in GC
+    expect(root.getGarbageLen()).toBe(1);
+    const before = sizeOf(root).live;
+
+    // the range write is dropped once every replica knows it, and the
+    // marker's size shrinks with it
+    root.garbageCollect(vectorOf(2));
+    expect(root.getGarbageLen()).toBe(0);
+    expect(tree.findMarker(marker)!.pending).toEqual([]);
+    const after = sizeOf(root).live;
+    expect(after.data + after.meta).toBeLessThan(before.data + before.meta);
+    expectRebuiltSize(root);
+
+    // the reverse writes back the previous value over the same range
+    expect(res.reverseOp).toBeInstanceOf(FlatTreeStyleOperation);
+    const reverse = res.reverseOp as FlatTreeStyleOperation;
+    expect(reverse.getLast()).toEqual(last);
+    reverse.setExecutedAt(tick(3));
+    reverse.execute(root, OpSource.UndoRedo);
+    expect(tree.toXML()).toBe('<root><p>abc</p><p>def</p></root>');
+  });
+});
