@@ -889,6 +889,13 @@ export class FlatTree {
   }
 
   /**
+   * `toJSInfoForTest` returns detailed node information for Devtools.
+   */
+  public toJSInfoForTest(): Devtools.TreeNodeInfo {
+    return this.ready()[1].toJSInfoForTest();
+  }
+
+  /**
    * `getRootTreeNode` returns the root of the view as a TreeNode.
    */
   public getRootTreeNode(): TreeNode {

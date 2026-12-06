@@ -61,6 +61,7 @@ import {
 import { Code, YorkieError } from '@yorkie-js/sdk/src/util/error';
 import type { TreeNode } from '@yorkie-js/sdk/src/document/crdt/tree';
 import type { Indexable } from '@yorkie-js/sdk/src/document/document';
+import type * as Devtools from '@yorkie-js/sdk/src/devtools/types';
 
 export { FlatTextType };
 
@@ -1827,6 +1828,59 @@ export class FlatView {
       return out;
     };
     return walk(this.root);
+  }
+
+  /**
+   * `toJSInfoForTest` is the view as Devtools shows a Tree: the live nodes
+   * with their ids, indexes, paths, sizes and attributes. An element is
+   * known by its marker and a text by its first character; a node without
+   * a token of its own (one the schema added) by its place under its
+   * parent.
+   */
+  public toJSInfoForTest(rootID: string): Devtools.TreeNodeInfo {
+    const walk = (
+      n: FlatNode,
+      parent: Devtools.TreeNodeInfo | undefined,
+      at: number,
+      depth: number,
+    ): Devtools.TreeNodeInfo => {
+      const tok = n.marker ?? (n.isText() ? n.chars[0] : undefined);
+      const id = !parent
+        ? rootID
+        : tok
+          ? tok.id().toTestString()
+          : `${parent.id}/${at}`;
+      let index: number | undefined;
+      let path: Array<number> | undefined;
+      if (parent) {
+        index = this.indexOf(n);
+        path = this.indexToPath(index);
+      }
+      const attrs = n.isText() ? undefined : n.attrs();
+      const info: Devtools.TreeNodeInfo = {
+        id,
+        type: n.type,
+        parent: parent?.id,
+        size: n.isText() ? n.size() : n.size() - (parent ? 2 : 0),
+        value: n.isText() ? n.value() : undefined,
+        isRemoved: false,
+        children: [],
+        depth,
+        attributes:
+          attrs && Object.keys(attrs).length
+            ? Object.fromEntries(
+                Object.entries(attrs).map(([k, v]) => [k, readAttr(v)]),
+              )
+            : undefined,
+        index,
+        path,
+      };
+      this.kids(n).forEach((c, i) =>
+        info.children.push(walk(c, info, i, depth + 1)),
+      );
+      return info;
+    };
+    return walk(this.root, undefined, 0, 0);
   }
 
   /**

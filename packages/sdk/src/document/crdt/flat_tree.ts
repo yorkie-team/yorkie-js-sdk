@@ -1411,6 +1411,14 @@ export class CRDTFlatTree extends CRDTElement {
   }
 
   /**
+   * `toJSInfoForTest` returns the nodes of the view for Devtools, as a Tree
+   * shows them.
+   */
+  public toJSInfoForTest(): Devtools.TreeNodeInfo {
+    return this.view().toJSInfoForTest(this.getCreatedAt().toTestString());
+  }
+
+  /**
    * `toTestString` shows every node, tombstones included.
    */
   public toTestString(): string {

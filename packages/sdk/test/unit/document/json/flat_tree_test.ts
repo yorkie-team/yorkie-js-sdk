@@ -272,6 +272,48 @@ describe('FlatTree', () => {
     );
   });
 
+  it('shows Devtools the nodes a Tree would show', () => {
+    const doc = new Document<{ t: Tree; f: FlatTree }>('devtools');
+    const root: any = {
+      type: 'doc',
+      children: [
+        {
+          type: 'p',
+          attributes: { b: 'x' },
+          children: [{ type: 'text', value: 'ab' }],
+        },
+        { type: 'p', children: [{ type: 'text', value: 'cd' }] },
+      ],
+    };
+    doc.update((r) => {
+      r.t = new Tree(root);
+      r.f = new FlatTree(root);
+    });
+    const strip = (n: any): any => ({
+      type: n.type,
+      size: n.size,
+      value: n.value,
+      index: n.index,
+      path: n.path,
+      depth: n.depth,
+      isRemoved: n.isRemoved,
+      attributes: n.attributes,
+      children: n.children.map(strip),
+    });
+    const info = doc.getRoot().f.toJSInfoForTest();
+    expect(strip(info)).toEqual(strip(doc.getRoot().t.toJSInfoForTest()));
+    const ids = new Set<string>();
+    const collect = (n: any) => {
+      ids.add(n.id);
+      n.children.forEach(collect);
+    };
+    collect(info);
+    expect(ids.size).toBe(5);
+    expect(doc.toJSForTest().value).toMatchObject({
+      f: { type: 'YORKIE_TREE' },
+    });
+  });
+
   it('refuses rules that make no view schema', () => {
     expect(
       () =>
