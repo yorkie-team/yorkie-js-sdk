@@ -1161,8 +1161,14 @@ export class Client {
     //
     // Presence-only changes do not count: the server clears this client's
     // presence when it deactivates, so `DeactivateClient` alone, sent at once,
-    // covers them. Nor do the operations of a document whose writes the
-    // server refuses: it leaves with the others, without them.
+    // covers them.
+    //
+    // A document whose writes the server refuses is left to
+    // `DeactivateClient`: its detach would carry the refused operations and be
+    // refused too, and a detach without them could not clear its presence,
+    // which only the server-side detach of a deactivation does. If the page is
+    // gone before `DeactivateClient` is sent, it stays attached until
+    // housekeeping deactivates the client.
     //
     // All requests go out on the page's last turn; only `DeactivateClient`
     // waits on a response, and a page that closes or freezes may never process
@@ -1176,10 +1182,10 @@ export class Client {
     // detach of a document already detached.
     const docs = [...this.attachmentMap.values()].filter(
       (a): a is Attachment<Document<unknown, any>> =>
-        a.resource instanceof Document,
+        a.resource instanceof Document && !a.isWriteRejected(),
     );
     const dirty = (a: Attachment<Document<unknown, any>>) =>
-      !a.isWriteRejected() && a.resource.hasLocalOperations();
+      a.resource.hasLocalOperations();
     // Dirty documents go first: in-flight keepalive bodies share one small
     // browser quota, and theirs are the requests that must not be refused.
     const ordered = docs.some(dirty)
@@ -1187,16 +1193,13 @@ export class Client {
       : [];
     const detaches: Array<Promise<unknown>> = [];
     for (const a of ordered) {
-      const rejected = a.isWriteRejected();
       try {
         detaches.push(
           this.detachDocument(a.resource, {
             keepalive: true,
             leaving: true,
-            excludeLocalChanges: rejected,
-            // A refused document may mint nothing more, and a detach already
-            // under way minted the clear.
-            skipPresenceClear: rejected || a.isDetaching(),
+            // A detach already under way minted the clear.
+            skipPresenceClear: a.isDetaching(),
           }),
         );
       } catch (err) {
@@ -2154,11 +2157,6 @@ export class Client {
       keepalive?: boolean;
       skipPresenceClear?: boolean;
       /**
-       * Sends the detach without the local changes, for a document whose
-       * writes the server refuses.
-       */
-      excludeLocalChanges?: boolean;
-      /**
        * Set by `deactivateKeepalive`, which tears the session down right
        * after this call returns: the request has to leave in this turn, and
        * nothing but the push ack is taken from its response.
@@ -2224,14 +2222,10 @@ export class Client {
             // A keepalive detach carries its presence in full, so the server
             // cannot refuse it for want of a presence base: the resend that
             // answers that refusal would come after teardown, if at all.
-            if (opts.keepalive && !opts.excludeLocalChanges) {
+            if (opts.keepalive) {
               doc.restorePresencePatches();
             }
-            return converter.toChangePack(
-              doc.createChangePack({
-                excludeLocalChanges: opts.excludeLocalChanges,
-              }),
-            );
+            return converter.toChangePack(doc.createChangePack());
           },
           (changePack) =>
             this.rpcClient.detachDocument(
@@ -2265,10 +2259,7 @@ export class Client {
           // Both steps are guarded on nothing having taken the document
           // over since. A document attached again owns its own queue and
           // its own envelope, and a response this late belongs to neither.
-          if (
-            !opts.excludeLocalChanges &&
-            doc.getStatus() !== DocStatus.Attached
-          ) {
+          if (doc.getStatus() !== DocStatus.Attached) {
             doc.acknowledgePushedChanges(pack);
           }
           if (!this.attachmentMap.has(doc.getKey())) {

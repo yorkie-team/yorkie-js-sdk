@@ -39,8 +39,8 @@ one when the detach arrived 5ms late.
 - [x] A keepalive detach sends its presence in full
       (`restorePresencePatches`), so a lost presence base cannot refuse it —
       the resend that answers that refusal would come after teardown.
-- [x] A document whose writes the server refuses leaves without its changes
-      (`createChangePack({ excludeLocalChanges })`), untouched.
+- [x] A document whose writes the server refuses is left to
+      `DeactivateClient`, whose server-side detach also clears its presence.
 - [x] Do not rely on a keepalive detach the app sent earlier: if it fails,
       its changes would be lost. The deactivate sends its own.
 - [x] A detach that throws while it is built must not skip teardown.
@@ -63,6 +63,17 @@ one when the detach arrived 5ms late.
   detach regardless": only the deactivate path (cluster-side detach) clears
   presence; a client's own `DetachDocument` does not.
 - Docs (`js-sdk.mdx`): describe the new behaviour once released.
+- Keepalive bodies share a ~64 KiB browser quota. Dirty documents go first,
+  but if their pending changes exceed it, a refused detach loses them.
+- On a live page (SPA), a stalled clean-document detach delays
+  `DeactivateClient` until the request fails. No timeout: one would need
+  rules for detaches that land after deactivation.
+- `restorePresencePatches` rewrites only the earliest pending patch. A pack
+  whose first patch the server already took, followed by a lost presence
+  base, can still be refused. Narrow; needs a Document-level change.
+- `client.sync()` that fails with a size error publishes `write-rejected`
+  without `markWriteRejected()` (only the sync loop marks). Pre-existing;
+  a keepalive deactivate then sends that document's refused detach.
 
 ## Verification
 

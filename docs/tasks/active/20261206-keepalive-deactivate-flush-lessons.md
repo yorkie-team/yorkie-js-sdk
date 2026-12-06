@@ -86,3 +86,20 @@ reviewed).
 - The "no double apply" integration case asserted on a root `set`, which
   reads the same whether applied once or twice. Changed to an append on a
   list the server already holds.
+
+### CodeRabbit on #1572
+
+- Sending a refused document's detach without its changes left its
+  presence behind: a client's own `DetachDocument` does not clear presence
+  on the server, and the refused document cannot mint the clear. Reverted to
+  leaving it to `DeactivateClient`, which clears presence on its server-side
+  detach; the cost is that it stays attached until housekeeping if the page
+  closes first. `excludeLocalChanges` went with it.
+- Test keys put the timestamp after the title, and `toDocKey` keeps 120
+  characters, so long titles lost it and reruns could read an earlier run.
+  The timestamp now leads.
+- CHANGELOG wording now says the flush is best effort.
+- Recorded as out of scope: the keepalive quota, a stalled clean detach on a
+  live page, multi-patch presence packs, and `sync()` not marking a refused
+  document.
+

@@ -151,6 +151,20 @@ async function readRootFromServer(key: string): Promise<Root> {
   return value;
 }
 
+/**
+ * `storedPresenceOf` attaches `key` with a fresh client and returns the
+ * presence the document itself holds for `actor`, online or not.
+ */
+async function storedPresenceOf(key: string, actor: string) {
+  const c = new yorkie.Client({ rpcAddr: testRPCAddr });
+  await c.activate();
+  const d = new yorkie.Document<Root>(key);
+  await c.attach(d, { syncMode: SyncMode.Manual });
+  const p = d.getPresenceForTest(actor);
+  await c.deactivate();
+  return p;
+}
+
 const leftInOrder = [
   'detachDocument',
   'detachDocument:done',
@@ -162,7 +176,7 @@ describe('keepalive deactivate flushes the last change', () => {
   it('deactivate alone: detaches the dirty document first, then deactivates', async ({
     task,
   }) => {
-    const key = toDocKey(`${task.name}-${Date.now()}`);
+    const key = toDocKey(`${Date.now()}-${task.name}`);
     const { c1, calls } = await setup(key);
 
     await c1.deactivate({ keepalive: true });
@@ -179,7 +193,7 @@ describe('keepalive deactivate flushes the last change', () => {
   }) => {
     let kept = 0;
     for (let i = 0; i < 30; i++) {
-      const key = toDocKey(`${task.name}-${i}-${Date.now()}`);
+      const key = toDocKey(`${Date.now()}-${i}-${task.name}`);
       const { c1, calls } = await setup(key);
       await c1.deactivate({ keepalive: true });
       await waitUntil(() => calls.includes('deactivateClient:done'));
@@ -191,7 +205,7 @@ describe('keepalive deactivate flushes the last change', () => {
   it('nothing unpushed: only DeactivateClient, sent at once', async ({
     task,
   }) => {
-    const key = toDocKey(`${task.name}-${Date.now()}`);
+    const key = toDocKey(`${Date.now()}-${task.name}`);
     const { c1, d1, calls } = await setup(key);
     await c1.sync(d1);
     calls.length = 0;
@@ -203,7 +217,7 @@ describe('keepalive deactivate flushes the last change', () => {
   it('same-turn detach + deactivate: one detach, deactivate after it', async ({
     task,
   }) => {
-    const key = toDocKey(`${task.name}-${Date.now()}`);
+    const key = toDocKey(`${Date.now()}-${task.name}`);
     const { c1, d1, calls } = await setup(key);
 
     void c1.detach(d1, { keepalive: true }).catch(() => {});
@@ -216,7 +230,7 @@ describe('keepalive deactivate flushes the last change', () => {
   });
 
   it('chained detach then deactivate still works', async ({ task }) => {
-    const key = toDocKey(`${task.name}-${Date.now()}`);
+    const key = toDocKey(`${Date.now()}-${task.name}`);
     const { c1, d1, calls } = await setup(key);
 
     void c1
@@ -232,7 +246,7 @@ describe('keepalive deactivate flushes the last change', () => {
   it('React-style: queued detach + keepalive deactivate in one commit', async ({
     task,
   }) => {
-    const key = toDocKey(`${task.name}-${Date.now()}`);
+    const key = toDocKey(`${Date.now()}-${task.name}`);
     const { c1, d1, calls } = await setup(key);
 
     // DocumentProvider cleanup, then YorkieProvider cleanup.
@@ -248,7 +262,7 @@ describe('keepalive deactivate flushes the last change', () => {
   it('a PushPull that never answers does not hold the detach back', async ({
     task,
   }) => {
-    const key = toDocKey(`${task.name}-${Date.now()}`);
+    const key = toDocKey(`${Date.now()}-${task.name}`);
     const { c1, d1, calls } = await setup(key, (rpc) => {
       rpc.pushPullChanges = never;
     });
@@ -265,7 +279,7 @@ describe('keepalive deactivate flushes the last change', () => {
   it('a PushPull the server took but never answered: no double apply', async ({
     task,
   }) => {
-    const key = toDocKey(`${task.name}-${Date.now()}`);
+    const key = toDocKey(`${Date.now()}-${task.name}`);
     const c1 = new yorkie.Client({ rpcAddr: testRPCAddr });
     await c1.activate();
     const d1 = new yorkie.Document<Root>(key);
@@ -304,7 +318,7 @@ describe('keepalive deactivate flushes the last change', () => {
   it('a detach whose response never comes (bfcache, page close): teardown at once, DeactivateClient left to housekeeping', async ({
     task,
   }) => {
-    const key = toDocKey(`${task.name}-${Date.now()}`);
+    const key = toDocKey(`${Date.now()}-${task.name}`);
     const server: Array<string> = [];
     const { c1, calls } = await setup(key, (rpc) => {
       const orig = rpc.detachDocument.bind(rpc);
@@ -338,7 +352,7 @@ describe('keepalive deactivate flushes the last change', () => {
     task,
   }) => {
     for (const how of ['deactivate', 'detach'] as const) {
-      const key = toDocKey(`${task.name}-${how}-${Date.now()}`);
+      const key = toDocKey(`${Date.now()}-${how}-${task.name}`);
       const c1 = new yorkie.Client({ rpcAddr: testRPCAddr });
       await c1.activate();
       const d1 = new yorkie.Document<Root, { cursor: number }>(key);
@@ -388,7 +402,7 @@ describe('standalone keepalive detach, page still alive', () => {
   it('waits for an in-flight PushPull, so remote changes are applied once', async ({
     task,
   }) => {
-    const key = toDocKey(`${task.name}-${Date.now()}`);
+    const key = toDocKey(`${Date.now()}-${task.name}`);
     const c2 = new yorkie.Client({ rpcAddr: testRPCAddr });
     await c2.activate();
     const d2 = new yorkie.Document<Root>(key);
@@ -427,7 +441,7 @@ describe('standalone keepalive detach, page still alive', () => {
   it('a failed keepalive detach does not stop a later deactivate from detaching', async ({
     task,
   }) => {
-    const key = toDocKey(`${task.name}-${Date.now()}`);
+    const key = toDocKey(`${Date.now()}-${task.name}`);
     const { c1, d1, calls } = await setup(key, (rpc) => {
       const orig = rpc.detachDocument.bind(rpc);
       let first = true;
@@ -463,7 +477,7 @@ describe('a keepalive detach the app sent earlier', () => {
   it("is not relied on: if it fails in flight, the deactivate's own detach still saves the change", async ({
     task,
   }) => {
-    const key = toDocKey(`${task.name}-${Date.now()}`);
+    const key = toDocKey(`${Date.now()}-${task.name}`);
     let fail: (err: unknown) => void = () => {};
     const { c1, d1, calls } = await setup(key, (rpc) => {
       const orig = rpc.detachDocument.bind(rpc);
@@ -494,7 +508,7 @@ describe('teardown is unconditional', () => {
   it('a document that throws while its detach is built does not stop teardown', async ({
     task,
   }) => {
-    const key = toDocKey(`${task.name}-${Date.now()}`);
+    const key = toDocKey(`${Date.now()}-${task.name}`);
     const { c1, calls } = await setup(key);
     const broken = new yorkie.Document<Root>(`${key}-broken`);
     await c1.attach(broken, { syncMode: SyncMode.Manual });
@@ -533,7 +547,7 @@ describe('with a second, clean document attached', () => {
   it('detaches both, each exactly once, dirty first, then deactivates', async ({
     task,
   }) => {
-    const key = toDocKey(`${task.name}-${Date.now()}`);
+    const key = toDocKey(`${Date.now()}-${task.name}`);
     const { c1, dirty, clean, calls, docs, idOf } = await setupTwo(key);
     const ids = [idOf(dirty), idOf(clean)];
 
@@ -556,7 +570,7 @@ describe('with a second, clean document attached', () => {
   it('page closes before any response: both documents are detached on the server anyway', async ({
     task,
   }) => {
-    const key = toDocKey(`${task.name}-${Date.now()}`);
+    const key = toDocKey(`${Date.now()}-${task.name}`);
     const server: Array<string> = [];
     const { c1, calls } = await setupTwo(key, (rpc) => {
       const orig = rpc.detachDocument.bind(rpc);
@@ -582,7 +596,7 @@ describe('with a second, clean document attached', () => {
   it('React-style queued detach of the dirty one: no extra request, one presence clear', async ({
     task,
   }) => {
-    const key = toDocKey(`${task.name}-${Date.now()}`);
+    const key = toDocKey(`${Date.now()}-${task.name}`);
     const { c1, dirty, calls } = await setupTwo(key);
 
     void c1.detach(dirty).catch(() => {});
@@ -597,36 +611,48 @@ describe('with a second, clean document attached', () => {
     expect(await readFromServer(`${key}-dirty`)).toBe('typed-before-leaving');
   });
 
-  it('a document whose writes the server refuses leaves with the others, without its refused changes', async ({
+  it('a document whose writes the server refuses is left to DeactivateClient, which clears its presence', async ({
     task,
   }) => {
-    const key = toDocKey(`${task.name}-${Date.now()}`);
-    const { c1, dirty, calls, docs, idOf } = await setupTwo(key);
-    const refused = new yorkie.Document<Root>(`${key}-refused`);
-    await c1.attach(refused, { syncMode: SyncMode.Manual });
+    const key = toDocKey(`${Date.now()}-${task.name}`);
+    const { c1, dirty, clean, calls, docs, idOf } = await setupTwo(key);
+    const refused = new yorkie.Document<Root, { name: string }>(
+      `${key}-refused`,
+    );
+    await c1.attach(refused, {
+      syncMode: SyncMode.Manual,
+      initialPresence: { name: 'c1' },
+    });
+    const actor = refused.getChangeID().getActorID();
     refused.update((r) => (r.input = 'refused-by-the-server'));
     (c1 as any).attachmentMap.get(refused.getKey()).markWriteRejected();
-    const dirtyID = idOf(dirty);
+    const ids = [idOf(dirty), idOf(clean)];
+    // Control: the presence is stored before leaving.
+    expect(await storedPresenceOf(`${key}-refused`, actor)).toEqual({
+      name: 'c1',
+    });
 
     await c1.deactivate({ keepalive: true });
 
     await waitUntil(() => calls.includes('deactivateClient:done'));
-    expect(docs).toHaveLength(3);
-    expect(docs[0]).toBe(dirtyID);
-    expect(calls.filter((c) => c === 'detachDocument:done')).toHaveLength(3);
+    // The client detaches the other two; the refused one is not among them.
+    expect(docs).toEqual(ids);
     expect(calls).not.toContain('detachDocument:failed');
     expect(await readFromServer(`${key}-dirty`)).toBe('typed-before-leaving');
     expect(await readFromServer(`${key}-refused`)).toBeUndefined();
-    // The refused document itself is left as it was: still writable, its
-    // queue untouched.
-    expect(refused.isMintable()).toBe(true);
-    expect(refused.hasLocalOperations()).toBe(true);
+    // DeactivateClient detached it on the server, its presence with it.
+    expect(
+      await eventually(
+        () => storedPresenceOf(`${key}-refused`, actor),
+        undefined,
+      ),
+    ).toBeUndefined();
   });
 
   it('a document whose writes the server refuses does not hold DeactivateClient back', async ({
     task,
   }) => {
-    const key = toDocKey(`${task.name}-${Date.now()}`);
+    const key = toDocKey(`${Date.now()}-${task.name}`);
     const { c1, dirty, calls } = await setupTwo(key);
     (c1 as any).attachmentMap.get(dirty.getKey()).markWriteRejected();
 
@@ -668,7 +694,7 @@ describe('presence-only changes', () => {
   it('React-style leave with nothing but the presence clear: only DeactivateClient, and the server clears the presence', async ({
     task,
   }) => {
-    const key = toDocKey(`${task.name}-${Date.now()}`);
+    const key = toDocKey(`${Date.now()}-${task.name}`);
     const { c1, d1, actor, calls } = await setupPresence(key);
     // Control: the presence is stored before leaving.
     expect(await storedPresence(key, actor)).toEqual({ name: 'c1' });
@@ -690,7 +716,7 @@ describe('presence-only changes', () => {
   it('an unpushed presence update alone: only DeactivateClient', async ({
     task,
   }) => {
-    const key = toDocKey(`${task.name}-${Date.now()}`);
+    const key = toDocKey(`${Date.now()}-${task.name}`);
     const { c1, d1, actor, calls } = await setupPresence(key);
 
     d1.update((_, p) => p.set({ cursor: 42 }));
@@ -704,7 +730,7 @@ describe('presence-only changes', () => {
   });
 
   it('a peer stops seeing the presence', async ({ task }) => {
-    const key = toDocKey(`${task.name}-${Date.now()}`);
+    const key = toDocKey(`${Date.now()}-${task.name}`);
     // c1 has to watch the document to be online for c2 at all.
     const { c1, d1, actor } = await setupPresence(key, SyncMode.Realtime);
 
@@ -725,7 +751,7 @@ describe('presence-only changes', () => {
   it('an operation in another document still detaches every document first', async ({
     task,
   }) => {
-    const key = toDocKey(`${task.name}-${Date.now()}`);
+    const key = toDocKey(`${Date.now()}-${task.name}`);
     const { c1, actor, calls } = await setupPresence(`${key}-a`);
     const other = new yorkie.Document<Root, Presence>(`${key}-b`);
     await c1.attach(other, {
