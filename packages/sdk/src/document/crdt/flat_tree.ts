@@ -118,12 +118,23 @@ export type FlatMarkerPrev = {
  * `FlatStyleUndo` is what the undo of a range style needs beyond its
  * writes: the style's ticket and, per marker it changed, the values it
  * replaced. It is kept on the reverse by the replica that made the style and
- * never encoded; the undo is sent as plain writes, one per marker (see
- * `CRDTFlatTree.undoTargets`).
+ * never encoded; the undo is sent as the writes `CRDTFlatTree.undoTargets`
+ * returns.
  */
 export type FlatStyleUndo = {
   ticket: TimeTicket;
   prevs: Array<FlatMarkerPrev>;
+};
+
+/**
+ * `FlatUndoWrite` is one write of the undo of a range style: `writes` on the
+ * marker of `markerID`, as a range up to `last` (undefined: on the marker
+ * alone).
+ */
+export type FlatUndoWrite = {
+  markerID: RGATreeSplitNodeID;
+  writes: Array<FlatAttrWrite>;
+  last?: RGATreeSplitNodeID;
 };
 
 /**
@@ -1331,46 +1342,74 @@ export class CRDTFlatTree extends CRDTElement {
   }
 
   /**
-   * `undoTargets` returns what the undo of the range style that started at
-   * markerID and ran up to last writes, marker by marker. A marker the style
-   * changed gets back the values it replaced. Any other piece of the marker
-   * in the range -- a split the style reached later, or a copy a split made
-   * of a marker that held it -- gets the marker's previous value for each
-   * key that still holds the style's ticket; a key another write set since
-   * keeps its value. Which pieces there are is read now, not when the style
-   * ran, so a split made after it is undone too.
+   * `undoTargets` returns the writes that undo the range style that started
+   * at markerID and ran up to last. Which pieces of the marker there are in
+   * the range is read now, not when the style ran, so a split made since is
+   * undone too. In token order, the marker first:
+   *
+   * - a marker the style changed gets back the values it replaced, whatever
+   *   it holds now, as Tree's undo writes back what it recorded;
+   * - any other piece -- a split the style reached later, or a copy a split
+   *   made of a marker that held it -- gets the values the last marker the
+   *   style changed before it replaced, for each key that still holds the
+   *   style's ticket; a key another write set since keeps its value.
+   *
+   * Each write is a range up to the next piece (the last one up to last), so
+   * a copy a concurrent split makes of the piece gets it too, as it got the
+   * style; a piece that gets nothing bounds the write before it all the
+   * same, so its copies keep their values. A marker the style changed that
+   * the walk does not meet gets a write of its own, on it alone. Mirrors
+   * yorkie's `FlatTree.UndoTargets`.
    */
   public undoTargets(
     markerID: RGATreeSplitNodeID,
     last: RGATreeSplitNodeID | undefined,
     undo: FlatStyleUndo,
-  ): Array<FlatMarkerPrev> {
-    const targets: Array<FlatMarkerPrev> = [];
-    let originPrev: Array<FlatAttrWrite> = [];
-    const recorded = new Set<string>();
+  ): Array<FlatUndoWrite> {
+    const recorded = new Map<string, Array<FlatAttrWrite>>();
     for (const p of undo.prevs) {
-      targets.push(p);
-      recorded.add(p.markerID.toIDString());
-      if (p.markerID.equals(markerID)) {
-        originPrev = p.writes;
-      }
+      recorded.set(p.markerID.toIDString(), p.writes);
     }
-    const origin = this.findMarker(markerID);
-    if (!origin || !originPrev.length) {
-      return targets;
-    }
-    this.eachPiece(markerID, last, origin.type, (id, _, m) => {
-      if (recorded.has(id.toIDString())) {
-        return true;
+    const pieces: Array<{
+      id: RGATreeSplitNodeID;
+      writes: Array<FlatAttrWrite>;
+    }> = [];
+    let cur: Array<FlatAttrWrite> = [];
+    const met = new Set<string>();
+    const visit = (id: RGATreeSplitNodeID, m: FlatMarker) => {
+      const prev = recorded.get(id.toIDString());
+      if (prev) {
+        met.add(id.toIDString());
+        cur = prev;
+        pieces.push({ id, writes: prev });
+        return;
       }
-      const writes = originPrev.filter((w) =>
+      const writes = cur.filter((w) =>
         m.attrs.some((a) => a.key === w.key && a.updatedAt.equals(undo.ticket)),
       );
-      if (writes.length) {
-        targets.push({ markerID: id, writes });
+      pieces.push({ id, writes });
+    };
+    const origin = this.findMarker(markerID);
+    if (origin) {
+      visit(markerID, origin);
+      this.eachPiece(markerID, last, origin.type, (id, _, m) => {
+        visit(id, m);
+        return true;
+      });
+    }
+    const targets: Array<FlatUndoWrite> = [];
+    pieces.forEach((p, i) => {
+      if (!p.writes.length) {
+        return;
       }
-      return true;
+      const end = i + 1 < pieces.length ? pieces[i + 1].id : last;
+      targets.push({ markerID: p.id, writes: p.writes, last: end });
     });
+    for (const p of undo.prevs) {
+      if (!met.has(p.markerID.toIDString())) {
+        targets.push({ markerID: p.markerID, writes: p.writes });
+      }
+    }
     return targets;
   }
 

@@ -3646,11 +3646,11 @@ export class Document<
     }
 
     this.ensureClone();
-    // The reverse of a range style is sent as one write per marker, each
-    // writing back that marker's own previous value, as the markers of the
-    // range may have held different values. Which markers is read from the
-    // clone now, so a piece split off since is undone too. Mirrors yorkie's
-    // `expandFlatStyleUndos`.
+    // The reverse of a range style is sent as one range write per piece of
+    // the range, each writing back that piece's own previous value up to the
+    // next piece, as the markers of the range may have held different
+    // values. Which pieces is read from the clone now, so a piece split off
+    // since is undone too. Mirrors yorkie's `expandFlatStyleUndos`.
     const ops = entry.flatMap((op) =>
       op instanceof FlatTreeStyleOperation && op.hasUndo()
         ? op.expandUndo(this.clone!.root)

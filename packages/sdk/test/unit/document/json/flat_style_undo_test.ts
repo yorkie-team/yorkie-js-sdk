@@ -107,4 +107,41 @@ describe('FlatTree range style undo', () => {
     expect(flatXML(d1)).toBe(want);
     expect(flatXML(d2)).toBe(want);
   });
+
+  // The undo of a range style reaches a piece another replica splits off
+  // concurrently, as the style itself did: the copy holds the style, and
+  // the undo of the piece it was split from takes it back on both.
+  it('reaches a piece split off concurrently', () => {
+    const d1 = new Document<Doc>('range-style-undo-split');
+    const d2 = new Document<Doc>('range-style-undo-split');
+    d1.setActor(actorA);
+    d2.setActor(actorB);
+    d1.update((r) => {
+      r.f = new FlatTree({
+        type: 'root',
+        children: [{ type: 'p', children: [{ type: 'text', value: 'abcd' }] }],
+      } as any);
+    });
+    broadcast(d1, d2);
+    d1.clearHistory();
+
+    d1.update((r) => r.f.style(0, 1, { bold: 'true' }));
+    broadcast(d1, d2);
+
+    // d2 splits the paragraph while d1 undoes the style
+    d2.update((r) => r.f.edit(3, 3, undefined, 1));
+    d1.history.undo();
+    broadcast(d1, d2);
+    broadcast(d2, d1);
+    let want = '<root><p>ab</p><p>cd</p></root>';
+    expect(flatXML(d1)).toBe(want);
+    expect(flatXML(d2)).toBe(want);
+
+    // the redo writes the style back over the same range, the copy too
+    d1.history.redo();
+    broadcast(d1, d2);
+    want = '<root><p bold="true">ab</p><p bold="true">cd</p></root>';
+    expect(flatXML(d1)).toBe(want);
+    expect(flatXML(d2)).toBe(want);
+  });
 });

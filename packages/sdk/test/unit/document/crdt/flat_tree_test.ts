@@ -424,8 +424,8 @@ describe('CRDTFlatTree', () => {
     });
     targets = tree.undoTargets(ids[0], undefined, undo);
     expect(targets.length).toBe(3);
-    expect(targets[1].markerID.equals(ids[2])).toBe(true);
-    expect(targets[1].writes).toEqual([
+    expect(targets[2].markerID.equals(ids[2])).toBe(true);
+    expect(targets[2].writes).toEqual([
       { key: 'a', value: '9', removed: false },
     ]);
 
@@ -434,6 +434,63 @@ describe('CRDTFlatTree', () => {
     targets = tree.undoTargets(ids[0], undefined, undo);
     expect(targets.length).toBe(1);
     expect(targets[0].markerID.equals(ids[2])).toBe(true);
+  });
+
+  // The pieces split off a marker a range style changed, after the style:
+  // each gets back what the marker it follows had before the style, and
+  // each write is a range up to the next piece, so a copy a concurrent
+  // split makes of the piece gets it too.
+  it('undoes the pieces split off each marker a range write changed', () => {
+    // A (align=left) and its piece B (align=center) were styled right at 5
+    // by one range write; B' was split off B since, copying the write.
+    const tokens = flatParas('ab', 'cd', 'ef');
+    const ids: Array<RGATreeSplitNodeID> = [];
+    tokens.forEach((t, i) => {
+      if (t instanceof FlatMarker && t.type === 'p') {
+        ids.push(RGATreeSplitNodeID.of(tick(1), i));
+      }
+    });
+    expect(ids.length).toBe(3);
+    for (const id of ids) {
+      (tokens[id.getOffset()] as FlatMarker).set(
+        'align',
+        'right',
+        false,
+        tick(5),
+      );
+    }
+    (tokens[ids[1].getOffset()] as FlatMarker).splitOf = ids[0];
+    (tokens[ids[2].getOffset()] as FlatMarker).splitOf = ids[0];
+    const tree = CRDTFlatTree.create(tick(1), tokens, 'root');
+    const last = RGATreeSplitNodeID.of(tick(1), tokens.length);
+
+    const left = [{ key: 'align', value: 'left', removed: false }];
+    const center = [{ key: 'align', value: 'center', removed: false }];
+    const undo = {
+      ticket: tick(5),
+      prevs: [
+        { markerID: ids[0], writes: left },
+        { markerID: ids[1], writes: center },
+      ],
+    };
+    let targets = tree.undoTargets(ids[0], last, undo);
+    expect(targets.length).toBe(3);
+    [left, center, center].forEach((want, i) => {
+      expect(targets[i].markerID.equals(ids[i])).toBe(true);
+      expect(targets[i].writes, `piece ${i}`).toEqual(want);
+    });
+    expect(targets[0].last?.equals(ids[1])).toBe(true);
+    expect(targets[1].last?.equals(ids[2])).toBe(true);
+    expect(targets[2].last?.equals(last)).toBe(true);
+
+    // A kept a value set since, so the style changed only B: B' still gets
+    // B's previous value
+    undo.prevs = undo.prevs.slice(1);
+    targets = tree.undoTargets(ids[0], last, undo);
+    expect(targets.length).toBe(2);
+    expect(targets[0].markerID.equals(ids[1])).toBe(true);
+    expect(targets[1].markerID.equals(ids[2])).toBe(true);
+    expect(targets[1].writes).toEqual(center);
   });
 
   describe('wraps what its parent cannot take', () => {

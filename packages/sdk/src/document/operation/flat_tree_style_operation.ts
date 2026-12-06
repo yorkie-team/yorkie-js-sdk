@@ -36,8 +36,9 @@ import {
  * `FlatTreeStyleOperation` writes attributes on one marker with
  * last-writer-wins. A `last` makes it a range write (see
  * `FlatStyleRegion`). Its reverse writes back the previous values; that of
- * a range write is expanded by the undo into one write per marker (see
- * `expandUndo`), as the markers of the range may have held different values.
+ * a range write is expanded by the undo into one range write per piece of
+ * the range (see `expandUndo`), as the markers of the range may have held
+ * different values.
  */
 export class FlatTreeStyleOperation extends Operation {
   private markerID: RGATreeSplitNodeID;
@@ -160,11 +161,14 @@ export class FlatTreeStyleOperation extends Operation {
   }
 
   /**
-   * `expandUndo` returns the writes that undo the range write this
-   * reverses, one per marker (see `CRDTFlatTree.undoTargets`), unissued:
-   * each piece of the range gets back its own previous value, and a piece
-   * another write set since keeps its value. A single range write cannot say
-   * that, so the undo sends these instead of this operation.
+   * `expandUndo` returns the writes that undo the range write this reverses
+   * (see `CRDTFlatTree.undoTargets`), unissued: each piece of the range gets
+   * back its own previous value, as a range write up to the next piece so
+   * that a copy a concurrent split makes of it gets the value too, and a
+   * piece another write set since keeps its value. A single range write
+   * cannot say that, so the undo sends these instead of this operation. Each
+   * is a range write of its own, so its reverse is expanded the same way and
+   * the redo is too.
    */
   public expandUndo(root: CRDTRoot): Array<FlatTreeStyleOperation> {
     const tree = findFlatTree(root, this.getParentCreatedAt());
@@ -175,6 +179,7 @@ export class FlatTreeStyleOperation extends Operation {
           this.getParentCreatedAt(),
           t.markerID,
           t.writes,
+          t.last,
         ),
       );
   }

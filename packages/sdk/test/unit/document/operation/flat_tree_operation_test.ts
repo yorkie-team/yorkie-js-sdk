@@ -277,8 +277,10 @@ describe('TestFlatTreeStyleReversePerMarker', () => {
     const reverse = res.reverseOp as FlatTreeStyleOperation;
     const reverses = reverse.expandUndo(root);
     expect(reverses.length).toBe(2);
+    // each a range up to the next piece, the last one up to the style's
+    expect(reverses[0].getLast()?.equals(second)).toBe(true);
+    expect(reverses[1].getLast()?.equals(last)).toBe(true);
     reverses.forEach((r, i) => {
-      expect(r.getLast()).toBeUndefined();
       r.setExecutedAt(tick(5 + i));
       r.execute(root, OpSource.UndoRedo);
     });
