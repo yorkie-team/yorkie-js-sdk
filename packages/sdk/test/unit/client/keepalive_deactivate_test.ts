@@ -136,7 +136,9 @@ function attachLocally(client: any, doc: Document<any>) {
     needRealtimeSync: () => false,
     waitForSyncComplete: async () => undefined,
     markDetaching: () => undefined,
+    isDetaching: () => false,
     resetDetaching: () => undefined,
+    isWriteRejected: () => false,
     cancelWatchStream: () => undefined,
   });
 }

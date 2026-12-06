@@ -1,0 +1,73 @@
+**Created**: 2026-12-06
+
+# Lessons — Send the last local change before a keepalive deactivate
+
+## Notes
+
+- The detach was not dropped by the network but by the SDK: one `await`
+  before the request is enough for a same-turn teardown to take the session
+  away. Removing only that `await` moves the race to the server, where
+  `DeactivateClient` runs asynchronously; ordering needs the client to send
+  `DeactivateClient` after the detach is answered, or one request.
+- A server older than v0.7.24 accepts a detach from a deactivated client
+  (stale client cache, yorkie#2112), so every ordering looks safe there.
+  Measure on a current server.
+- "Detach every document, not only the dirty ones" is what keeps the cost of
+  a `DeactivateClient` that never leaves small: the server is left with an
+  empty client row instead of attached documents that pin GC.
+- The server clears presence only on the deactivate path. A client's own
+  `DetachDocument` does not, so the presence clear the SDK mints on detach is
+  not redundant.
+
+## Self review
+
+Four rounds of `/code-review` over the working-tree diff (one over the
+three-round cap, since round 3 led to a restructure that had not been
+reviewed).
+
+### Round 1
+
+- A failed keepalive detach left its promise on the attachment, so a later
+  deactivate reused it and never detached again. Fixed, then made moot in
+  round 3.
+- The presence-base resend was gated on session ownership, which a leaving
+  detach loses at once. Fixed in round 2 by never needing the resend.
+- A standalone keepalive detach that skipped the sync wait could apply the
+  same remote changes twice on a live page. Restricted the skip to the
+  leaving path. Not reproduced, but the restriction costs nothing there.
+- Smaller: refused documents held `DeactivateClient` back, the quota order,
+  a second presence clear, missing JSDoc, fixed sleeps in tests.
+
+### Round 2
+
+- Rebuilding the pack after teardown stamped the initial actor on the
+  resend (`applyStatus(Detached)` calls `setActor(InitialActorID)`). Replaced
+  the resend with a full presence on every keepalive detach.
+- Refused documents left out of the detaches stayed attached when the page
+  closed. They now leave with the others, without their changes.
+
+### Round 3
+
+- Discarding a refused document's queue suspended minting and skipped the
+  store and the drop event. Replaced with a pack that leaves the changes out,
+  without touching the document.
+- Reusing an earlier keepalive detach meant its failure lost the changes.
+  Dropped the reuse: the deactivate always sends its own detach.
+- A synchronous throw while building one detach skipped teardown. Guarded.
+
+### Round 4
+
+- Doc and comment fixes only (`deactivate`'s `@param`, the catch comment),
+  and the refused path no longer rewrites presence patches.
+
+### Findings believed wrong
+
+- Rounds 2–4: "a delayed `DeactivateClient` deactivates a session re-activated
+  under the same key, because the server returns the same client ID".
+  `ActivateClient` inserts a new row with `types.NewID()` on every activation
+  (yorkie `server/backend/database/mongo/client.go` `ActivateClient`, and the
+  memory backend likewise); only the actor derived from the key is stable.
+  The delayed request names the old ID, which is the session meant to go.
+- Round 4: channel sessions left behind when `DeactivateClient` is not sent.
+  The server's deactivate never touched channels; they expire by heartbeat
+  TTL either way.

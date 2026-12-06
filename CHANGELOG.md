@@ -7,6 +7,10 @@ and Yorkie JS SDK adheres to [Semantic Versioning](https://semver.org/spec/v2.0.
 
 ## [Unreleased]
 
+### Fixed
+
+- Send the last local change before a keepalive deactivate by @chacha912 in https://github.com/yorkie-team/yorkie-js-sdk/pull/PRNUM. Since v0.7.27, a `detach({ keepalive: true })` called in the same turn as `deactivate({ keepalive: true })` was dropped without being sent, and `deactivate` alone never carried unpushed changes. Now, when a document holds unpushed changes, `deactivate({ keepalive: true })` first detaches every attached document with `keepalive`, carrying them, and sends the deactivation once the detaches are answered; local teardown still happens at once. Calling `deactivate({ keepalive: true })` alone is enough.
+
 ## [v0.7.29] - 2026-11-20
 
 ### Added

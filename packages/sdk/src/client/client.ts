@@ -1060,10 +1060,10 @@ export class Client {
   /**
    * `deactivate` deactivates this client.
    *
-   * @param options - If keepalive is true, the client will request deactivation
-   * immediately using `fetch` with the `keepalive` option enabled. This is
-   * useful for ensuring the deactivation request completes even if the page is
-   * being unloaded, such as in `beforeunload` or `unload` event listeners.
+   * @param options - If keepalive is true, the client sends its requests
+   * using `fetch` with the `keepalive` option enabled, so they can complete
+   * even if the page is being unloaded, such as in `beforeunload` or
+   * `pagehide` event listeners. See below for what is sent and when.
    * If synchronous is true, the server will wait for all pending operations to
    * complete before deactivating.
    *
@@ -1071,11 +1071,15 @@ export class Client {
    * `authTokenInjector` rejects, the client is deactivated locally anyway
    * and the injector's error is thrown.
    *
-   * With `keepalive`, the response is not waited for at all: the client tears
-   * down locally as soon as the request is sent and the returned Promise
-   * resolves, and a late response or error is dropped. A page that freezes in
-   * the back/forward cache never processes that response, so waiting for it
-   * leaves the Promise pending forever in Safari.
+   * With `keepalive`, no response is waited for: the client tears down
+   * locally right away, the returned Promise resolves, and late responses and
+   * errors are dropped. A page that freezes in the back/forward cache never
+   * processes a response, so waiting for one leaves the Promise pending
+   * forever in Safari. If a document holds local operations the server has
+   * not acknowledged, every document is first detached with `keepalive`,
+   * carrying them, and `DeactivateClient` is sent once those detaches are
+   * answered. A page that is gone by then never sends it, and the server
+   * deactivates the client after its deactivate threshold.
    */
   public deactivate(
     options: DeactivateOptions = { keepalive: false, synchronous: false },
@@ -1136,23 +1140,99 @@ export class Client {
   }
 
   /**
-   * `deactivateKeepalive` sends `DeactivateClient` with `keepalive` and tears
-   * the client down locally without waiting for the response.
+   * `deactivateKeepalive` sends the requests that take this client off the
+   * server with `keepalive` and tears the client down locally without waiting
+   * for any response.
    *
-   * The caller is on its way out — that is what `keepalive` is for — so the
+   * The caller is on its way out — that is what `keepalive` is for — so a
    * response may never be processed: a page frozen in the back/forward cache
-   * resumes long after, if ever. Teardown and the returned Promise therefore
-   * hang off sending the request rather than off the response, and the
-   * response itself is dropped. By the time it could land, the app may have
+   * resumes long after, if ever, and a page that closes never does. Teardown
+   * and the returned Promise therefore hang off sending, not off responses,
+   * and responses are dropped. By the time one could land, the app may have
    * activated this client again, and deactivating that session or running
    * `handleConnectError`'s recovery against it would be wrong.
    */
   private deactivateKeepalive(options: DeactivateOptions): Promise<void> {
+    // `DeactivateClient` carries no changes, and once the server has
+    // processed it, a `DetachDocument` that lands later is refused. So when a
+    // document holds operations the server has not acknowledged, every
+    // document leaves first with a keepalive `DetachDocument`, and
+    // `DeactivateClient` follows once those settle.
+    //
+    // Presence-only changes do not count: the server clears this client's
+    // presence when it deactivates, so `DeactivateClient` alone, sent at once,
+    // covers them. Nor do the operations of a document whose writes the
+    // server refuses: it leaves with the others, without them.
+    //
+    // All requests go out on the page's last turn; only `DeactivateClient`
+    // waits on a response, and a page that closes or freezes may never process
+    // it. Detaching every document, not only the dirty ones, means the server
+    // is then left holding a client with nothing attached, which its
+    // housekeeping deactivates later.
+    //
+    // A keepalive detach the app sent earlier is not relied on: if it fails,
+    // the changes it carried would be lost. Each document gets a detach of its
+    // own; the server skips changes it already took and refuses a second
+    // detach of a document already detached.
+    const docs = [...this.attachmentMap.values()].filter(
+      (a): a is Attachment<Document<unknown, any>> =>
+        a.resource instanceof Document,
+    );
+    const dirty = (a: Attachment<Document<unknown, any>>) =>
+      !a.isWriteRejected() && a.resource.hasLocalOperations();
+    // Dirty documents go first: in-flight keepalive bodies share one small
+    // browser quota, and theirs are the requests that must not be refused.
+    const ordered = docs.some(dirty)
+      ? [...docs.filter(dirty), ...docs.filter((a) => !dirty(a))]
+      : [];
+    const detaches: Array<Promise<unknown>> = [];
+    for (const a of ordered) {
+      const rejected = a.isWriteRejected();
+      try {
+        detaches.push(
+          this.detachDocument(a.resource, {
+            keepalive: true,
+            leaving: true,
+            excludeLocalChanges: rejected,
+            // A refused document may mint nothing more, and a detach already
+            // under way minted the clear.
+            skipPresenceClear: rejected || a.isDetaching(),
+          }),
+        );
+      } catch (err) {
+        // Teardown below must run regardless. The document stays attached on
+        // the server until `DeactivateClient` lands, or, if the page is gone
+        // before it can be sent, until housekeeping deactivates the client.
+        logger.debug(`[DC] c:"${this.getKey()}" keepalive detach err :`, err);
+      }
+    }
+
+    const clientId = this.id!;
+    const send = () => this.sendDeactivateKeepalive(clientId, options);
+    if (detaches.length) {
+      Promise.allSettled(detaches).then(send);
+    } else {
+      send();
+    }
+
+    this.deactivateInternal();
+    logger.info(`[DC] c"${this.getKey()}" deactivated`);
+    return Promise.resolve();
+  }
+
+  /**
+   * `sendDeactivateKeepalive` sends `DeactivateClient` with `keepalive` and
+   * drops the response.
+   */
+  private sendDeactivateKeepalive(
+    clientId: string,
+    options: DeactivateOptions,
+  ): void {
     try {
       this.rpcClient
         .deactivateClient(
           {
-            clientId: this.id!,
+            clientId,
             synchronous: options.synchronous,
           },
           {
@@ -1169,15 +1249,11 @@ export class Client {
           logger.debug(`[DC] c:"${this.getKey()}" keepalive err :`, err);
         });
     } catch (err) {
-      // The request never left, e.g. the page froze first. Tear down anyway:
-      // otherwise the Watch stream stays open and peers keep seeing a client
-      // that is gone.
+      // The request never left, e.g. the page froze first. The caller tears
+      // down anyway: otherwise the Watch stream stays open and peers keep
+      // seeing a client that is gone.
       logger.debug(`[DC] c:"${this.getKey()}" keepalive send err :`, err);
     }
-
-    this.deactivateInternal();
-    logger.info(`[DC] c"${this.getKey()}" deactivated`);
-    return Promise.resolve();
   }
 
   /**
@@ -2077,6 +2153,17 @@ export class Client {
     opts: {
       keepalive?: boolean;
       skipPresenceClear?: boolean;
+      /**
+       * Sends the detach without the local changes, for a document whose
+       * writes the server refuses.
+       */
+      excludeLocalChanges?: boolean;
+      /**
+       * Set by `deactivateKeepalive`, which tears the session down right
+       * after this call returns: the request has to leave in this turn, and
+       * its response is never applied.
+       */
+      leaving?: boolean;
     } = { keepalive: false },
   ): Promise<Document<R, P>> {
     if (!this.isActive()) {
@@ -2113,20 +2200,43 @@ export class Client {
       const ownsSession = this.captureSession();
       const ownsAttachment = () =>
         ownsSession() && this.attachmentMap.get(doc.getKey()) === attachment;
+      const clientId = this.id!;
       try {
-        // Wait for any in-progress sync to finish before detaching.
-        await attachment.waitForSyncComplete();
-        if (!ownsAttachment()) {
-          return doc;
+        // Wait for any in-progress sync to finish before detaching. A leaving
+        // detach does not: it must put its request out in this same turn,
+        // before `deactivateKeepalive` tears the session down, and an
+        // in-flight PushPull may never answer on a page that is going away.
+        // Its pack carries every unacked change and the server skips the ones
+        // it has already taken: PushPull and DetachDocument take the same
+        // per-client document lock there, so the two are never applied at
+        // once. Its response, which could pull the same remote changes again,
+        // is never applied.
+        if (!opts.leaving) {
+          await attachment.waitForSyncComplete();
+          if (!ownsAttachment()) {
+            return doc;
+          }
         }
 
         const res = await this.pushWithPresenceBase(
           doc,
-          () => converter.toChangePack(doc.createChangePack()),
+          () => {
+            // A keepalive detach carries its presence in full, so the server
+            // cannot refuse it for want of a presence base: the resend that
+            // answers that refusal would come after teardown, if at all.
+            if (opts.keepalive && !opts.excludeLocalChanges) {
+              doc.restorePresencePatches();
+            }
+            return converter.toChangePack(
+              doc.createChangePack({
+                excludeLocalChanges: opts.excludeLocalChanges,
+              }),
+            );
+          },
           (changePack) =>
             this.rpcClient.detachDocument(
               {
-                clientId: this.id!,
+                clientId,
                 documentId: attachment.resourceID,
                 changePack,
               },

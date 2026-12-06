@@ -1,0 +1,74 @@
+**Created**: 2026-12-06
+
+# Send the last local change before a keepalive deactivate
+
+## Problem
+
+Since v0.7.27 (#1522), `deactivate({ keepalive: true })` tears the client
+down locally in the same turn it sends `DeactivateClient`. A keepalive
+`detach` started in that same turn is still parked at its first `await`
+(`waitForSyncComplete`) when the teardown runs, so it wakes to a session it
+no longer owns and returns without sending anything. The change the user made
+just before leaving is lost, silently.
+
+`DeactivateClient` carries no change pack, so calling `deactivate` alone —
+what the docs recommend, what `deactivateOnUnload` and React's
+`YorkieProvider` do — loses unpushed changes too, on every version.
+
+Sending both requests at once is not enough either. The server's
+`DeactivateClient` is asynchronous by default, and a `DetachDocument` that
+lands after it is refused (`ensure activated client`, or
+`change clientSeq must increase by one`). Measured on a v0.7.29 server: with
+the `await` removed, same-turn calls still lost 12–17% of changes, and every
+one when the detach arrived 5ms late.
+
+## Plan
+
+- [x] `deactivateKeepalive`: when any document holds operations the server
+      has not acknowledged, send a keepalive `DetachDocument` for every
+      attached document (dirty ones first), tear down locally at once, and
+      send `DeactivateClient` once the detaches settle. Otherwise send
+      `DeactivateClient` alone, at once, as before.
+- [x] Presence-only changes do not count as unpushed: the server clears the
+      client's presence when it deactivates (`Document.hasLocalOperations`).
+- [x] A detach sent on the way out (`leaving`) skips `waitForSyncComplete`:
+      the server skips changes it already took, PushPull and DetachDocument
+      take the same per-client document lock there, and its response is
+      never applied. A keepalive detach the app calls on its own still waits.
+- [x] A keepalive detach sends its presence in full
+      (`restorePresencePatches`), so a lost presence base cannot refuse it —
+      the resend that answers that refusal would come after teardown.
+- [x] A document whose writes the server refuses leaves without its changes
+      (`createChangePack({ excludeLocalChanges })`), untouched.
+- [x] Do not rely on a keepalive detach the app sent earlier: if it fails,
+      its changes would be lost. The deactivate sends its own.
+- [x] A detach that throws while it is built must not skip teardown.
+- [x] Integration coverage in
+      `packages/sdk/test/integration/keepalive_detach_order_test.ts`.
+- [x] CHANGELOG: an Unreleased `Fixed` entry.
+
+## Out of scope
+
+- Closing the remaining gap: on a page that closes or freezes before the
+  detach responses are processed, `DeactivateClient` is never sent. The
+  documents are detached and the changes saved, but the client row stays
+  activated, with nothing attached, until housekeeping deactivates it
+  (`ClientDeactivateThreshold`, 24h by default). Removing it needs the server
+  to take the changes and the deactivation in one request.
+- The offline store keeps a document's envelope after a keepalive
+  deactivate detaches it on the server. This predates the change: the
+  previous keepalive path never cleared the store either.
+- `detachDocument`'s comment that "the server drops this client's presence on
+  detach regardless": only the deactivate path (cluster-side detach) clears
+  presence; a client's own `DetachDocument` does not.
+- Docs (`js-sdk.mdx`): describe the new behaviour once released.
+
+## Verification
+
+- `pnpm verify:fast`
+- Against a v0.7.29 server:
+  `pnpm sdk exec vitest run test/integration/keepalive_detach_order_test.ts`
+  plus the `client`, `document`, `presence`, `duplicate_attach` and `channel`
+  integration suites.
+- A local `yorkie:latest` older than v0.7.24 hides the server-side race
+  (#2112 stale client cache): it accepts a detach after deactivation.

@@ -1918,6 +1918,14 @@ export class Document<
   }
 
   /**
+   * `hasLocalOperations` returns whether a local change not yet pushed
+   * carries operations, i.e. touches the root rather than only the presence.
+   */
+  public hasLocalOperations(): boolean {
+    return this.localChanges.some((change) => change.hasOperations());
+  }
+
+  /**
    * `toBytes` serializes the full restorable state of this document into a
    * self-contained byte envelope: the root and presences (as a snapshot), the
    * checkpoint, the changeID (lamport, version vector, actor), and the pending
@@ -2465,8 +2473,16 @@ export class Document<
    * `createChangePack` create change pack of the local changes to send to the
    * remote server.
    */
-  public createChangePack(): ChangePack<P> {
-    const changes = Array.from(this.localChanges);
+  public createChangePack(opts?: {
+    /**
+     * Leaves the local changes out, as for a document whose writes the server
+     * refuses. The document itself is not touched.
+     */
+    excludeLocalChanges?: boolean;
+  }): ChangePack<P> {
+    const changes = opts?.excludeLocalChanges
+      ? []
+      : Array.from(this.localChanges);
     const checkpoint = this.checkpoint.increaseClientSeq(changes.length);
     return ChangePack.create(
       this.key,
