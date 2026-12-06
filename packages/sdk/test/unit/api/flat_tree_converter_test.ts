@@ -21,7 +21,9 @@ import { create, equals, toBinary } from '@bufbuild/protobuf';
 import { converter, MaxFlatTreeTokens } from '@yorkie-js/sdk/src/api/converter';
 import {
   ChangeIDSchema,
+  ChangePackSchema,
   ChangeSchema,
+  CheckpointSchema,
   FlatTreeAnchorSchema,
   FlatTreeMarker as PbFlatTreeMarker,
   FlatTreeMarkerSchema,
@@ -80,6 +82,7 @@ import { FlatTreeEditOperation } from '@yorkie-js/sdk/src/document/operation/fla
 import { FlatTreeStyleOperation } from '@yorkie-js/sdk/src/document/operation/flat_tree_style_operation';
 import { SetOperation } from '@yorkie-js/sdk/src/document/operation/set_operation';
 import { Code, YorkieError } from '@yorkie-js/sdk/src/util/error';
+import { Document } from '@yorkie-js/sdk/src/document/document';
 
 const flatActor = '000000000000000000000001';
 const flatTick = (lamport: number) =>
@@ -710,6 +713,58 @@ describe('FlatTree converter', () => {
           change(2, set('b', halfTree())),
         ]),
       );
+      expect((err as YorkieError).code).toBe(Code.ErrInvalidArgument);
+    });
+
+    // Every character and marker takes bytes of the message, which bounds
+    // them already, so the message's budget counts only ghost characters: a
+    // pull pack holding large pastes others made still decodes.
+    it('the budget counts only ghost characters', () => {
+      const nearly = toBinary(
+        JSONElementSchema,
+        pbTree(node(0, true, ghosts(MaxFlatTreeTokens - 10))),
+      );
+      const text = toBinary(
+        JSONElementSchema,
+        pbTree(node(0, false, chars('abcdefghijklmnopqrstuvwxyz'))),
+      );
+      expect(() =>
+        converter.fromChanges([
+          change(1, set('a', nearly)),
+          change(2, set('b', text)),
+        ]),
+      ).not.toThrow();
+    });
+
+    it('the limit counts the changes and the snapshot of a pack', () => {
+      const snapshot = toBinary(
+        SnapshotSchema,
+        create(SnapshotSchema, {
+          root: create(JSONElementSchema, {
+            body: {
+              case: 'jsonObject',
+              value: create(JSONElement_JSONObjectSchema, {
+                createdAt: pbInitialTick(),
+                nodes: [
+                  create(RHTNodeSchema, {
+                    key: 'a',
+                    element: pbTree(node(0, true, ghosts(half))),
+                  }),
+                ],
+              }),
+            },
+          }),
+        }),
+      );
+      const pack = converter.fromChangePack(
+        create(ChangePackSchema, {
+          documentKey: 'k',
+          checkpoint: create(CheckpointSchema, { serverSeq: 1n }),
+          snapshot,
+          changes: [change(1, set('t', halfTree()))],
+        }),
+      );
+      const err = errorOf(() => new Document('k').applyChangePack(pack));
       expect((err as YorkieError).code).toBe(Code.ErrInvalidArgument);
     });
 

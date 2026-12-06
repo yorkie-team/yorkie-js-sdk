@@ -66,6 +66,13 @@ export class ChangePack<P extends Indexable> {
    */
   private capabilities: Array<string>;
 
+  /**
+   * `flatGhosts` is how many FlatTree ghost characters the changes decoded
+   * into, which the snapshot's decode leaves out of the budget the pack
+   * shares (see `MaxFlatTreeTokens`). It is not encoded.
+   */
+  private flatGhosts = 0;
+
   constructor(
     key: string,
     checkpoint: Checkpoint,
@@ -186,5 +193,21 @@ export class ChangePack<P extends Indexable> {
    */
   public hasCapability(capability: string): boolean {
     return this.capabilities.includes(capability);
+  }
+
+  /**
+   * `getFlatGhosts` returns how many FlatTree ghost characters the changes of
+   * this pack decoded into.
+   */
+  public getFlatGhosts(): number {
+    return this.flatGhosts;
+  }
+
+  /**
+   * `setFlatGhosts` sets how many FlatTree ghost characters the changes of
+   * this pack decoded into.
+   */
+  public setFlatGhosts(flatGhosts: number): void {
+    this.flatGhosts = flatGhosts;
   }
 }

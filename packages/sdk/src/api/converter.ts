@@ -1879,10 +1879,10 @@ function fromOperations(
  */
 function fromChanges<P extends Indexable>(
   pbChanges: Array<PbChange>,
+  // Every change shares one FlatTree budget.
+  budget: FlatBudget = newFlatBudget(),
 ): Array<Change<P>> {
   const changes: Array<Change<P>> = [];
-  // Every change of the pack shares one FlatTree token budget.
-  const budget = newFlatBudget();
 
   for (const pbChange of pbChanges) {
     changes.push(
@@ -1913,16 +1913,21 @@ function fromCheckpoint(pbCheckpoint: PbCheckpoint): Checkpoint {
 function fromChangePack<P extends Indexable>(
   pbPack: PbChangePack,
 ): ChangePack<P> {
-  return ChangePack.create<P>(
+  // The changes and the snapshot of a pack share one budget: the snapshot is
+  // decoded later, within what the changes left (`getFlatGhosts`).
+  const budget = newFlatBudget();
+  const pack = ChangePack.create<P>(
     pbPack.documentKey!,
     fromCheckpoint(pbPack.checkpoint!),
     pbPack.isRemoved,
-    fromChanges(pbPack.changes),
+    fromChanges(pbPack.changes, budget),
     fromVersionVector(pbPack.versionVector),
     pbPack.snapshot,
     pbPack.epoch,
     pbPack.capabilities,
   );
+  pack.setFlatGhosts(MaxFlatTreeTokens - budget.left);
+  return pack;
 }
 
 /**
@@ -2155,6 +2160,9 @@ function fromSchemaRules(pbRules: Array<PbRule>): Array<Rule> {
  */
 function bytesToSnapshot<P extends Indexable>(
   bytes?: Uint8Array,
+  // FlatTree ghost characters the message decoded already: those of the
+  // changes of the pack that carried the snapshot
+  flatGhosts = 0,
 ): {
   root: CRDTObject;
   presences: Map<ActorID, P>;
@@ -2168,8 +2176,9 @@ function bytesToSnapshot<P extends Indexable>(
 
   const snapshot = fromBinary(PbSnapshotSchema, bytes);
   return {
-    // The whole snapshot shares one FlatTree token budget.
-    root: fromElement(snapshot.root!, newFlatBudget()) as CRDTObject,
+    // The whole snapshot shares one FlatTree budget with what its pack's
+    // changes left.
+    root: fromElement(snapshot.root!, newFlatBudget(flatGhosts)) as CRDTObject,
     presences: fromPresences<P>(snapshot.presences),
   };
 }
@@ -2543,34 +2552,38 @@ function fromRequiredTicket(pb: PbTimeTicket | undefined, field: string) {
 }
 
 /**
- * `MaxFlatTreeTokens` is the most tokens one message -- a change pack, an
- * operation list or a snapshot -- may decode into across all its FlatTrees
- * and token runs, as Go's converter.MaxFlatTreeTokens. A run of ghost
- * characters travels as its length, so a few bytes could otherwise ask for
- * any number of tokens: the count is checked before anything is made, and is
- * one for the whole message so that trees each under it cannot add up past
- * it.
+ * `MaxFlatTreeTokens` bounds what FlatTree tokens decode into, as Go's
+ * converter.MaxFlatTreeTokens. A run of ghost characters travels as its
+ * length, so a few bytes could ask for any number of tokens; every character
+ * and marker takes bytes of the message, which bounds them already. So two
+ * counts are kept, both checked before anything is made: a token run (an
+ * edit's content, a restore span, or the nodes of one tree) holds at most
+ * this many tokens, and one message -- a change pack with its snapshot, or a
+ * snapshot -- holds at most this many ghost characters across all its runs,
+ * so that trees each under it cannot add up past it.
  */
 export const MaxFlatTreeTokens = 1 << 24;
 
 /**
- * `FlatBudget` is how many tokens a message may still decode into, shared by
- * every token run the message holds.
+ * `FlatBudget` is how many ghost characters a message may still decode
+ * into, shared by every token run the message holds.
  */
 type FlatBudget = { left: number };
 
 /**
- * `newFlatBudget` returns the budget of one message.
+ * `newFlatBudget` returns the budget of one message, less `spent` ghost
+ * characters decoded already.
  */
-function newFlatBudget(): FlatBudget {
-  return { left: MaxFlatTreeTokens };
+function newFlatBudget(spent = 0): FlatBudget {
+  return { left: MaxFlatTreeTokens - Math.max(spent, 0) };
 }
 
 /**
  * `FlatTokensRule` is what a decoded token run may hold: `ghosts` tells
  * whether it may hold ghost characters and the ghost flag (only a removed
  * node of a snapshot, where the purge made them), `limit` how many tokens
- * the run itself may hold, and `budget` what the message has left.
+ * the run itself may hold, and `budget` how many ghost characters the message
+ * has left.
  */
 type FlatTokensRule = { ghosts: boolean; limit: number; budget: FlatBudget };
 
@@ -2593,18 +2606,19 @@ function codePointCount(s: string): number {
 }
 
 /**
- * `countFlatTreeTokens` counts the tokens the run decodes into, refusing a
- * body it may not hold before any of them is made.
+ * `countFlatTreeTokens` counts the tokens the run decodes into and how many
+ * of them are ghost characters, refusing a body it may not hold before any
+ * of them is made.
  */
 function countFlatTreeTokens(
   pbTokens: PbFlatTreeTokens,
   rule: FlatTokensRule,
-): number {
+): [number, number] {
   if (pbTokens.ghost && !rule.ghosts) {
     throw invalidFlatTree('ghost flag where no ghost may be');
   }
-  const limit = Math.min(rule.limit, rule.budget.left);
   let count = 0;
+  let ghosts = 0;
   for (const pbToken of pbTokens.tokens) {
     const body = pbToken.body;
     switch (body.case) {
@@ -2616,6 +2630,12 @@ function countFlatTreeTokens(
           throw invalidFlatTree('ghost characters where no ghost may be');
         }
         count += body.value;
+        ghosts += body.value;
+        if (ghosts > rule.budget.left) {
+          throw invalidFlatTree(
+            `more than ${rule.budget.left} ghost characters`,
+          );
+        }
         break;
       case 'marker':
         count++;
@@ -2623,11 +2643,11 @@ function countFlatTreeTokens(
       default:
         throw invalidFlatTree('token body missing');
     }
-    if (count > limit) {
-      throw invalidFlatTree(`more than ${limit} tokens`);
+    if (count > rule.limit) {
+      throw invalidFlatTree(`more than ${rule.limit} tokens`);
     }
   }
-  return count;
+  return [count, ghosts];
 }
 
 /**
@@ -2641,7 +2661,7 @@ function fromFlatTreeTokens(
   if (!pbTokens) {
     throw invalidFlatTree('tokens missing');
   }
-  rule.budget.left -= countFlatTreeTokens(pbTokens, rule);
+  rule.budget.left -= countFlatTreeTokens(pbTokens, rule)[1];
   const tokens: Array<FlatToken> = [];
   for (const pbToken of pbTokens.tokens) {
     const body = pbToken.body;
@@ -3011,16 +3031,20 @@ function fromFlatTree(
   const rga = new RGATreeSplit<FlatTokens>();
   const decoded = new Map<string, RGATreeSplitNode<FlatTokens>>();
   let current = rga.getHead();
-  // The tokens of every node count against the message's budget, checked
-  // before any node is decoded.
+  // The tokens of every node count against the tree's limit, and their
+  // ghost characters against the message's budget, checked before any node
+  // is decoded.
   const probe = { ...budget };
+  let total = 0;
   for (const pbNode of pbTree.nodes) {
     if (pbNode?.value) {
-      probe.left -= countFlatTreeTokens(pbNode.value, {
+      const [count, ghosts] = countFlatTreeTokens(pbNode.value, {
         ghosts: true,
-        limit: MaxFlatTreeTokens,
+        limit: MaxFlatTreeTokens - total,
         budget: probe,
       });
+      total += count;
+      probe.left -= ghosts;
     }
   }
   const rule = { ghosts: true, limit: MaxFlatTreeTokens, budget };

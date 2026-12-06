@@ -1661,6 +1661,7 @@ export class Document<
           pack.getVersionVector()!,
           pack.getSnapshot()!,
           pack.getCheckpoint().getClientSeq(),
+          pack.getFlatGhosts(),
         );
       } else {
         this.applyChanges(pack.getChanges(), OpSource.Remote);
@@ -2859,14 +2860,21 @@ export class Document<
 
   /**
    * `applySnapshot` applies the given snapshot into this document.
+   * `flatGhosts` is how many FlatTree ghost characters the changes of the
+   * pack that carried it decoded into, which its decode leaves out of the
+   * pack's budget.
    */
   public applySnapshot(
     serverSeq: bigint,
     snapshotVector: VersionVector,
     snapshot?: Uint8Array,
     clientSeq: number = -1,
+    flatGhosts = 0,
   ) {
-    const { root, presences } = converter.bytesToSnapshot<P>(snapshot);
+    const { root, presences } = converter.bytesToSnapshot<P>(
+      snapshot,
+      flatGhosts,
+    );
     this.root = new CRDTRoot(root);
     this.presences = presences;
     this.absorbedRemote = true;
