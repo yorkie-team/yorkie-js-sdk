@@ -1918,6 +1918,30 @@ export class Document<
   }
 
   /**
+   * `hasLocalOperations` returns whether a local change not yet pushed
+   * carries operations, i.e. touches the root rather than only the presence.
+   */
+  public hasLocalOperations(): boolean {
+    return this.localChanges.some((change) => change.hasOperations());
+  }
+
+  /**
+   * `hasLocalPresenceClear` returns whether the last presence change among
+   * the local changes not yet pushed clears this client's presence. A clear
+   * followed by a later put or patch does not count: the presence it leaves
+   * stored is the later one.
+   */
+  public hasLocalPresenceClear(): boolean {
+    for (let i = this.localChanges.length - 1; i >= 0; i--) {
+      const presenceChange = this.localChanges[i].getPresenceChange();
+      if (presenceChange) {
+        return presenceChange.type === PresenceChangeType.Clear;
+      }
+    }
+    return false;
+  }
+
+  /**
    * `toBytes` serializes the full restorable state of this document into a
    * self-contained byte envelope: the root and presences (as a snapshot), the
    * checkpoint, the changeID (lamport, version vector, actor), and the pending
