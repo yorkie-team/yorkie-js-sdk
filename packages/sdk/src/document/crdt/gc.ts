@@ -42,10 +42,23 @@ export type GCPair = {
 };
 
 /**
+ * `PurgeResult` is how much a purge changed the document by, besides
+ * dropping the purged child, in live and in gc.
+ */
+export type PurgeResult = { live?: DataSize; gc?: DataSize };
+
+/**
  * `GCParent` is an interface for the parent of the garbage collection target.
  */
 export interface GCParent {
-  purge(node: GCChild): void;
+  /**
+   * `purge` purges `node`. It may return how much the purge changed the rest
+   * of the document by, such as the place, identity and ledger a ghost keeps
+   * (see `RGATreeSplit.purgeToGhost`), so the root can keep the document
+   * size right: the child's whole size leaves gc, and what the purge left
+   * behind comes back.
+   */
+  purge(node: GCChild): PurgeResult | void;
 
   /**
    * `purgeBarrierAt` is an optional capability of a GC parent whose surviving

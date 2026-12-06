@@ -28,7 +28,12 @@ import {
   VersionVector,
   ticketKnown,
 } from '@yorkie-js/sdk/src/document/time/version_vector';
-import { GCChild, GCPair, GCParent } from '@yorkie-js/sdk/src/document/crdt/gc';
+import {
+  GCChild,
+  GCPair,
+  GCParent,
+  PurgeResult,
+} from '@yorkie-js/sdk/src/document/crdt/gc';
 import { Code, YorkieError } from '@yorkie-js/sdk/src/util/error';
 import {
   DataSize,
@@ -2317,7 +2322,14 @@ export class RGATreeSplit<T extends RGATreeSplitValue> implements GCParent {
   /**
    * `purge` physically purges the given node from RGATreeSplit.
    */
-  public purge(node: RGATreeSplitNode<T>): void {
+  public purge(node: RGATreeSplitNode<T>): PurgeResult | void {
+    this.unlink(node);
+  }
+
+  /**
+   * `unlink` takes `node` out of the list, the trees and both chains.
+   */
+  private unlink(node: RGATreeSplitNode<T>): void {
     this.cancelled?.delete(node);
     this.treeByIndex.delete(node);
     this.treeByID.remove(node.getID());

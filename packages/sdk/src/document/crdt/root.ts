@@ -896,9 +896,18 @@ export class CRDTRoot {
         continue;
       }
 
-      pair.parent.purge(pair.child);
+      // The size is read before the purge: a ghost purge changes the child in
+      // place, and what it leaves behind comes back as kept.
+      const size = pair.child.getDataSize();
+      const kept = pair.parent.purge(pair.child);
 
-      subDataSize(this.docSize.gc, pair.child.getDataSize());
+      subDataSize(this.docSize.gc, size);
+      if (kept?.live) {
+        addDataSizes(this.docSize.live, kept.live);
+      }
+      if (kept?.gc) {
+        addDataSizes(this.docSize.gc, kept.gc);
+      }
       this.gcPairMap.delete(key);
       count += 1;
     }
