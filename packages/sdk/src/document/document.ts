@@ -76,6 +76,7 @@ import { JSONObject } from '@yorkie-js/sdk/src/document/json/object';
 import { Counter } from '@yorkie-js/sdk/src/document/json/counter';
 import { Text } from '@yorkie-js/sdk/src/document/json/text';
 import { Tree } from '@yorkie-js/sdk/src/document/json/tree';
+import { FlatTree } from '@yorkie-js/sdk/src/document/json/flat_tree';
 import { CRDTRoot, RootStats } from '@yorkie-js/sdk/src/document/crdt/root';
 import { CRDTObject } from '@yorkie-js/sdk/src/document/crdt/object';
 import { Channel } from '@yorkie-js/sdk/src/document/presence/presence';
@@ -583,7 +584,13 @@ type JsonObject = { [key: string]: Json | undefined };
  */
 export type Indexable = Record<string, Json>;
 
-export type LeafElement = PrimitiveValue | Primitive | Text | Counter | Tree;
+export type LeafElement =
+  | PrimitiveValue
+  | Primitive
+  | Text
+  | Counter
+  | Tree
+  | FlatTree;
 export type BaseArray<T> = JSONArray<T> | Array<T>;
 export type BaseObject<T> = JSONObject<T> | T;
 
@@ -594,7 +601,7 @@ type OpInfoOfElement<TElem> = TElem extends Text
   ? TextOpInfo
   : TElem extends Counter
     ? CounterOpInfo
-    : TElem extends Tree
+    : TElem extends Tree | FlatTree
       ? TreeOpInfo
       : TElem extends BaseArray<any>
         ? ArrayOpInfo

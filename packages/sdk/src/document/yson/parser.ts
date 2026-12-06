@@ -27,7 +27,11 @@ import type {
   YSONBinData,
   YSONCounter,
   YSONDedupCounter,
+  YSONFlatTree,
+  YSONFlatTreeRule,
 } from './types';
+import type { TreeNodeRule } from '@yorkie-js/schema/src/rulesets';
+import { newFlatSchema } from '@yorkie-js/sdk/src/document/crdt/flat_rules';
 
 /**
  * `parse` parses a YSON string into a typed JavaScript object.
@@ -35,6 +39,7 @@ import type {
  * YSON extends JSON to support Yorkie CRDT types:
  * - `Text([...])` for Text CRDT
  * - `Tree(...)` for Tree CRDT
+ * - `FlatTree({"root":...,"rules":[...]})` for FlatTree CRDT
  * - Standard JSON for primitives, objects, and arrays
  *
  * @param yson - YSON formatted string
@@ -95,6 +100,7 @@ const ysonConstructors = [
   'Long',
   'Int',
   'Text',
+  'FlatTree',
   'Tree',
 ];
 
@@ -597,6 +603,10 @@ function postprocessValue(value: any): YSONValue {
     } as YSONText;
   }
 
+  if (value.__yson_type === 'FlatTree') {
+    return postprocessFlatTree(value.__yson_data);
+  }
+
   if (value.__yson_type === 'Tree' && typeof value.__yson_data === 'object') {
     return {
       type: 'Tree',
@@ -637,6 +647,114 @@ function postprocessTextNode(node: any): YSONTextNode {
   }
 
   return result;
+}
+
+/**
+ * `postprocessFlatTree` processes the data of a FlatTree: its root, and the
+ * rules of its view schema. Unknown keys and rules that make no view schema
+ * are refused, as Go's parser does.
+ */
+function postprocessFlatTree(data: any): YSONFlatTree {
+  const invalid = (why: string) =>
+    new YorkieError(Code.ErrInvalidArgument, `invalid flat tree: ${why}`);
+  if (typeof data !== 'object' || data === null || Array.isArray(data)) {
+    throw invalid('not an object');
+  }
+  for (const k of Object.keys(data)) {
+    if (k !== 'root' && k !== 'rules') {
+      throw invalid(`unknown key "${unescapeKey(k)}"`);
+    }
+  }
+  if (typeof data.root !== 'object' || data.root === null) {
+    throw invalid('root');
+  }
+  const tree: YSONFlatTree = {
+    type: 'FlatTree',
+    root: postprocessTreeNode(data.root),
+  };
+  if ('rules' in data) {
+    if (!Array.isArray(data.rules)) {
+      throw invalid('rules');
+    }
+    const rules: Array<YSONFlatTreeRule> = [];
+    for (const raw of data.rules) {
+      if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+        throw invalid('rule');
+      }
+      const rule: YSONFlatTreeRule = {
+        node_type: '',
+        content: '',
+        marks: '',
+        group: '',
+      };
+      for (const [k, v] of Object.entries(raw)) {
+        if (k === 'scoped') {
+          if (typeof v !== 'boolean') {
+            throw invalid('rule scoped');
+          }
+          if (v) {
+            rule.scoped = true;
+          }
+          continue;
+        }
+        if (typeof v !== 'string') {
+          throw invalid(`rule "${k}"`);
+        }
+        switch (k) {
+          case 'node_type':
+          case 'content':
+          case 'marks':
+          case 'group':
+            rule[k] = v;
+            break;
+          case 'table_role':
+            if (v) {
+              rule.table_role = v;
+            }
+            break;
+          default:
+            throw invalid(`rule: unknown key "${unescapeKey(k)}"`);
+        }
+      }
+      rules.push(rule);
+    }
+    try {
+      newFlatSchema(flatTreeRulesOf(rules));
+    } catch (e) {
+      throw invalid((e as Error).message);
+    }
+    if (rules.length) {
+      tree.rules = rules;
+    }
+  }
+  return tree;
+}
+
+/**
+ * `flatTreeRulesOf` converts the rules of a YSON FlatTree into the rules
+ * `yorkie.FlatTree` takes (`new FlatTree(root, { rules })`).
+ */
+export function flatTreeRulesOf(
+  rules: Array<YSONFlatTreeRule> | undefined,
+): Array<TreeNodeRule> | undefined {
+  if (!rules || !rules.length) {
+    return;
+  }
+  return rules.map((r) => {
+    const out: TreeNodeRule = {
+      nodeType: r.node_type,
+      content: r.content,
+      marks: r.marks,
+      group: r.group,
+    };
+    if (r.table_role) {
+      out.tableRole = r.table_role;
+    }
+    if (r.scoped) {
+      out.scoped = true;
+    }
+    return out;
+  });
 }
 
 /**
