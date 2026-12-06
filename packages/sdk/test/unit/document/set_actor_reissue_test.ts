@@ -20,7 +20,13 @@ import {
   Indexable,
   ReissueToken,
 } from '@yorkie-js/sdk/src/document/document';
-import { Counter, Text, Tree, JSONArray } from '@yorkie-js/sdk/src/yorkie';
+import {
+  Counter,
+  FlatTree,
+  Text,
+  Tree,
+  JSONArray,
+} from '@yorkie-js/sdk/src/yorkie';
 import { converter } from '@yorkie-js/sdk/src/api/converter';
 import { fromBinary } from '@bufbuild/protobuf';
 import { SnapshotSchema as PbSnapshotSchema } from '@yorkie-js/sdk/src/api/yorkie/v1/resources_pb';
@@ -336,6 +342,47 @@ describe('Document.setActor with reissue', function () {
     assertLocalVectors(doc, actorA);
 
     assert.equal(doc.toSortedJSON(), serverBuild(doc).toSortedJSON());
+  });
+
+  it('keeps a FlatTree made before attach converging', function () {
+    // A FlatTree travels as the bytes of a JSONElement inside its Set, so
+    // the re-issue has to open them as it does a Tree's.
+    const doc: TestDoc = new Document('d');
+    doc.update((r) => {
+      r.t = new FlatTree({
+        type: 'doc',
+        children: [
+          {
+            type: 'p',
+            attributes: { a: '1' },
+            children: [{ type: 'text', value: 'ab' }],
+          },
+        ],
+      });
+    });
+    doc.update((r) => {
+      r.t.edit(2, 2, { type: 'text', value: 'X' });
+      r.t.style(0, 1, { a: '2' });
+    });
+    const before = doc.toSortedJSON();
+
+    reissue(doc, actorA);
+    assert.equal(doc.toSortedJSON(), before);
+    assert.isUndefined(actorsOf(doc).get(InitialActorID));
+    assert.deepEqual(rootBytes(doc), rootBytes(serverBuild(doc)));
+
+    doc.update((r) => {
+      r.t.edit(1, 1, { type: 'text', value: 'Q' });
+      r.t.style(0, 1, { b: '3' });
+    });
+    assert.isUndefined(actorsOf(doc).get(InitialActorID));
+    assert.equal(doc.getRoot().t.toXML(), '<doc><p a="2" b="3">QaXb</p></doc>');
+
+    const other: TestDoc = new Document('d');
+    other.setActor(actorB);
+    other.applyChanges(wire(doc), OpSource.Remote);
+    assert.equal(other.toSortedJSON(), doc.toSortedJSON());
+    assert.deepEqual(rootBytes(other), rootBytes(doc));
   });
 
   it('re-issues a retried attach to the next actor', function () {
