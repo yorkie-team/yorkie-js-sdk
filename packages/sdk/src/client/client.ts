@@ -1076,10 +1076,12 @@ export class Client {
    * errors are dropped. A page that freezes in the back/forward cache never
    * processes a response, so waiting for one leaves the Promise pending
    * forever in Safari. If a document holds local operations the server has
-   * not acknowledged, every document is first detached with `keepalive`,
-   * carrying them, and `DeactivateClient` is sent once those detaches are
-   * answered. A page that is gone by then never sends it, and the server
-   * deactivates the client after its deactivate threshold.
+   * not acknowledged, every document whose writes the server has not refused
+   * is first detached with `keepalive`, carrying them, and `DeactivateClient`
+   * is sent once those detaches are answered. A document whose last push was
+   * refused is left to `DeactivateClient`, which detaches it server-side. A
+   * page that is gone by then never sends it, and the server deactivates the
+   * client after its deactivate threshold.
    */
   public deactivate(
     options: DeactivateOptions = { keepalive: false, synchronous: false },
@@ -1168,7 +1170,11 @@ export class Client {
     // refused too, and a detach without them could not clear its presence,
     // which only the server-side detach of a deactivation does. If the page is
     // gone before `DeactivateClient` is sent, it stays attached until
-    // housekeeping deactivates the client.
+    // housekeeping deactivates the client. `syncInternal` sets the mark on
+    // every push path, so a document refused through an explicit
+    // `client.sync()` or in Manual mode — neither of which the sync loop
+    // touches — is left out here too, rather than spending the shared
+    // keepalive quota on a detach the server will refuse.
     //
     // All requests go out on the page's last turn; only `DeactivateClient`
     // waits on a response, and a page that closes or freezes may never process
@@ -3775,17 +3781,17 @@ export class Client {
                 }
 
                 // A rejected write is this document's problem, not the
-                // client's: park the attachment and swallow the error here,
-                // so it never reaches `Promise.all` below. Letting it through
-                // would take `handleConnectError` down the non-retry path and
-                // stop the loop for every other attached document and for the
-                // channel heartbeats that keep their sessions alive.
-                // `syncInternal` has already published `write-rejected` on the
-                // document, so the app still learns why this one stopped.
+                // client's: swallow the error here, so it never reaches
+                // `Promise.all` below. Letting it through would take
+                // `handleConnectError` down the non-retry path and stop the
+                // loop for every other attached document and for the channel
+                // heartbeats that keep their sessions alive. `syncInternal`
+                // has already parked the attachment and published
+                // `write-rejected` on the document, so the loop skips it from
+                // here on and the app learns why this one stopped.
                 if (
                   unretryableWriteCodes.some((code) => isErrorCode(e, code))
                 ) {
-                  attachment.markWriteRejected();
                   return;
                 }
 
@@ -4753,15 +4759,18 @@ export class Client {
       ]);
 
       // The server refused to store what was pushed, and will refuse it again:
-      // the push is not retried for these codes, and the sync loop parks this
-      // document. `sync-failed` alone cannot be told apart from a network
-      // blip, so report the reason too. Published here, next to the status the
-      // app already gets, so it covers the sync loop and an explicit
-      // `sync(doc)` alike.
+      // the push is not retried for these codes, and the attachment is parked
+      // so the sync loop skips it. `sync-failed` alone cannot be told apart
+      // from a network blip, so report the reason too. Both happen here, next
+      // to the status the app already gets, so they cover the sync loop, an
+      // explicit `sync(doc)` and a Manual-mode document alike — the loop never
+      // reaches the last two, and a keepalive deactivate reads the mark to
+      // decide which documents it may detach.
       const rejection = unretryableWriteCodes.find((code) =>
         isErrorCode(err, code),
       );
       if (rejection) {
+        attachment.markWriteRejected();
         doc.publish([
           {
             type: DocEventType.WriteRejected,

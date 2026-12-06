@@ -168,6 +168,37 @@ describe('Server rejections that resending cannot fix', () => {
     ]);
   });
 
+  it('parks a document the server refuses on an explicit sync', async () => {
+    const err = rejection(
+      Code.ErrDocumentSizeExceedsLimit,
+      'document size exceeds limit',
+    );
+    const { client, doc } = await attachedToRejectingServer(err);
+
+    // The sync loop never reaches a Manual-mode document, so the mark has to
+    // be set by the push path itself. Without it a keepalive deactivate below
+    // would spend the shared quota on a detach carrying the refused pack.
+    await client.sync(doc).catch(() => {});
+    const attachment = (client as any).attachmentMap.get(doc.getKey());
+    assert.isTrue(attachment.isWriteRejected());
+
+    const detached: Array<string> = [];
+    let deactivated = 0;
+    (client as any).rpcClient.detachDocument = async (req: any) => {
+      detached.push(req.documentId);
+      return create(DetachDocumentResponseSchema, {});
+    };
+    (client as any).rpcClient.deactivateClient = async () => {
+      deactivated++;
+      return {};
+    };
+
+    await client.deactivate({ keepalive: true });
+
+    assert.isEmpty(detached, 'the refused document is left to the deactivate');
+    assert.strictEqual(deactivated, 1, 'DeactivateClient is still sent');
+  });
+
   it('still retries a ResourceExhausted error that carries no Yorkie code', async () => {
     const client = new yorkie.Client({ rpcAddr: 'http://localhost' });
     const err = new ConnectError('slow down', ConnectCode.ResourceExhausted);

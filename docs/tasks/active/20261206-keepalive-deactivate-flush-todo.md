@@ -41,6 +41,10 @@ one when the detach arrived 5ms late.
       the resend that answers that refusal would come after teardown.
 - [x] A document whose writes the server refuses is left to
       `DeactivateClient`, whose server-side detach also clears its presence.
+- [x] `syncInternal` parks the attachment on a refused push, next to the
+      `write-rejected` it already publishes, so an explicit `client.sync()`
+      and a Manual-mode document — neither of which the sync loop reaches —
+      are left out of the keepalive detaches too.
 - [x] Do not rely on a keepalive detach the app sent earlier: if it fails,
       its changes would be lost. The deactivate sends its own.
 - [x] A detach that throws while it is built must not skip teardown.
@@ -71,9 +75,6 @@ one when the detach arrived 5ms late.
 - `restorePresencePatches` rewrites only the earliest pending patch. A pack
   whose first patch the server already took, followed by a lost presence
   base, can still be refused. Narrow; needs a Document-level change.
-- `client.sync()` that fails with a size error publishes `write-rejected`
-  without `markWriteRejected()` (only the sync loop marks). Pre-existing;
-  a keepalive deactivate then sends that document's refused detach.
 
 ## Verification
 
