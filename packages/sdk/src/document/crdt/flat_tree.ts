@@ -948,7 +948,10 @@ export class CRDTFlatTree extends CRDTElement {
 
   /**
    * `restore` revives the spans under their original identities (undo).
-   * Spans that cannot be restored are refused before anything changes.
+   * Spans that cannot be restored are refused before anything changes (it
+   * throws); a failure past that check comes back as the result's last
+   * element with what was done before it, which the caller accounts before
+   * it throws.
    */
   public restore(
     spans: Array<FlatRestoreSpan>,
@@ -958,14 +961,10 @@ export class CRDTFlatTree extends CRDTElement {
     // refused before anything changes
     this.validateRestore(spans);
     this.version++;
-    let result;
-    try {
-      result = this.rga.restore(spans, executedAt, fallbackAnchor);
-    } catch (err) {
-      // Past the check only a broken invariant throws, with some spans
-      // restored: the view is rebuilt whole.
+    const result = this.rga.restore(spans, executedAt, fallbackAnchor);
+    if (result[5]) {
+      // Some of the spans were restored: the view is rebuilt whole.
       this.flatDirtyAll = true;
-      throw err;
     }
     for (const node of result[1]) {
       this.noteDeepening(node.getValue());

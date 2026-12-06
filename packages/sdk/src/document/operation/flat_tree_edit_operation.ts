@@ -485,7 +485,7 @@ export class FlatTreeEditOperation extends Operation {
         }
       }
       if (toRestore.length) {
-        const [untombstoned, , , liveDiff, pending] = tree.restore(
+        const [untombstoned, , , liveDiff, pending, broken] = tree.restore(
           toRestore,
           this.getExecutedAt(),
           this.fromPos,
@@ -504,6 +504,10 @@ export class FlatTreeEditOperation extends Operation {
           root.unregisterGCPair({ parent: tree.getRGA(), child: node });
         }
         addDataSizes(total, liveDiff);
+        if (broken) {
+          // accounted above, as far as it went
+          throw broken;
+        }
       }
     } finally {
       root.acc(total);

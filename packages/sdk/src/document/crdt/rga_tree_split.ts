@@ -1344,7 +1344,9 @@ export class RGATreeSplit<T extends RGATreeSplitValue> implements GCParent {
    *   - no piece exists (GC'd)  → recreate a node with the original ID
    *
    * Returns [untombstonedNodes, recreatedNodes, changes, liveDiff,
-   * pendingGCPairs]. `changes` describes the revived content as insertions
+   * pendingGCPairs, broken]. `broken` is set when a ghost failed past the
+   * check, which only a broken invariant can make; the rest is then what
+   * was done before it, which the caller still accounts before it throws. `changes` describes the revived content as insertions
    * (ascending index) so editor bindings and remote sync can be driven
    * the same way as a normal edit.
    *
@@ -1372,10 +1374,15 @@ export class RGATreeSplit<T extends RGATreeSplitValue> implements GCParent {
     Array<ValueChange<T>>,
     DataSize,
     Array<GCPair>,
+    Error | undefined,
   ] {
     // Checked before anything changes, so a span that cannot be restored
     // leaves the tree as it was.
     this.validateRestore(spans);
+    // A ghost that fails past the check breaks an invariant: the restore
+    // stops there and returns what it did with the error, for the caller to
+    // account.
+    let broken: Error | undefined;
     const untombstoned: Array<RGATreeSplitNode<T>> = [];
     const recreated: Array<RGATreeSplitNode<T>> = [];
     const liveDiff = { data: 0, meta: 0 };
@@ -1387,7 +1394,7 @@ export class RGATreeSplit<T extends RGATreeSplitValue> implements GCParent {
     // fallback anchor — which would rebuild the run reversed. Spans arrive in
     // document order, so this is always the recreated fragment's left neighbour.
     let chainAnchor: RGATreeSplitNode<T> | undefined;
-    for (const span of spans) {
+    spanLoop: for (const span of spans) {
       const pieces = this.findPiecesOverlapping(
         span.createdAt,
         span.start,
@@ -1426,18 +1433,18 @@ export class RGATreeSplit<T extends RGATreeSplitValue> implements GCParent {
             // cancels is the one uncancelled removal by that actor: one actor
             // cannot remove a piece already removed in its view. No other
             // removal holds it if there is none.
-            // A ghost the span cannot refill is refused before its removal
-            // is cancelled: a live ghost would stay so. (`validateRestore`
-            // has checked it already.)
+            // `validateRestore` has checked that the span refills every
+            // ghost it covers; checked again before the removal is
+            // cancelled, as a live ghost would stay so.
             const offset = target.getID().getOffset() - span.start;
             const ghost = ghostSize
               ? (target.getValue() as unknown as GhostableValue)
               : undefined;
             if (ghost && !ghost.canRefill(span.value, offset)) {
-              throw new YorkieError(
-                Code.ErrInvalidArgument,
-                `invalid restore span value: span [${span.start}, ${span.end}) misses a character of a ghost`,
+              broken = new Error(
+                `restore failed after its spans were checked: span [${span.start}, ${span.end}) misses a character of a ghost`,
               );
+              break spanLoop;
             }
             let live = false;
             const d = target.uncancelledRemovalBy(executedAt.getActorID());
@@ -1448,7 +1455,19 @@ export class RGATreeSplit<T extends RGATreeSplitValue> implements GCParent {
             if (live) {
               // A ghost gets its content back from the span (content never
               // changes, so the span's copy is the content).
-              ghost?.refill(span.value, offset);
+              try {
+                ghost?.refill(span.value, offset);
+              } catch (err) {
+                // Reported with the result, so its GC pair is released;
+                // still a ghost, it stays counted in live once.
+                addDataSizes(liveDiff, target.getDataSize());
+                subDataSize(liveDiff, ghostSize!);
+                untombstoned.push(target);
+                broken = new Error(
+                  `restore failed after its spans were checked: ${err}`,
+                );
+                break spanLoop;
+              }
               // Repair splay weights on the path to root (length 0 → len).
               this.treeByIndex.splayNode(target);
               if (ghostSize) {
@@ -1554,7 +1573,7 @@ export class RGATreeSplit<T extends RGATreeSplitValue> implements GCParent {
     }
     changes.sort((a, b) => a.from - b.from);
 
-    return [untombstoned, recreated, changes, liveDiff, pendingGCPairs];
+    return [untombstoned, recreated, changes, liveDiff, pendingGCPairs, broken];
   }
 
   /**

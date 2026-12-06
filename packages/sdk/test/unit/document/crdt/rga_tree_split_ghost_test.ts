@@ -36,6 +36,19 @@ const actorA = '000000000000000000000001';
 const actorB = '000000000000000000000002';
 
 /**
+ * `ghostFault`, when armed, makes the GhostValues fail where
+ * `validateRestore` has passed, which only a broken invariant can do:
+ * `canRefill` answers false after `canRefillOK` calls, and `refill` throws
+ * when `refillFails`.
+ */
+const ghostFault = {
+  armed: false,
+  canRefillOK: 0,
+  calls: 0,
+  refillFails: false,
+};
+
+/**
  * `GhostValue` is a ghostable run of characters for these tests: no element
  * type implements `GhostableValue` yet, and the ghost purge must work for any
  * value that does. A ghost keeps its length and drops its characters.
@@ -83,13 +96,20 @@ class GhostValue implements GhostableValue {
     this.ghost = true;
   }
 
-  /** `canRefill` is always true: the tests give whole spans. */
+  /** `canRefill` is true but under `ghostFault`: the tests give whole spans. */
   public canRefill(): boolean {
+    if (ghostFault.armed) {
+      ghostFault.calls++;
+      return ghostFault.calls <= ghostFault.canRefillOK;
+    }
     return true;
   }
 
   /** `refill` gets the characters back from a removed span. */
   public refill(from: unknown, offset: number): void {
+    if (ghostFault.armed && ghostFault.refillFails) {
+      throw new Error('refill fault');
+    }
     this.s = String(from).substring(offset, offset + this.n);
     this.ghost = false;
   }
@@ -322,4 +342,79 @@ describe('CRDTRoot garbage collection', () => {
       });
     });
   }
+});
+
+// A restore that fails after `validateRestore` passed, which only a broken
+// invariant can make, returns what was done before it with the error, for
+// the caller to account, instead of throwing it away. Ported from Go's
+// TestGhostRestoreFailingMidway.
+describe('RGATreeSplit restore failing midway', () => {
+  // "ab" is removed and kept as a tombstone, "cd" removed and purged into a
+  // ghost; the undo restores both spans, "ab" first.
+  const setup = () => {
+    const f = new Replica(true);
+    f.edit(actorA, 0, 0, 'abcdef');
+    const ab = f.edit(actorA, 0, 2);
+    const cd = f.edit(actorA, 0, 2);
+    f.purge(cd.pairs);
+    expect(f.text()).toBe('ef');
+    return { f, spans: [...ab.spans, ...cd.spans] };
+  };
+  const live = (f: Replica) => {
+    const size = { data: 0, meta: 0 };
+    for (const node of f.nodes()) {
+      if (!node.isRemoved() || node.getValue().isGhost()) {
+        size.data += node.getDataSize().data;
+        size.meta += node.getDataSize().meta;
+      }
+    }
+    return size;
+  };
+
+  it('a ghost refused past the check', () => {
+    const { f, spans } = setup();
+    Object.assign(ghostFault, { armed: true, canRefillOK: 1, calls: 0 });
+    try {
+      const [untombstoned, , , , , err] = f.s.restore(spans, f.tick(actorA));
+      expect(err).toBeInstanceOf(Error);
+      expect(untombstoned.length).toBe(1);
+      expect(untombstoned[0].getValue().toString()).toBe('ab');
+      expect(f.text()).toBe('abef');
+    } finally {
+      Object.assign(ghostFault, { armed: false, refillFails: false });
+    }
+  });
+
+  it('a refill failing past the check', () => {
+    const { f, spans } = setup();
+    const before = live(f);
+    Object.assign(ghostFault, {
+      armed: true,
+      canRefillOK: 100,
+      calls: 0,
+      refillFails: true,
+    });
+    try {
+      const [untombstoned, , , liveDiff, , err] = f.s.restore(
+        spans,
+        f.tick(actorA),
+      );
+      expect(err).toBeInstanceOf(Error);
+      // the ghost is reported, so its pair is released, but stays counted
+      // in live once; the tombstone revived moves its size from gc to live
+      // when its pair is released, outside liveDiff
+      expect(untombstoned.length).toBe(2);
+      const after = live(f);
+      const ab = untombstoned[0].getDataSize();
+      expect({
+        data: after.data - before.data,
+        meta: after.meta - before.meta,
+      }).toEqual({
+        data: liveDiff.data + ab.data,
+        meta: liveDiff.meta + ab.meta,
+      });
+    } finally {
+      Object.assign(ghostFault, { armed: false, refillFails: false });
+    }
+  });
 });

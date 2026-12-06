@@ -372,8 +372,18 @@ export class CRDTText<A extends Indexable = Indexable> extends CRDTElement {
     DataSize,
     Array<GCPair>,
   ] {
-    const [untombstoned, recreated, valueChanges, liveDiff, pendingGCPairs] =
-      this.rgaTreeSplit.restore(spans, executedAt, fallbackAnchor);
+    const [
+      untombstoned,
+      recreated,
+      valueChanges,
+      liveDiff,
+      pendingGCPairs,
+      broken,
+    ] = this.rgaTreeSplit.restore(spans, executedAt, fallbackAnchor);
+    // A text value is never a ghost, so nothing breaks past the check.
+    if (broken) {
+      throw broken;
+    }
     return [
       untombstoned,
       recreated,
