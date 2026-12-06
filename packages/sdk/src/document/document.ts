@@ -1926,6 +1926,16 @@ export class Document<
   }
 
   /**
+   * `hasLocalPresenceClear` returns whether a local change not yet pushed
+   * clears this client's presence.
+   */
+  public hasLocalPresenceClear(): boolean {
+    return this.localChanges.some(
+      (change) => change.getPresenceChange()?.type === PresenceChangeType.Clear,
+    );
+  }
+
+  /**
    * `toBytes` serializes the full restorable state of this document into a
    * self-contained byte envelope: the root and presences (as a snapshot), the
    * checkpoint, the changeID (lamport, version vector, actor), and the pending

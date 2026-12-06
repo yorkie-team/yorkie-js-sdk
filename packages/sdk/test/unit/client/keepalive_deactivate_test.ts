@@ -31,6 +31,8 @@ import {
 } from '@yorkie-js/sdk/src/api/yorkie/v1/resources_pb';
 import { AttachDocumentResponseSchema } from '@yorkie-js/sdk/src/api/yorkie/v1/yorkie_pb';
 import { Code, YorkieError } from '@yorkie-js/sdk/src/util/error';
+import { converter } from '@yorkie-js/sdk/src/api/converter';
+import { PresenceChangeType } from '@yorkie-js/sdk/src/document/presence/change';
 
 /**
  * `deferred` returns a promise whose settlement the test controls. It stands
@@ -351,7 +353,9 @@ describe('deactivate({ keepalive: true }) without a response', () => {
       // unmount, a page back from the bfcache — must not be left activated on
       // the server until its deactivate threshold.
       expect(client.rpcClient.deactivateClient).not.toHaveBeenCalled();
-      await vi.advanceTimersByTimeAsync(10000);
+      await vi.advanceTimersByTimeAsync(9999);
+      expect(client.rpcClient.deactivateClient).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
       expect(client.rpcClient.deactivateClient).toHaveBeenCalledTimes(1);
       expect(client.rpcClient.deactivateClient.mock.calls[0][0].clientId).toBe(
         'id-1',
@@ -364,6 +368,75 @@ describe('deactivate({ keepalive: true }) without a response', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('sends DeactivateClient once when the detach answers before the timer', async () => {
+    const sent = deferred<void>();
+    const response = deferred<any>();
+    const client: any = makeClient(async () => ({}), {
+      attachDocument: vi.fn(async (req: any) =>
+        attachResponse('answered-detach', req.changePack),
+      ),
+      detachDocument: vi.fn(() => {
+        sent.resolve();
+        return response.promise;
+      }),
+    });
+    await client.activate();
+    const doc = new Document<{ k: string }>('answered-detach');
+    await client.attach(doc, { syncMode: SyncMode.Manual });
+    doc.update((r) => {
+      r.k = 'typed';
+    });
+
+    vi.useFakeTimers();
+    try {
+      await client.deactivate({ keepalive: true });
+      await sent.promise;
+      const timers = vi.getTimerCount();
+
+      response.resolve(attachResponse('answered-detach', emptyPack()));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(client.rpcClient.deactivateClient).toHaveBeenCalledTimes(1);
+      // The answer cleared the flush timer, so nothing is left to fire.
+      expect(vi.getTimerCount()).toBe(timers - 1);
+
+      await vi.advanceTimersByTimeAsync(10000);
+      expect(client.rpcClient.deactivateClient).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('mints the presence clear when the attachment is detaching without one queued', async () => {
+    const detachDocument = vi.fn(async (req: any) =>
+      attachResponse('no-clear-yet', req.changePack),
+    );
+    const client: any = makeClient(async () => ({}), {
+      attachDocument: vi.fn(async (req: any) =>
+        attachResponse('no-clear-yet', req.changePack),
+      ),
+      detachDocument,
+    });
+    await client.activate();
+    const doc = new Document<{ k: string }>('no-clear-yet');
+    await client.attach(doc, { syncMode: SyncMode.Manual });
+    doc.update((r) => {
+      r.k = 'typed';
+    });
+    // `resync` marks the attachment detaching before it mints anything, and
+    // a client's own detach does not clear presence on the server.
+    client.attachmentMap.get('no-clear-yet').markDetaching();
+    expect(doc.hasLocalPresenceClear()).toBe(false);
+
+    await client.deactivate({ keepalive: true });
+    await waitFor(() => detachDocument.mock.calls.length > 0);
+
+    const types = converter
+      .fromChangePack(detachDocument.mock.calls[0][0].changePack)
+      .getChanges()
+      .map((c) => c.getPresenceChange()?.type);
+    expect(types).toContain(PresenceChangeType.Clear);
   });
 
   it('sends the deferred DeactivateClient with the id of the session it closes', async () => {

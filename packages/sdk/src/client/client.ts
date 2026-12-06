@@ -1221,8 +1221,11 @@ export class Client {
           this.detachDocument(a.resource, {
             keepalive: true,
             leaving: true,
-            // A detach already under way minted the clear.
-            skipPresenceClear: a.isDetaching(),
+            // A detach already under way may have minted the clear; a second
+            // one is noise. Only a queued clear counts: `resync` marks the
+            // attachment detaching without minting one, and a client's own
+            // detach does not clear presence on the server.
+            skipPresenceClear: a.resource.hasLocalPresenceClear(),
           }),
         );
       } catch (err) {
@@ -1243,14 +1246,17 @@ export class Client {
       this.sendDeactivateKeepalive(clientId, options);
     };
     if (detaches.length) {
-      void Promise.allSettled(detaches).then(send);
       // A detach that never answers must not hold `DeactivateClient` back for
       // good. The wait orders the two requests on the server; it is not a
       // condition for sending. Whichever caller is still running when the
       // timer fires — an SPA unmount, a page that resumes from the
       // back/forward cache — gets its client deactivated rather than left
       // activated until the server's deactivate threshold.
-      setTimeout(send, KeepaliveFlushTimeoutMs);
+      const timer = setTimeout(send, KeepaliveFlushTimeoutMs);
+      void Promise.allSettled(detaches).then(() => {
+        clearTimeout(timer);
+        send();
+      });
     } else {
       send();
     }
@@ -2186,7 +2192,10 @@ export class Client {
    * normally mints. It exists for `resync`, whose whole premise is that this
    * client may mint no further change: the server is refusing its writes, and
    * the discarded queue has left a `clientSeq` hole that any new change would
-   * present. The server drops the client's presence on detach regardless.
+   * present. The server does not clear presence on a client's own detach
+   * (only the server-side detach of a deactivation does), so the presence
+   * stays stored in the document until this client puts a new one on its
+   * next attach.
    */
   private detachDocument<R, P extends Indexable>(
     doc: Document<R, P>,
@@ -2219,9 +2228,9 @@ export class Client {
     // `ErrRefused`, and that would come straight back out of `detach` — before
     // any task is enqueued, so synchronously, at call sites that have nowhere
     // to put it (React's unmount cleanup calls `client.detach` unguarded). The
-    // clear is a courtesy to the other peers, not part of the detach contract:
-    // the server drops this client's presence on detach regardless. So skip it
-    // when it cannot be minted rather than failing the detach over it.
+    // server does not clear presence on a client's own detach, so a skipped
+    // clear leaves the presence stored in the document; that is still better
+    // than failing the detach over it. So skip it when it cannot be minted.
     if (!opts.skipPresenceClear && doc.isMintable()) {
       doc.update((_, p) => p.clear());
     }
@@ -2484,8 +2493,10 @@ export class Client {
       // empty and `discardLocalChanges` leaves the counter past the acked
       // checkpoint, so any change minted here would present a `clientSeq` hole
       // and be rejected with `ErrInvalidClientSeq` — turning the recovery into
-      // a second dead end. The server drops this client's presence on detach
-      // anyway, and `resetForReanchor` clears it locally a moment later.
+      // a second dead end. The presence stays stored on the server — a
+      // client's own detach does not clear it — until the re-attach that
+      // follows puts this client's presence again; `resetForReanchor` clears
+      // it locally a moment later.
       await this.detachDocument(doc, { skipPresenceClear: true });
     } catch (err) {
       // The detach is the point of no return, and it did not happen: hand the

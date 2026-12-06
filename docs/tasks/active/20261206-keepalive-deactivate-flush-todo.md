@@ -54,6 +54,11 @@ one when the detach arrived 5ms late.
 - [x] Integration coverage in
       `packages/sdk/test/integration/keepalive_detach_order_test.ts`.
 - [x] CHANGELOG: an Unreleased `Fixed` entry.
+- [x] Clear the flush timer once the detaches settle.
+- [x] Skip the presence clear on a leaving detach only when one is queued
+      (`Document.hasLocalPresenceClear`), not whenever the attachment is
+      detaching: `resync` marks it detaching without minting one.
+- [x] Correct the comments that said a client's own detach clears presence.
 
 ## Out of scope
 
@@ -67,12 +72,14 @@ one when the detach arrived 5ms late.
   12–17% of the changes against a v0.7.29 server (see Problem), and sending
   it alone loses them all. It needs the server to take the changes and the
   deactivation in one request.
-- The offline store keeps a document's envelope after a keepalive
-  deactivate detaches it on the server. This predates the change: the
-  previous keepalive path never cleared the store either.
-- `detachDocument`'s comment that "the server drops this client's presence on
-  detach regardless": only the deactivate path (cluster-side detach) clears
-  presence; a client's own `DetachDocument` does not.
+- A write-rejected document, left to `DeactivateClient`, keeps its offline
+  envelope, as every document did on the previous keepalive path; the
+  leaving detach now clears it for the others.
+- `resync` detaches without a presence clear, and a client's own
+  `DetachDocument` does not clear presence on the server (measured on
+  v0.7.29: the presence stays stored after the detach and after a later
+  deactivation). The presence lingers until the re-attach puts it again.
+  Pre-existing; the comments now say so instead of the opposite.
 - Docs (`js-sdk.mdx`): describe the new behaviour once released.
 - Keepalive bodies share a ~64 KiB browser quota. Dirty documents go first,
   but if their pending changes exceed it, a refused detach loses them.

@@ -315,7 +315,7 @@ describe('keepalive deactivate flushes the last change', () => {
     expect(root.list).toEqual(['a']);
   });
 
-  it('a detach whose response never comes (bfcache, page close): teardown at once, DeactivateClient left to housekeeping', async ({
+  it('a detach whose response never comes (bfcache, page close): teardown at once, DeactivateClient held back', async ({
     task,
   }) => {
     const key = toDocKey(`${Date.now()}-${task.name}`);
@@ -587,7 +587,9 @@ describe('with a second, clean document attached', () => {
     await waitUntil(() => server.length === 2);
     await sleep(100);
 
-    // DeactivateClient never leaves, but both detaches reached the server.
+    // DeactivateClient is held back while the detaches are unanswered (for up
+    // to KeepaliveFlushTimeoutMs; a page that closes never sends it), but both
+    // detaches reached the server.
     expect(calls).toEqual(['detachDocument', 'detachDocument']);
     expect(server).toEqual(['done', 'done']);
     expect(await readFromServer(`${key}-dirty`)).toBe('typed-before-leaving');
@@ -665,20 +667,6 @@ describe('presence-only changes', () => {
   type Presence = { name: string; cursor?: number };
 
   /**
-   * `storedPresence` attaches `key` with a fresh client and returns the
-   * presence the document itself holds for `actor`, online or not.
-   */
-  async function storedPresence(key: string, actor: string) {
-    const c = new yorkie.Client({ rpcAddr: testRPCAddr });
-    await c.activate();
-    const d = new yorkie.Document<Root, Presence>(key);
-    await c.attach(d, { syncMode: SyncMode.Manual });
-    const p = d.getPresenceForTest(actor);
-    await c.deactivate();
-    return p;
-  }
-
-  /**
    * `setupPresence` activates c1 and attaches `key` with a presence.
    */
   async function setupPresence(key: string, syncMode = SyncMode.Manual) {
@@ -697,7 +685,7 @@ describe('presence-only changes', () => {
     const key = toDocKey(`${Date.now()}-${task.name}`);
     const { c1, d1, actor, calls } = await setupPresence(key);
     // Control: the presence is stored before leaving.
-    expect(await storedPresence(key, actor)).toEqual({ name: 'c1' });
+    expect(await storedPresenceOf(key, actor)).toEqual({ name: 'c1' });
 
     // DocumentProvider cleanup mints the presence clear, then YorkieProvider
     // cleanup deactivates.
@@ -709,7 +697,7 @@ describe('presence-only changes', () => {
     await waitUntil(() => calls.includes('deactivateClient:done'));
     expect(calls).toEqual(['deactivateClient', 'deactivateClient:done']);
     expect(
-      await eventually(() => storedPresence(key, actor), undefined),
+      await eventually(() => storedPresenceOf(key, actor), undefined),
     ).toBeUndefined();
   });
 
@@ -725,7 +713,7 @@ describe('presence-only changes', () => {
 
     expect(calls).toEqual(['deactivateClient']);
     expect(
-      await eventually(() => storedPresence(key, actor), undefined),
+      await eventually(() => storedPresenceOf(key, actor), undefined),
     ).toBeUndefined();
   });
 
@@ -771,6 +759,6 @@ describe('presence-only changes', () => {
     ]);
     expect(await readFromServer(`${key}-b`)).toBe('typed-before-leaving');
     // The presence-only document was detached with the client's own clear.
-    expect(await storedPresence(`${key}-a`, actor)).toBeUndefined();
+    expect(await storedPresenceOf(`${key}-a`, actor)).toBeUndefined();
   });
 });

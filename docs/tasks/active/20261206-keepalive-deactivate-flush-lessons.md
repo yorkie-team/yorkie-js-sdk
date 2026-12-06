@@ -114,3 +114,16 @@ reviewed).
   live page, multi-patch presence packs, and `sync()` not marking a refused
   document.
 
+### Cleanup after round 5
+
+- The flush timer outlived a settled flush; it is cleared now, and the unit
+  tests pin the 10s bound and the answered-first order.
+- `skipPresenceClear: a.isDetaching()` assumed a detach under way had minted
+  the clear, but `resync` marks the attachment detaching first. Measured on
+  v0.7.29 that a client's own detach leaves the presence stored, and that a
+  later deactivation does not clear it for a document already detached, so a
+  skipped clear is a lasting stale presence. The skip now checks for a queued
+  clear.
+- Three comments claimed the server clears presence on a client's own detach;
+  rewritten to what the server does.
+
