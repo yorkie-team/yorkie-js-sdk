@@ -1669,9 +1669,16 @@ export class FlatView {
         return v;
       }
     }
+    // the last block starting at or before lo, and the one before it
     let a = 0;
-    for (let i = 0; i < blocks.length && blocks[i].start <= lo; i++) {
-      a = i;
+    for (let l = 0, h = blocks.length - 1; l <= h; ) {
+      const m = (l + h) >> 1;
+      if (blocks[m].start <= lo) {
+        a = m;
+        l = m + 1;
+      } else {
+        h = m - 1;
+      }
     }
     a = Math.max(0, a - 1);
     let j = blocks.length;
@@ -1688,7 +1695,11 @@ export class FlatView {
       [j, blocks.length],
     ]) {
       for (let i = lo2; i < hi2; i++) {
-        for (const sc of blocks[i].ext?.values() ?? []) {
+        const ext = blocks[i].ext;
+        if (!ext) {
+          continue;
+        }
+        for (const sc of ext.values()) {
           if (scopeLive(t, sc.id, memo) !== sc.live) {
             noteReason('outside scope');
             return;
@@ -1711,20 +1722,19 @@ export class FlatView {
         continue;
       }
       // the kept blocks a rebuild may stop at: the first token of each, at
-      // its unit, with the same deepening open
-      const keep = new Map<string, number>();
-      for (let k = j; k < blocks.length; k++) {
-        const f = blocks[k].first;
-        if (f) {
-          keep.set(f.toIDString(), k);
-        }
-      }
+      // its unit, with the same deepening open. The units the rebuild asks
+      // about only grow, so the kept block at a unit is found by walking on.
       let stoppedAt = -1;
+      let k = j;
       const res = collectBlocks(t, from, (unit, id, deep) => {
-        const k = keep.get(id.toIDString());
+        while (k < blocks.length && blocks[k].start + delta < unit) {
+          k++;
+        }
+        const f = k < blocks.length ? blocks[k].first : undefined;
         if (
-          k !== undefined &&
-          unit === blocks[k].start + delta &&
+          f &&
+          blocks[k].start + delta === unit &&
+          f.equals(id) &&
           deep.signature() === blocks[k].deep.signature()
         ) {
           stoppedAt = k;
@@ -2586,9 +2596,10 @@ export class FlatView {
     }
     for (; node.parent; node = node.parent) {
       path.push(
-        pathKids(
+        pathIndexOf(
           this.kids(node.parent.parent ? node.parent : this.root),
-        ).indexOf(node),
+          node,
+        ),
       );
     }
     return path.reverse();
@@ -2650,6 +2661,23 @@ function charIndexOf(n: FlatNode, units: number): number {
     );
   }
   return k;
+}
+
+/**
+ * `pathIndexOf` is the index of n among the children a path counts (see
+ * `pathKids`), -1 when it is not one of them.
+ */
+function pathIndexOf(children: Array<FlatNode>, n: FlatNode): number {
+  let k = 0;
+  for (const c of children) {
+    if (c === n) {
+      return c.isText() && c.size() === 0 ? -1 : k;
+    }
+    if (!(c.isText() && c.size() === 0)) {
+      k++;
+    }
+  }
+  return -1;
 }
 
 /**
