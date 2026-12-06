@@ -169,6 +169,21 @@ async function waitFor(cond: () => boolean, timeout = 1000): Promise<void> {
   }
 }
 
+/**
+ * `waitUntil` is `waitFor` for a condition that has to be read asynchronously,
+ * such as a store removal that lands after the detach it is chained to.
+ */
+async function waitUntil(
+  cond: () => Promise<boolean>,
+  timeout = 1000,
+): Promise<void> {
+  const deadline = Date.now() + timeout;
+  while (!(await cond())) {
+    if (Date.now() > deadline) throw new Error('waitUntil: timed out');
+    await new Promise((r) => setTimeout(r, 5));
+  }
+}
+
 async function settles(p: Promise<unknown>, ms = 50): Promise<boolean> {
   let done = false;
   p.then(
@@ -622,7 +637,16 @@ describe('deactivate({ keepalive: true }) without a response', () => {
     ).toBeUndefined();
   });
 
-  it('flushes a store-backed document whose append log is poisoned', async () => {
+  /**
+   * `poisonedClient` stands up a store-backed client holding one attached
+   * document whose append log has a hole — the case `deactivateKeepalive`
+   * flushes, because the store cannot be replayed past it. `answer` gates the
+   * detach's response so a test can look at the store before and after it.
+   */
+  async function poisonedClient(
+    detachAnswer: (req: any) => Promise<unknown>,
+    opts: Record<string, unknown> = {},
+  ) {
     const store = new MemoryDocStore();
     const sentPack = deferred<PbChangePack>();
     const client: any = makeClient(
@@ -633,10 +657,10 @@ describe('deactivate({ keepalive: true }) without a response', () => {
         ),
         detachDocument: vi.fn(async (req: any) => {
           sentPack.resolve(req.changePack);
-          return attachResponse('poisoned-doc', req.changePack);
+          return detachAnswer(req);
         }),
       },
-      { store },
+      { store, ...opts },
     );
     await client.activate();
     const doc = new Document<{ k: string }>('poisoned-doc');
@@ -648,17 +672,81 @@ describe('deactivate({ keepalive: true }) without a response', () => {
     doc.update((r) => {
       r.k = 'typed';
     });
+    const storeKey = client.storeKey('poisoned-doc');
+    await client.persistQueues.get(storeKey);
+    expect(await store.load(storeKey)).toBeDefined();
+    return { client, store, storeKey, sentPack };
+  }
+
+  it('flushes a store-backed document whose append log is poisoned', async () => {
+    const answered = deferred<void>();
+    const { client, store, storeKey, sentPack } = await poisonedClient(
+      async (req: any) => {
+        await answered.promise;
+        return attachResponse('poisoned-doc', req.changePack);
+      },
+    );
 
     await client.deactivate({ keepalive: true });
 
     const pushed = await sentPack.promise;
     expect(pushed.changes.length).toBeGreaterThan(0);
+    // Not while the detach is outstanding: until the server has taken that
+    // push, the holed envelope is the only durable copy of these edits.
+    expect(await store.load(storeKey)).toBeDefined();
+
+    answered.resolve();
+    // Answered: the envelope is superseded by the push and names a row this
+    // detach left, so it must not be resumed from.
+    await waitUntil(async () => (await store.load(storeKey)) === undefined);
+  });
+
+  it('keeps the envelope of a flushed document whose detach fails', async () => {
+    const { client, store, storeKey, sentPack } = await poisonedClient(
+      async () => {
+        throw clientNotFoundError();
+      },
+    );
+
+    await client.deactivate({ keepalive: true });
+
+    await sentPack.promise;
     await waitFor(
       () => client.rpcClient.deactivateClient.mock.calls.length > 0,
     );
-    // The holed envelope is superseded by the push and names a row this
-    // detach left, so it must not be resumed from.
-    expect(await store.load(client.storeKey('poisoned-doc'))).toBeUndefined();
+    // The server took nothing, so the envelope — holed as it is — is all that
+    // is left of the session. Dropping it would be the data loss.
+    expect(await store.load(storeKey)).toBeDefined();
+  });
+
+  it('leaves the envelope alone once another session holds the document', async () => {
+    const answered = deferred<void>();
+    let heldElsewhere = false;
+    const sessionLock = {
+      acquire: vi.fn(async () =>
+        heldElsewhere ? undefined : { release: () => {} },
+      ),
+    };
+    const { client, store, storeKey, sentPack } = await poisonedClient(
+      async (req: any) => {
+        await answered.promise;
+        return attachResponse('poisoned-doc', req.changePack);
+      },
+      { sessionLock },
+    );
+
+    await client.deactivate({ keepalive: true });
+    await sentPack.promise;
+    // A page frozen in the back/forward cache processes the answer long after
+    // another tab has taken the document — and its envelope — over.
+    heldElsewhere = true;
+    answered.resolve();
+
+    await waitFor(
+      () => client.rpcClient.deactivateClient.mock.calls.length > 0,
+    );
+    await new Promise((r) => setTimeout(r, 20));
+    expect(await store.load(storeKey)).toBeDefined();
   });
 
   it('mints a final clear when a later presence change follows a queued clear', async () => {

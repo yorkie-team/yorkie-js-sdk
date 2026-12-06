@@ -174,3 +174,19 @@ reviewed).
   the detach is sent: in the teardown turn, before any await and while the
   attachment still holds the document's session lock, which is what round 7's
   late-answer removal could not promise.
+
+### Round 9
+
+- Dropping the envelope *as* the detach is sent trades one loss for another:
+  the request may be refused or never answered, and then the envelope — stale
+  or holed as it is — is the only durable copy of the session. The removal now
+  hangs off the detach's answer (`onFlushed`), which is also the only place
+  success is knowable: after teardown the leaving detach's catch owns nothing,
+  so its Promise resolves either way.
+- Hanging it off the answer puts it past the session-lock release, so the
+  envelope is no longer unambiguously ours — a page resuming from the
+  back/forward cache can answer long after another tab took the document over.
+  `removeFlushedEnvelope` probes the single-active-session lock first and skips
+  when it is held. The probe is released before the removal rather than held
+  across it: holding it would fail a concurrent attach with
+  `ErrDocumentOpenElsewhere`, which is worse than the stale envelope it guards.

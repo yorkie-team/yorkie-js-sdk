@@ -1239,6 +1239,7 @@ export class Client {
     const detaches: Array<Promise<unknown>> = [];
     for (const a of ordered) {
       try {
+        const docKey = a.resource.getKey();
         detaches.push(
           this.detachDocument(a.resource, {
             keepalive: true,
@@ -1249,23 +1250,25 @@ export class Client {
             // minting one, and a client's own detach does not clear presence
             // on the server.
             skipPresenceClear: a.resource.hasLocalPresenceClear(),
+            // Once — and only once — the server has answered that detach,
+            // what the store still holds for the document must go: the stale
+            // envelope of a document persistence was latched off for, a
+            // snapshot over a holed log. Both are behind the pack the detach
+            // just landed, and a later attach resuming from one would re-push
+            // the changes it still has queued under a checkpoint the server
+            // seeds from that same envelope, landing them a second time.
+            //
+            // Strictly on the answer. A detach that is refused, or that never
+            // answers, has taken nothing: the envelope is then the only
+            // durable copy of the session, stale or holed as it may be, and
+            // the next attach resuming from it is the one thing that can
+            // still carry those edits. Dropping it in the turn the request
+            // went out would destroy them on every offline tab close.
+            onFlushed: this.store
+              ? () => void this.removeFlushedEnvelope(docKey)
+              : undefined,
           }),
         );
-        // The detach carries the changes and leaves the document detached
-        // server-side, so whatever the store still holds for it — the stale
-        // envelope of a document persistence was latched off for, a snapshot
-        // over a holed log — is both superseded and unusable: a later attach
-        // resuming from it would present a checkpoint for a row this request
-        // detached. Best effort, as the page may be gone before it lands.
-        //
-        // The envelope is unambiguously this client's: the removal is issued
-        // in the turn that tears the session down, before anything is awaited
-        // and while the attachment still holds the document's session lock, so
-        // no client of the same identity can have taken it over — unlike the
-        // removal on a late detach answer, which had no such guarantee.
-        if (this.store) {
-          void this.removeFromStore(a.resource.getKey());
-        }
       } catch (err) {
         // Teardown below must run regardless. The document stays attached on
         // the server until `DeactivateClient` lands, or, if the page is gone
@@ -2248,6 +2251,13 @@ export class Client {
        * nothing but the push ack is taken from its response.
        */
       leaving?: boolean;
+      /**
+       * Called when a `leaving` detach has been answered, which is the only
+       * place that is known: the returned Promise resolves either way, since
+       * the session is gone by the time an error arrives and the catch below
+       * cannot tell the caller anything it still owns.
+       */
+      onFlushed?: () => void;
     } = { keepalive: false },
   ): Promise<Document<R, P>> {
     if (!this.isActive()) {
@@ -2347,7 +2357,8 @@ export class Client {
           // a re-anchor moves it, and a re-anchor restarts `clientSeq`, so the
           // ack would drop changes this request never carried. (A store-backed
           // client sends one only for a document its store does not hold
-          // durably, whose envelope `deactivateKeepalive` drops as it sends.)
+          // durably, whose envelope `deactivateKeepalive` drops once this
+          // answer says the push landed.)
           const pack = converter.fromChangePack<P>(res.changePack!);
           if (
             doc.getStatus() !== DocStatus.Attached &&
@@ -2355,6 +2366,9 @@ export class Client {
           ) {
             doc.acknowledgePushedChanges(pack);
           }
+          // The server has the changes this request carried. Only now may
+          // anything that was carrying them in its place be dropped.
+          opts.onFlushed?.();
           logger.info(`[DD] c:"${this.getKey()}" left d:"${doc.getKey()}"`);
           return doc;
         }
@@ -3375,6 +3389,50 @@ export class Client {
       }
     });
     await next;
+  }
+
+  /**
+   * `removeFlushedEnvelope` drops the persisted envelope of a document a
+   * keepalive deactivate flushed, once its detach has been answered.
+   *
+   * By then this client has torn its session down and released the document's
+   * session lock, so the envelope is no longer unambiguously ours: a page that
+   * resumes from the back/forward cache processes the answer long after
+   * another tab — or another `Client` of the same identity, which shares the
+   * `apiKey/clientKey/docKey` store scope — may have taken the document over
+   * and written an envelope of its own. So take the single-active-session lock
+   * as a probe first and skip the removal when it is held elsewhere.
+   *
+   * The probe is released before the removal rather than held across it:
+   * holding it would fail a concurrent attach with
+   * `ErrDocumentOpenElsewhere`, turning a stale envelope into a user-visible
+   * error on exactly the re-attach this is meant to protect. A session that
+   * takes the lock in that gap holds nothing the removal can lose — every byte
+   * of the envelope is behind the pack the detach landed, and its own edits
+   * are persisted after it.
+   */
+  private async removeFlushedEnvelope(docKey: string): Promise<void> {
+    if (!this.store) {
+      return;
+    }
+    const lockName =
+      'yorkie-session:' + namespaceOf(this.apiKey, this.key, docKey);
+    let handle: SessionLockHandle | undefined;
+    try {
+      handle = await this.sessionLock.acquire(lockName);
+    } catch (err) {
+      logger.warn(
+        `[PS] c:"${this.getKey()}" d:"${docKey}" session probe failed:`,
+        err,
+      );
+      return;
+    }
+    if (!handle) {
+      // Another session owns the document now; its envelope is not ours.
+      return;
+    }
+    handle.release();
+    await this.removeFromStore(docKey);
   }
 
   /**
