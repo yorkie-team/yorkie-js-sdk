@@ -389,6 +389,90 @@ describe('FlatTree', () => {
     same(d2, 'the other replica');
   });
 
+  it('shows attribute values as Tree shows them', () => {
+    // strings, a number, a boolean, an object and strings that look like
+    // JSON: each output and event must be Tree's
+    const attrs: any = {
+      s: 'str',
+      n: 1,
+      b: true,
+      o: { a: 1 },
+      j: '1',
+      js: '{"a":1}',
+      q: '"q"',
+      t: 'true',
+    };
+    const run = (make: (root: any) => any) => {
+      const d1 = new Document<any>('attrs');
+      const d2 = new Document<any>('attrs');
+      d1.setActor(A1);
+      d2.setActor(A2);
+      const local: Array<any> = [];
+      const remote: Array<any> = [];
+      const pick = (o: any) => ({
+        type: o.type,
+        from: o.from,
+        to: o.to,
+        value: o.value,
+      });
+      d1.subscribe('$.t', (e: any) => {
+        if (e.type === 'local-change')
+          local.push(...e.value.operations.map(pick));
+      });
+      d2.subscribe('$.t', (e: any) => {
+        if (e.type === 'remote-change')
+          remote.push(...e.value.operations.map(pick));
+      });
+      d1.update((r) => {
+        r.t = make({
+          type: 'doc',
+          children: [
+            {
+              type: 'p',
+              attributes: attrs,
+              children: [{ type: 'text', value: 'ab' }],
+            },
+          ],
+        });
+      });
+      syncFlat(d1, d2);
+      d1.update((r) =>
+        r.t.edit(4, 4, {
+          type: 'p',
+          attributes: attrs,
+          children: [{ type: 'text', value: 'c' }],
+        }),
+      );
+      d1.update((r) =>
+        r.t.style(0, 1, { s2: 'x', n2: 2, o2: { b: [1] }, j2: '2' }),
+      );
+      d1.update((r) => r.t.removeStyle(0, 1, ['n2']));
+      syncFlat(d1, d2);
+      const t = d2.getRoot().t;
+      return {
+        json: JSON.parse(t.toJSON()),
+        xml: t.toXML(),
+        node: t.getRootTreeNode(),
+        local,
+        remote,
+      };
+    };
+    const tree = run((root) => new Tree(root));
+    const flat = run((root) => new FlatTree(root));
+    expect(flat.xml).toBe(tree.xml);
+    expect(flat.json).toEqual(tree.json);
+    expect(flat.node).toEqual(tree.node);
+    expect(flat.local).toEqual(tree.local);
+    expect(flat.remote).toEqual(tree.remote);
+    expect(flat.json.children[0].attributes).toMatchObject({
+      n: 1,
+      b: true,
+      o: { a: 1 },
+      j: '1',
+      q: '"q"',
+    });
+  });
+
   it('refuses rules that make no view schema', () => {
     expect(
       () =>

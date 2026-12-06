@@ -62,17 +62,28 @@ import { Code, YorkieError } from '@yorkie-js/sdk/src/util/error';
 import type { TreeNode } from '@yorkie-js/sdk/src/document/crdt/tree';
 import type { Indexable } from '@yorkie-js/sdk/src/document/document';
 import type * as Devtools from '@yorkie-js/sdk/src/devtools/types';
+import { parseAttrValue } from '@yorkie-js/sdk/src/util/object';
 
 export { FlatTextType };
 
 /**
- * `readAttr` reads back an attribute value a FlatTree stores, for `toJSON`
- * and events. Values are strings, as yorkie keeps them: a value that was
- * not a string when written was stored as its JSON and reads as that text,
- * so that both SDKs show the same document.
+ * `readAttr` reads back an attribute value a FlatTree stores, for `toJSON`,
+ * `getRootTreeNode` and events, as Tree reads its own (see
+ * `parseAttrValue`): JSON is parsed, and a value that is not JSON (one
+ * written as is, by this SDK or by yorkie) reads as the string it is.
  */
-export function readAttr(v: string): string {
-  return v;
+export function readAttr(v: string): unknown {
+  return parseAttrValue(v);
+}
+
+/**
+ * `xmlAttr` is how `toXML` shows an attribute value, as Tree's does: a
+ * value that reads as a string shows that string, anything else the JSON
+ * it is stored as.
+ */
+function xmlAttr(v: string): string {
+  const read = parseAttrValue(v);
+  return typeof read === 'string' ? read : v;
 }
 
 /**
@@ -121,12 +132,17 @@ export class FlatTok {
     // the tokens of the blocks a change did not touch): name the piece
     // holding the token, as a view built now would, and as yorkie does.
     let node = this.node;
-    let offset = this.offset;
-    while (offset >= node.getContentLength() && node.getInsNext()) {
-      offset -= node.getContentLength();
-      node = node.getInsNext()!;
+    const at = node.getID().getOffset() + this.offset;
+    for (
+      let next = node.getInsNext();
+      next &&
+      next.getID().getCreatedAt().equals(node.getID().getCreatedAt()) &&
+      next.getID().getOffset() <= at;
+      next = node.getInsNext()
+    ) {
+      node = next;
     }
-    return RGATreeSplitPos.of(node.getID(), offset + 1);
+    return RGATreeSplitPos.of(node.getID(), at - node.getID().getOffset() + 1);
   }
 }
 
@@ -1802,7 +1818,7 @@ export class FlatView {
         for (const k of Object.keys(attrs).sort((a, b) =>
           a < b ? -1 : a > b ? 1 : 0,
         )) {
-          s += ` ${escapeXMLAttr(k)}="${escapeXMLAttr(attrs[k])}"`;
+          s += ` ${escapeXMLAttr(k)}="${escapeXMLAttr(xmlAttr(attrs[k]))}"`;
         }
       }
       s += '>';

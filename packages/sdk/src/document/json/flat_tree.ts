@@ -74,6 +74,8 @@ import type {
 } from '@yorkie-js/sdk/src/document/crdt/tree';
 import type * as Devtools from '@yorkie-js/sdk/src/devtools/types';
 import { Code, YorkieError } from '@yorkie-js/sdk/src/util/error';
+import { stringifyObjectValues } from '@yorkie-js/sdk/src/util/object';
+import type { Indexable } from '@yorkie-js/sdk/src/document/document';
 import { ensureNoLoneSurrogate } from '@yorkie-js/sdk/src/document/json/strings';
 
 /**
@@ -96,12 +98,13 @@ export function flatTicketKey(t: TimeTicket): string {
 }
 
 /**
- * `attrValue` is how a FlatTree stores an attribute value: a string as it
- * is (as the Go SDK does), anything else as JSON. Values read back as the
- * stored strings (see `readAttr`).
+ * `attrValue` is how a FlatTree stores an attribute value, as Tree stores
+ * its own (see `stringifyObjectValues`): a string that is not JSON as it is,
+ * which is what yorkie stores, and anything else as JSON, so that a string
+ * that looks like JSON reads back as that string. `readAttr` reads it back.
  */
 export function attrValue(v: unknown): string {
-  return typeof v === 'string' ? v : JSON.stringify(v);
+  return stringifyObjectValues({ v } as Indexable).v;
 }
 
 /**

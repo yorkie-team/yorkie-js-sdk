@@ -193,7 +193,7 @@ const scenarios: Record<string, () => Run> = {
       t.edit(4, 4, undefined, 1);
     });
     r.up('d1', (t) => t.style(0, 1, { k: 'v' }));
-    r.up('d2', (t) => t.style(5, 6, { q: '1' }));
+    r.up('d2', (t) => t.style(5, 6, { q: 'one' }));
     r.send('d1');
     r.send('d2');
     r.up('d1', (t) => t.edit(1, 3), 'remove');
@@ -350,7 +350,7 @@ const scenarios: Record<string, () => Run> = {
     r.up('d2', (t) => t.editByPath([1, 0, 1, 0, 0], [1, 0, 1, 0, 1]));
     r.send('d1');
     r.send('d2');
-    r.up('d1', (t) => t.styleByPath([1, 0, 0], [1, 0, 1], { w: '2' }));
+    r.up('d1', (t) => t.styleByPath([1, 0, 0], [1, 0, 1], { w: 'two' }));
     r.send('d1');
     return r;
   },
