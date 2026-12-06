@@ -2512,12 +2512,96 @@ function fromRequiredTicket(pb: PbTimeTicket | undefined, field: string) {
 }
 
 /**
- * `fromFlatTreeTokens` converts the given Protobuf format to model format.
+ * `MaxFlatTreeTokens` is the most tokens one FlatTree, or one token run of
+ * an operation, may decode into, as Go's converter.MaxFlatTreeTokens. A run
+ * of ghost characters travels as its length, so a few bytes could otherwise
+ * ask for any number of tokens: the count is checked before anything is
+ * made.
  */
-function fromFlatTreeTokens(pbTokens?: PbFlatTreeTokens): FlatTokens {
+export const MaxFlatTreeTokens = 1 << 24;
+
+/**
+ * `FlatTokensRule` is what a decoded token run may hold: `ghosts` tells
+ * whether it may hold ghost characters and the ghost flag (only a removed
+ * node of a snapshot, where the purge made them), and `budget` how many
+ * tokens it may still decode into, shared by the runs of one tree.
+ */
+type FlatTokensRule = { ghosts: boolean; budget: { left: number } };
+
+/**
+ * `flatTokensRule` returns a rule allowing at most `limit` tokens.
+ */
+function flatTokensRule(ghosts: boolean, limit: number): FlatTokensRule {
+  return { ghosts, budget: { left: limit } };
+}
+
+/**
+ * `codePointCount` counts the characters `for...of` gives of `s`, without
+ * making them.
+ */
+function codePointCount(s: string): number {
+  let count = 0;
+  for (let i = 0; i < s.length; i++, count++) {
+    const c = s.charCodeAt(i);
+    if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length) {
+      const d = s.charCodeAt(i + 1);
+      if (d >= 0xdc00 && d <= 0xdfff) {
+        i++;
+      }
+    }
+  }
+  return count;
+}
+
+/**
+ * `countFlatTreeTokens` counts the tokens the run decodes into, refusing a
+ * body it may not hold before any of them is made.
+ */
+function countFlatTreeTokens(
+  pbTokens: PbFlatTreeTokens,
+  rule: FlatTokensRule,
+): number {
+  if (pbTokens.ghost && !rule.ghosts) {
+    throw invalidFlatTree('ghost flag where no ghost may be');
+  }
+  let count = 0;
+  for (const pbToken of pbTokens.tokens) {
+    const body = pbToken.body;
+    switch (body.case) {
+      case 'chars':
+        count += codePointCount(body.value);
+        break;
+      case 'ghost':
+        if (!rule.ghosts) {
+          throw invalidFlatTree('ghost characters where no ghost may be');
+        }
+        count += body.value;
+        break;
+      case 'marker':
+        count++;
+        break;
+      default:
+        throw invalidFlatTree('token body missing');
+    }
+    if (count > rule.budget.left) {
+      throw invalidFlatTree(`more than ${MaxFlatTreeTokens} tokens`);
+    }
+  }
+  return count;
+}
+
+/**
+ * `fromFlatTreeTokens` converts the given Protobuf format to model format,
+ * within what `rule` allows.
+ */
+function fromFlatTreeTokens(
+  pbTokens: PbFlatTreeTokens | undefined,
+  rule: FlatTokensRule,
+): FlatTokens {
   if (!pbTokens) {
     throw invalidFlatTree('tokens missing');
   }
+  rule.budget.left -= countFlatTreeTokens(pbTokens, rule);
   const tokens: Array<FlatToken> = [];
   for (const pbToken of pbTokens.tokens) {
     const body = pbToken.body;
@@ -2535,8 +2619,6 @@ function fromFlatTreeTokens(pbTokens?: PbFlatTreeTokens): FlatTokens {
       case 'marker':
         tokens.push(fromFlatTreeMarker(body.value));
         break;
-      default:
-        throw invalidFlatTree('token body missing');
     }
   }
   const value = new FlatTokens(tokens, fromOptionalTextNodeID(pbTokens.scope));
@@ -2645,7 +2727,12 @@ function fromFlatTreeRestoreSpans(
     if (pbSpan.start < 0 || pbSpan.end < pbSpan.start) {
       throw malformed();
     }
-    const value = fromFlatTreeTokens(pbSpan.value);
+    // A span names what its tokens were when removed, never a ghost, and
+    // holds exactly end-start of them.
+    const value = fromFlatTreeTokens(
+      pbSpan.value,
+      flatTokensRule(false, pbSpan.end - pbSpan.start),
+    );
     if (value.length !== pbSpan.end - pbSpan.start) {
       throw malformed();
     }
@@ -2703,7 +2790,11 @@ function fromFlatTreeEdit(
   );
   let content: FlatTokens | undefined;
   if (pbEdit.content) {
-    content = fromFlatTreeTokens(pbEdit.content);
+    // What an edit inserts is new, so it holds no ghost.
+    content = fromFlatTreeTokens(
+      pbEdit.content,
+      flatTokensRule(false, MaxFlatTreeTokens),
+    );
     content.scope = fromOptionalTextNodeID(pbEdit.scope);
   }
   const restoreSpans = fromFlatTreeRestoreSpans(pbEdit.restoreSpans);
@@ -2870,6 +2961,18 @@ function fromFlatTree(pbTree: PbJSONElement_FlatTree): CRDTFlatTree {
   const rga = new RGATreeSplit<FlatTokens>();
   const decoded = new Map<string, RGATreeSplitNode<FlatTokens>>();
   let current = rga.getHead();
+  // The tokens of every node count against one limit, checked before any
+  // node is decoded.
+  let total = 0;
+  for (const pbNode of pbTree.nodes) {
+    if (pbNode?.value) {
+      total += countFlatTreeTokens(
+        pbNode.value,
+        flatTokensRule(true, MaxFlatTreeTokens - total),
+      );
+    }
+  }
+  const rule = flatTokensRule(true, MaxFlatTreeTokens);
   for (const pbNode of pbTree.nodes) {
     if (!pbNode) {
       throw invalidFlatTree('node missing');
@@ -2878,8 +2981,14 @@ function fromFlatTree(pbTree: PbJSONElement_FlatTree): CRDTFlatTree {
     if (!id) {
       throw invalidFlatTree('node id missing');
     }
-    const node = RGATreeSplitNode.create(id, fromFlatTreeTokens(pbNode.value));
-    node.setRemovedAt(fromTimeTicket(pbNode.removedAt));
+    const value = fromFlatTreeTokens(pbNode.value, rule);
+    const removedAt = fromTimeTicket(pbNode.removedAt);
+    // Only GC makes a ghost, of a removed node.
+    if (value.ghost && !removedAt) {
+      throw invalidFlatTree('ghost on a live node');
+    }
+    const node = RGATreeSplitNode.create(id, value);
+    node.setRemovedAt(removedAt);
     if (pbNode.removalEvents.length) {
       const events = pbNode.removalEvents.map((e) =>
         fromRequiredTicket(e, 'flat_tree_node.removal_events'),

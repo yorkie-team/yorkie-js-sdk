@@ -18,12 +18,17 @@
 
 import { describe, it, expect } from 'vitest';
 import { create, equals, toBinary } from '@bufbuild/protobuf';
-import { converter } from '@yorkie-js/sdk/src/api/converter';
+import { converter, MaxFlatTreeTokens } from '@yorkie-js/sdk/src/api/converter';
 import {
   FlatTreeAnchorSchema,
   FlatTreeMarker as PbFlatTreeMarker,
   FlatTreeMarkerSchema,
+  FlatTreeNodeSchema,
   FlatTreePendingRangeSchema,
+  FlatTreeRestoreSpan as PbFlatTreeRestoreSpan,
+  FlatTreeRestoreSpanSchema,
+  FlatTreeToken as PbFlatTreeToken,
+  FlatTreeTokens as PbFlatTreeTokens,
   FlatTreeTokenSchema,
   FlatTreeTokensSchema,
   JSONElementSchema,
@@ -32,6 +37,7 @@ import {
   Operation as PbOperation,
   OperationSchema,
   Operation_FlatTreeEditSchema,
+  RestoreMode as PbRestoreMode,
   Operation_SetSchema,
   RuleSchema,
   TextNodeIDSchema,
@@ -526,6 +532,152 @@ describe('FlatTree converter', () => {
       expect((err as YorkieError).message).toBe(
         'flat tree: materialized after no token',
       );
+    });
+  });
+  describe('TestFlatTreeTokenValidation', () => {
+    const ghosts = (n: number): PbFlatTreeToken =>
+      create(FlatTreeTokenSchema, { body: { case: 'ghost', value: n } });
+    const chars = (v: string): PbFlatTreeToken =>
+      create(FlatTreeTokenSchema, { body: { case: 'chars', value: v } });
+    const edit = (
+      content?: PbFlatTreeTokens,
+      ...spans: Array<PbFlatTreeRestoreSpan>
+    ) =>
+      create(OperationSchema, {
+        body: {
+          case: 'flatTreeEdit',
+          value: create(Operation_FlatTreeEditSchema, {
+            parentCreatedAt: pbTick(1),
+            from: create(TextNodePosSchema, { createdAt: pbTick(1) }),
+            to: create(TextNodePosSchema, { createdAt: pbTick(1) }),
+            executedAt: pbTick(2),
+            content,
+            restoreSpans: spans,
+            restoreMode: spans.length
+              ? PbRestoreMode.RESTORE
+              : PbRestoreMode.UNSPECIFIED,
+          }),
+        },
+      });
+    const span = (start: number, end: number, value: PbFlatTreeTokens) =>
+      create(FlatTreeRestoreSpanSchema, {
+        createdAt: pbTick(1),
+        start,
+        end,
+        value,
+      });
+    const tokens = (...ts: Array<PbFlatTreeToken>) =>
+      create(FlatTreeTokensSchema, { tokens: ts });
+
+    const cases: Record<string, PbOperation> = {
+      // a ghost count asks for a token each before anything else is read
+      'edit content asking for 2^32-1 ghosts': edit(
+        tokens(ghosts(2 ** 32 - 1)),
+      ),
+      'edit content asking for more tokens than the limit': edit(
+        tokens(ghosts(MaxFlatTreeTokens + 1)),
+      ),
+      'ghost characters in edit content': edit(tokens(chars('a'), ghosts(2))),
+      'ghost flag on edit content': edit(
+        create(FlatTreeTokensSchema, { ghost: true, tokens: [chars('a')] }),
+      ),
+      'ghost characters in a restore span': edit(
+        undefined,
+        span(0, 2, tokens(ghosts(2))),
+      ),
+      'a restore span asking for 2^32-1 ghosts': edit(
+        undefined,
+        span(0, 2 ** 30, tokens(ghosts(2 ** 32 - 1))),
+      ),
+      'ghost flag on a restore span': edit(
+        undefined,
+        span(
+          0,
+          1,
+          create(FlatTreeTokensSchema, { ghost: true, tokens: [chars('a')] }),
+        ),
+      ),
+      'a token without a body': edit(tokens(create(FlatTreeTokenSchema, {}))),
+    };
+    for (const [name, op] of Object.entries(cases)) {
+      it(name, () => {
+        const err = errorOf(() => decodeOps([op]));
+        expect(err).toBeInstanceOf(YorkieError);
+        expect((err as YorkieError).code).toBe(Code.ErrInvalidArgument);
+      });
+    }
+
+    it('a restore span longer than its range is refused', () => {
+      expect(() =>
+        decodeOps([edit(undefined, span(0, 1, tokens(chars('ab'))))]),
+      ).toThrow();
+    });
+
+    const node = (
+      offset: number,
+      removed: boolean,
+      ...ts: Array<PbFlatTreeToken>
+    ) =>
+      create(FlatTreeNodeSchema, {
+        id: create(TextNodeIDSchema, { createdAt: pbTick(1), offset }),
+        value: tokens(...ts),
+        removedAt: removed ? pbTick(3) : undefined,
+      });
+    const decodeTree = (...nodes: Array<ReturnType<typeof node>>) => {
+      const bytes = toBinary(
+        JSONElementSchema,
+        create(JSONElementSchema, {
+          body: {
+            case: 'flatTree',
+            value: create(JSONElement_FlatTreeSchema, {
+              createdAt: pbTick(1),
+              nodes,
+            }),
+          },
+        }),
+      );
+      return errorOf(() =>
+        decodeOps([
+          create(OperationSchema, {
+            body: {
+              case: 'set',
+              value: create(Operation_SetSchema, {
+                parentCreatedAt: pbInitialTick(),
+                key: 't',
+                value: create(JSONElementSimpleSchema, {
+                  type: ValueType.FLAT_TREE,
+                  createdAt: pbTick(1),
+                  value: bytes,
+                }),
+                executedAt: pbTick(1),
+              }),
+            },
+          }),
+        ]),
+      );
+    };
+
+    it('a snapshot asking for 2^32-1 ghosts is refused', () => {
+      expect(decodeTree(node(0, true, ghosts(2 ** 32 - 1)))).toBeInstanceOf(
+        YorkieError,
+      );
+    });
+
+    it('the limit counts the tokens of every node of a snapshot', () => {
+      const half = MaxFlatTreeTokens / 2 + 1;
+      expect(
+        decodeTree(node(0, true, ghosts(half)), node(half, true, ghosts(half))),
+      ).toBeInstanceOf(YorkieError);
+    });
+
+    it('a ghost on a live node of a snapshot is refused', () => {
+      expect(decodeTree(node(0, false, ghosts(2)))).toBeInstanceOf(YorkieError);
+    });
+
+    it('a ghost on a removed node of a snapshot passes', () => {
+      expect(
+        decodeTree(node(0, true, chars('a')), node(1, true, ghosts(2))),
+      ).toBeUndefined();
     });
   });
 });
