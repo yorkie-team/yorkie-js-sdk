@@ -71,3 +71,18 @@ reviewed).
 - Round 4: channel sessions left behind when `DeactivateClient` is not sent.
   The server's deactivate never touched channels; they expire by heartbeat
   TTL either way.
+
+### Round 5
+
+- A `leaving` detach pushed the local changes but reconciled nothing, so the
+  same changes could go out again from a later re-attach or from the offline
+  envelope — under a new client, which the server takes as new content rather
+  than skipping by `clientSeq`. The response now takes the push ack
+  (`acknowledgePushedChanges`) and clears the store entry, both guarded on
+  nothing having taken the document over since.
+- Covered the deferred `DeactivateClient` with unit cases: it waits for the
+  flushing detach, carries the id of the session it closes even when the app
+  activates again mid-flight, and the flush drops the pushed changes.
+- The "no double apply" integration case asserted on a root `set`, which
+  reads the same whether applied once or twice. Changed to an append on a
+  list the server already holds.

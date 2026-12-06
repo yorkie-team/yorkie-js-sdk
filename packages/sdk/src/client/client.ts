@@ -2161,7 +2161,7 @@ export class Client {
       /**
        * Set by `deactivateKeepalive`, which tears the session down right
        * after this call returns: the request has to leave in this turn, and
-       * its response is never applied.
+       * nothing but the push ack is taken from its response.
        */
       leaving?: boolean;
     } = { keepalive: false },
@@ -2209,8 +2209,8 @@ export class Client {
         // Its pack carries every unacked change and the server skips the ones
         // it has already taken: PushPull and DetachDocument take the same
         // per-client document lock there, so the two are never applied at
-        // once. Its response, which could pull the same remote changes again,
-        // is never applied.
+        // once. Of its response, which could pull the same remote changes
+        // again, nothing but the push ack is taken.
         if (!opts.leaving) {
           await attachment.waitForSyncComplete();
           if (!ownsAttachment()) {
@@ -2249,10 +2249,38 @@ export class Client {
             ),
         );
 
+        const pack = converter.fromChangePack<P>(res.changePack!);
+        if (opts.leaving) {
+          // `deactivateKeepalive` tore the session down in the turn that
+          // issued this request, so `ownsAttachment` is false and the
+          // reconciliation below is skipped. The push itself did land,
+          // though, and changes left queued are pushed again — by a
+          // re-attach of this very document, or by a restore of the
+          // envelope the offline store still holds. That second push is
+          // made under a different client, so the server takes it as new
+          // content rather than skipping it by `clientSeq`: the same edits
+          // land twice. Take the push ack, and drop the pack's remote
+          // state, as documented above.
+          //
+          // Both steps are guarded on nothing having taken the document
+          // over since. A document attached again owns its own queue and
+          // its own envelope, and a response this late belongs to neither.
+          if (
+            !opts.excludeLocalChanges &&
+            doc.getStatus() !== DocStatus.Attached
+          ) {
+            doc.acknowledgePushedChanges(pack);
+          }
+          if (!this.attachmentMap.has(doc.getKey())) {
+            await this.removeFromStore(doc.getKey());
+          }
+          logger.info(`[DD] c:"${this.getKey()}" left d:"${doc.getKey()}"`);
+          return doc;
+        }
+
         if (!ownsAttachment()) {
           return doc;
         }
-        const pack = converter.fromChangePack<P>(res.changePack!);
         doc.applyChangePack(pack);
 
         if (doc.getStatus() !== DocStatus.Removed) {

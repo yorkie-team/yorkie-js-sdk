@@ -132,6 +132,25 @@ async function readFromServer(key: string): Promise<string | undefined> {
   return value;
 }
 
+/**
+ * `readRootFromServer` attaches `key` with a fresh client and returns the whole
+ * root the server kept, for a case that has to see how many times a change was
+ * applied rather than only its final value.
+ */
+async function readRootFromServer(key: string): Promise<Root> {
+  const c2 = new yorkie.Client({ rpcAddr: testRPCAddr });
+  await c2.activate();
+  const d2 = new yorkie.Document<Root>(key);
+  await c2.attach(d2, { syncMode: SyncMode.Manual });
+  const root = d2.getRoot();
+  const value = {
+    input: root.input,
+    list: root.list ? [...root.list] : undefined,
+  };
+  await c2.deactivate();
+  return value;
+}
+
 const leftInOrder = [
   'detachDocument',
   'detachDocument:done',
@@ -247,14 +266,29 @@ describe('keepalive deactivate flushes the last change', () => {
     task,
   }) => {
     const key = toDocKey(`${task.name}-${Date.now()}`);
-    let taken = false;
-    const { c1, d1, calls } = await setup(key, (rpc) => {
-      const orig = rpc.pushPullChanges.bind(rpc);
-      rpc.pushPullChanges = (...args: Array<any>) => {
-        void orig(...args).then(() => (taken = true));
-        return never();
-      };
+    const c1 = new yorkie.Client({ rpcAddr: testRPCAddr });
+    await c1.activate();
+    const d1 = new yorkie.Document<Root>(key);
+    await c1.attach(d1, { syncMode: SyncMode.Manual });
+    // A base the unpushed change appends to, acknowledged by the server.
+    d1.update((r) => (r.list = []));
+    await c1.sync(d1);
+
+    // An append, not a set: a set written twice leaves the same value, so it
+    // cannot tell a second apply from the first. Two entries can.
+    d1.update((r) => {
+      r.input = 'typed-before-leaving';
+      r.list!.push('a');
     });
+
+    let taken = false;
+    const rpc = (c1 as any).rpcClient;
+    const orig = rpc.pushPullChanges.bind(rpc);
+    rpc.pushPullChanges = (...args: Array<any>) => {
+      void orig(...args).then(() => (taken = true));
+      return never();
+    };
+    const { calls } = countRPC(c1);
 
     void c1.sync(d1).catch(() => {});
     await waitUntil(() => taken);
@@ -262,7 +296,9 @@ describe('keepalive deactivate flushes the last change', () => {
 
     await waitUntil(() => calls.includes('deactivateClient:done'));
     expect(calls).toEqual(['pushPullChanges', ...leftInOrder]);
-    expect(await readFromServer(key)).toBe('typed-before-leaving');
+    const root = await readRootFromServer(key);
+    expect(root.input).toBe('typed-before-leaving');
+    expect(root.list).toEqual(['a']);
   });
 
   it('a detach whose response never comes (bfcache, page close): teardown at once, DeactivateClient left to housekeeping', async ({
