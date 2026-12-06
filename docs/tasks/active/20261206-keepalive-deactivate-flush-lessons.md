@@ -87,6 +87,17 @@ reviewed).
   reads the same whether applied once or twice. Changed to an append on a
   list the server already holds.
 
+### Round 6
+
+- The deferred `DeactivateClient` had no bound: a detach that never answered
+  held it back for good, including on callers that keep running (an SPA
+  unmount, a page back from the back/forward cache). Capped the wait at
+  `KeepaliveFlushTimeoutMs` (10s) and made the send idempotent.
+- The page-close gap itself stays open and is not closable from the client:
+  the only alternatives are sending `DeactivateClient` in the same turn as
+  the detaches (12–17% of changes lost, measured) or alone (all of them).
+  Recorded under "Out of scope" with the measurement.
+
 ### CodeRabbit on #1572
 
 - Sending a refused document's detach without its changes left its

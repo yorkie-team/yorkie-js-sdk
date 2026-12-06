@@ -45,6 +45,9 @@ one when the detach arrived 5ms late.
       `write-rejected` it already publishes, so an explicit `client.sync()`
       and a Manual-mode document — neither of which the sync loop reaches —
       are left out of the keepalive detaches too.
+- [x] The wait on the detaches is bounded (`KeepaliveFlushTimeoutMs`, 10s):
+      a detach that never answers must not hold `DeactivateClient` back for
+      good on a caller that is still running.
 - [x] Do not rely on a keepalive detach the app sent earlier: if it fails,
       its changes would be lost. The deactivate sends its own.
 - [x] A detach that throws while it is built must not skip teardown.
@@ -54,12 +57,16 @@ one when the detach arrived 5ms late.
 
 ## Out of scope
 
-- Closing the remaining gap: on a page that closes or freezes before the
-  detach responses are processed, `DeactivateClient` is never sent. The
-  documents are detached and the changes saved, but the client row stays
-  activated, with nothing attached, until housekeeping deactivates it
-  (`ClientDeactivateThreshold`, 24h by default). Removing it needs the server
-  to take the changes and the deactivation in one request.
+- Closing the remaining gap: a page that closes outright processes no
+  response and runs no timer, so neither the detach settlement nor the
+  timeout reaches `DeactivateClient` and it is never sent. The documents are
+  detached and the changes saved, but the client row stays activated, with
+  nothing attached, until housekeeping deactivates it
+  (`ClientDeactivateThreshold`, 24h by default). Nothing on the client can
+  close it: `DeactivateClient` sent in the same turn as the detaches lost
+  12–17% of the changes against a v0.7.29 server (see Problem), and sending
+  it alone loses them all. It needs the server to take the changes and the
+  deactivation in one request.
 - The offline store keeps a document's envelope after a keepalive
   deactivate detaches it on the server. This predates the change: the
   previous keepalive path never cleared the store either.
@@ -69,9 +76,6 @@ one when the detach arrived 5ms late.
 - Docs (`js-sdk.mdx`): describe the new behaviour once released.
 - Keepalive bodies share a ~64 KiB browser quota. Dirty documents go first,
   but if their pending changes exceed it, a refused detach loses them.
-- On a live page (SPA), a stalled clean-document detach delays
-  `DeactivateClient` until the request fails. No timeout: one would need
-  rules for detaches that land after deactivation.
 - `restorePresencePatches` rewrites only the earliest pending patch. A pack
   whose first patch the server already took, followed by a lost presence
   base, can still be refused. Narrow; needs a Document-level change.

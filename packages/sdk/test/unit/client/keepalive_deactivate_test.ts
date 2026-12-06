@@ -322,6 +322,50 @@ describe('deactivate({ keepalive: true }) without a response', () => {
     expect(client.rpcClient.deactivateClient).toHaveBeenCalledTimes(1);
   });
 
+  it('gives up on a detach that never answers and still deactivates', async () => {
+    const sent = deferred<void>();
+    const response = deferred<any>();
+    const client: any = makeClient(async () => ({}), {
+      attachDocument: vi.fn(async (req: any) =>
+        attachResponse('stalled-detach', req.changePack),
+      ),
+      detachDocument: vi.fn(() => {
+        sent.resolve();
+        return response.promise;
+      }),
+    });
+    await client.activate();
+    const doc = new Document<{ k: string }>('stalled-detach');
+    await client.attach(doc, { syncMode: SyncMode.Manual });
+    doc.update((r) => {
+      r.k = 'typed';
+    });
+
+    vi.useFakeTimers();
+    try {
+      await client.deactivate({ keepalive: true });
+      await sent.promise;
+
+      // The wait orders the two requests on the server; it is not a condition
+      // for sending. A caller still running when it runs out — an SPA
+      // unmount, a page back from the bfcache — must not be left activated on
+      // the server until its deactivate threshold.
+      expect(client.rpcClient.deactivateClient).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(10000);
+      expect(client.rpcClient.deactivateClient).toHaveBeenCalledTimes(1);
+      expect(client.rpcClient.deactivateClient.mock.calls[0][0].clientId).toBe(
+        'id-1',
+      );
+
+      // The detach answers after all: `DeactivateClient` is not sent twice.
+      response.resolve(attachResponse('stalled-detach', emptyPack()));
+      await vi.advanceTimersByTimeAsync(10000);
+      expect(client.rpcClient.deactivateClient).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('sends the deferred DeactivateClient with the id of the session it closes', async () => {
     const sent = deferred<void>();
     const response = deferred<any>();

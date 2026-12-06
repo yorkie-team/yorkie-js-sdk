@@ -598,6 +598,18 @@ const AuthRetryMaxWaitMs = DefaultChannelHeartbeatMs;
 const DefaultWatchHeartbeatMs = 20000;
 
 /**
+ * `KeepaliveFlushTimeoutMs` bounds how long a keepalive `DeactivateClient`
+ * waits on the detaches that carry the last local changes. The wait is what
+ * orders the two on the server, so it is generous: by the time a detach is
+ * this late, the server has long since applied it and only its response is
+ * outstanding. Past that, sending `DeactivateClient` is worth the remaining
+ * risk of racing a detach, because a caller that is still running — an SPA
+ * unmount, a page that resumes from the back/forward cache — would otherwise
+ * leave the client activated on the server until its deactivate threshold.
+ */
+const KeepaliveFlushTimeoutMs = 10000;
+
+/**
  * `DefaultClientOptions` is the default options for Client.
  */
 const DefaultClientOptions = {
@@ -1078,10 +1090,11 @@ export class Client {
    * forever in Safari. If a document holds local operations the server has
    * not acknowledged, every document whose writes the server has not refused
    * is first detached with `keepalive`, carrying them, and `DeactivateClient`
-   * is sent once those detaches are answered. A document whose last push was
-   * refused is left to `DeactivateClient`, which detaches it server-side. A
-   * page that is gone by then never sends it, and the server deactivates the
-   * client after its deactivate threshold.
+   * is sent once those detaches are answered, or ten seconds later, whichever
+   * comes first. A document whose last push was refused is left to
+   * `DeactivateClient`, which detaches it server-side. A page that is gone by
+   * then — it processes no response and runs no timer — never sends it, and
+   * the server deactivates the client after its deactivate threshold.
    */
   public deactivate(
     options: DeactivateOptions = { keepalive: false, synchronous: false },
@@ -1177,10 +1190,14 @@ export class Client {
     // keepalive quota on a detach the server will refuse.
     //
     // All requests go out on the page's last turn; only `DeactivateClient`
-    // waits on a response, and a page that closes or freezes may never process
-    // it. Detaching every document, not only the dirty ones, means the server
-    // is then left holding a client with nothing attached, which its
-    // housekeeping deactivates later.
+    // waits, and that wait is bounded by `KeepaliveFlushTimeoutMs` so a
+    // detach that never answers cannot hold it back for good. A page that
+    // closes outright processes no response and runs no timer, so neither
+    // path reaches it there; carrying the changes and the deactivation in one
+    // request is the only way to close that gap, and the server has no such
+    // request. Detaching every document, not only the dirty ones, keeps the
+    // cost of that small: the server is left holding a client with nothing
+    // attached, which its housekeeping deactivates later.
     //
     // A keepalive detach the app sent earlier is not relied on: if it fails,
     // the changes it carried would be lost. Each document gets a detach of its
@@ -1217,9 +1234,23 @@ export class Client {
     }
 
     const clientId = this.id!;
-    const send = () => this.sendDeactivateKeepalive(clientId, options);
+    let sent = false;
+    const send = () => {
+      if (sent) {
+        return;
+      }
+      sent = true;
+      this.sendDeactivateKeepalive(clientId, options);
+    };
     if (detaches.length) {
-      Promise.allSettled(detaches).then(send);
+      void Promise.allSettled(detaches).then(send);
+      // A detach that never answers must not hold `DeactivateClient` back for
+      // good. The wait orders the two requests on the server; it is not a
+      // condition for sending. Whichever caller is still running when the
+      // timer fires — an SPA unmount, a page that resumes from the
+      // back/forward cache — gets its client deactivated rather than left
+      // activated until the server's deactivate threshold.
+      setTimeout(send, KeepaliveFlushTimeoutMs);
     } else {
       send();
     }
