@@ -51,6 +51,7 @@ import {
   FlatGap,
   FlatNode,
   FlatTok,
+  sameTok,
   FlatView,
   gapParent,
   gridIsTable,
@@ -1185,7 +1186,7 @@ export class FlatTree {
         deepened++;
       }
       m.colKey = c.col;
-      if (!runs.length || runs[runs.length - 1].before !== before) {
+      if (!runs.length || !sameTok(runs[runs.length - 1].before, before)) {
         runs.push({ before, markers: [] });
       }
       runs[runs.length - 1].markers.push(m);

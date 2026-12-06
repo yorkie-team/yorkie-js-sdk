@@ -274,6 +274,26 @@ export function charsOf(
 }
 
 /**
+ * `sameTok` tells whether a and b are the same token (undefined: before
+ * every token). The view makes a character's `FlatTok` when it is asked for
+ * one, so two of them for one character are equal but not the same object.
+ */
+export function sameTok(a?: FlatTok, b?: FlatTok): boolean {
+  if (!a || !b) {
+    return a === b;
+  }
+  if (a === b) {
+    return true;
+  }
+  const x = a.node.getID();
+  const y = b.node.getID();
+  return (
+    x.getCreatedAt().equals(y.getCreatedAt()) &&
+    x.getOffset() + a.offset === y.getOffset() + b.offset
+  );
+}
+
+/**
  * `FlatNode` is a node of the view.
  */
 export class FlatNode {
