@@ -103,6 +103,7 @@ import * as Devtools from '@yorkie-js/sdk/src/devtools/types';
 import { EditOperation } from './operation/edit_operation';
 import { TreeEditOperation } from './operation/tree_edit_operation';
 import { TreeStyleOperation } from './operation/tree_style_operation';
+import { FlatTreeStyleOperation } from './operation/flat_tree_style_operation';
 import { CRDTTreeNodeID } from './crdt/tree';
 
 /**
@@ -3636,15 +3637,25 @@ export class Document<
    * clone and the root.
    */
   private executeUndoRedoInternal(isUndo: boolean): void {
-    const ops = isUndo
+    const entry = isUndo
       ? this.internalHistory.popUndo()
       : this.internalHistory.popRedo();
 
-    if (!ops) {
+    if (!entry) {
       return;
     }
 
     this.ensureClone();
+    // The reverse of a range style is sent as one write per marker, each
+    // writing back that marker's own previous value, as the markers of the
+    // range may have held different values. Which markers is read from the
+    // clone now, so a piece split off since is undone too. Mirrors yorkie's
+    // `expandFlatStyleUndos`.
+    const ops = entry.flatMap((op) =>
+      op instanceof FlatTreeStyleOperation && op.hasUndo()
+        ? op.expandUndo(this.clone!.root)
+        : [op],
+    );
     // TODO(chacha912): After resolving the presence initialization issue,
     // remove default presence.(#608)
     const ctx = ChangeContext.create<P>(

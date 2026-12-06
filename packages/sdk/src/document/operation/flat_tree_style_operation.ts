@@ -17,7 +17,10 @@
 import { TimeTicket } from '@yorkie-js/sdk/src/document/time/ticket';
 import { CRDTRoot } from '@yorkie-js/sdk/src/document/crdt/root';
 import { RGATreeSplitNodeID } from '@yorkie-js/sdk/src/document/crdt/rga_tree_split';
-import { FlatAttrWrite } from '@yorkie-js/sdk/src/document/crdt/flat_tree';
+import {
+  FlatAttrWrite,
+  FlatStyleUndo,
+} from '@yorkie-js/sdk/src/document/crdt/flat_tree';
 import { FlatView } from '@yorkie-js/sdk/src/document/crdt/flat_view';
 import {
   ExecutionResult,
@@ -32,8 +35,9 @@ import {
 /**
  * `FlatTreeStyleOperation` writes attributes on one marker with
  * last-writer-wins. A `last` makes it a range write (see
- * `FlatStyleRegion`). Its reverse writes back the previous values, over the
- * same range.
+ * `FlatStyleRegion`). Its reverse writes back the previous values; that of
+ * a range write is expanded by the undo into one write per marker (see
+ * `expandUndo`), as the markers of the range may have held different values.
  */
 export class FlatTreeStyleOperation extends Operation {
   private markerID: RGATreeSplitNodeID;
@@ -44,6 +48,10 @@ export class FlatTreeStyleOperation extends Operation {
   // `FlatTreeEditOperation.setLasting`): it writes nothing and reverses to
   // itself. It is not encoded; only the local execution reads it.
   private isPlaceholder = false;
+
+  // `undo`, on the reverse of a range write, is what the write changed on
+  // each marker (see `expandUndo`). It is not encoded.
+  private undo?: FlatStyleUndo;
 
   constructor(
     parentCreatedAt: TimeTicket,
@@ -96,7 +104,7 @@ export class FlatTreeStyleOperation extends Operation {
   public execute(root: CRDTRoot, source: OpSource): ExecutionResult {
     const tree = findFlatTree(root, this.getParentCreatedAt());
     const before = FlatView.of(tree);
-    const [prev, pairs, grew] = tree.setAttrs(
+    const [prevs, pairs, grew] = tree.setAttrs(
       this.markerID,
       this.writes,
       this.getExecutedAt(),
@@ -120,18 +128,55 @@ export class FlatTreeStyleOperation extends Operation {
         ),
       };
     }
-    if (!prev.length) {
+    if (!prevs.length) {
       return { opInfos };
     }
-    return {
-      opInfos,
-      reverseOp: FlatTreeStyleOperation.create(
-        this.getParentCreatedAt(),
-        this.markerID,
-        prev,
-        this.last,
-      ),
-    };
+    if (!this.last) {
+      return {
+        opInfos,
+        reverseOp: FlatTreeStyleOperation.create(
+          this.getParentCreatedAt(),
+          this.markerID,
+          prevs[0].writes,
+        ),
+      };
+    }
+    const reverse = FlatTreeStyleOperation.create(
+      this.getParentCreatedAt(),
+      this.markerID,
+      prevs[0].markerID.equals(this.markerID) ? prevs[0].writes : [],
+      this.last,
+    );
+    reverse.undo = { ticket: this.getExecutedAt(), prevs };
+    return { opInfos, reverseOp: reverse };
+  }
+
+  /**
+   * `hasUndo` tells whether this is the reverse of a range write, which the
+   * undo expands with `expandUndo` before it runs.
+   */
+  public hasUndo(): boolean {
+    return !!this.undo;
+  }
+
+  /**
+   * `expandUndo` returns the writes that undo the range write this
+   * reverses, one per marker (see `CRDTFlatTree.undoTargets`), unissued:
+   * each piece of the range gets back its own previous value, and a piece
+   * another write set since keeps its value. A single range write cannot say
+   * that, so the undo sends these instead of this operation.
+   */
+  public expandUndo(root: CRDTRoot): Array<FlatTreeStyleOperation> {
+    const tree = findFlatTree(root, this.getParentCreatedAt());
+    return tree
+      .undoTargets(this.markerID, this.last, this.undo!)
+      .map((t) =>
+        FlatTreeStyleOperation.create(
+          this.getParentCreatedAt(),
+          t.markerID,
+          t.writes,
+        ),
+      );
   }
 
   /**

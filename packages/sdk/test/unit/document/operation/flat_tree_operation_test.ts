@@ -207,8 +207,68 @@ describe('TestFlatTreeStyle', () => {
     expect(res.reverseOp).toBeInstanceOf(FlatTreeStyleOperation);
     const reverse = res.reverseOp as FlatTreeStyleOperation;
     expect(reverse.getLast()).toEqual(last);
+    expect(reverse.hasUndo()).toBe(true);
     reverse.setExecutedAt(tick(3));
     reverse.execute(root, OpSource.UndoRedo);
     expect(tree.toXML()).toBe('<root><p>abc</p><p>def</p></root>');
+  });
+});
+
+describe('TestFlatTreeStyleReversePerMarker', () => {
+  const created = TimeTicket.of(1n, 1, actor);
+  const first = RGATreeSplitNodeID.of(created, 0);
+  const second = RGATreeSplitNodeID.of(created, 5);
+  const last = RGATreeSplitNodeID.of(created, 9);
+
+  // the second paragraph is a piece of the first, with a value of its own
+  const setup = (): [CRDTRoot, CRDTFlatTree] => {
+    const [root, tree] = newFlatTreeTestRoot();
+    tree.findMarker(first)!.set('a', '1', false, tick(2));
+    tree.findMarker(second)!.set('a', '2', false, tick(3));
+    tree.findMarker(second)!.splitOf = first;
+    return [root, tree];
+  };
+
+  it('each marker gets its own value back', () => {
+    const [root, tree] = setup();
+    const style = FlatTreeStyleOperation.create(
+      tree.getCreatedAt(),
+      first,
+      [{ key: 'a', value: '3', removed: false }],
+      last,
+      tick(4),
+    );
+    const res = style.execute(root, OpSource.Local);
+    expect(tree.toXML()).toBe('<root><p a="3">abc</p><p a="3">def</p></root>');
+    const reverse = res.reverseOp as FlatTreeStyleOperation;
+    const reverses = reverse.expandUndo(root);
+    expect(reverses.length).toBe(2);
+    reverses.forEach((r, i) => {
+      expect(r.getLast()).toBeUndefined();
+      r.setExecutedAt(tick(5 + i));
+      r.execute(root, OpSource.UndoRedo);
+    });
+    expect(tree.toXML()).toBe('<root><p a="1">abc</p><p a="2">def</p></root>');
+  });
+
+  it('a write that changed only a piece still has a reverse', () => {
+    const [root, tree] = setup();
+    tree.findMarker(first)!.set('a', '9', false, tick(10));
+    const style = FlatTreeStyleOperation.create(
+      tree.getCreatedAt(),
+      first,
+      [{ key: 'a', value: '3', removed: false }],
+      last,
+      tick(4),
+    );
+    const res = style.execute(root, OpSource.Local);
+    expect(tree.toXML()).toBe('<root><p a="9">abc</p><p a="3">def</p></root>');
+    const reverse = res.reverseOp as FlatTreeStyleOperation;
+    const reverses = reverse.expandUndo(root);
+    expect(reverses.length).toBe(1);
+    expect(reverses[0].getMarkerID().equals(second)).toBe(true);
+    reverses[0].setExecutedAt(tick(11));
+    reverses[0].execute(root, OpSource.UndoRedo);
+    expect(tree.toXML()).toBe('<root><p a="9">abc</p><p a="2">def</p></root>');
   });
 });

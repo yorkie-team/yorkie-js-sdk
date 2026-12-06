@@ -105,6 +105,38 @@ export type FlatAttrWrite = {
 };
 
 /**
+ * `FlatMarkerPrev` is what a style write changed on one marker: the values
+ * the writes that applied replaced, which an undo writes back on that
+ * marker.
+ */
+export type FlatMarkerPrev = {
+  markerID: RGATreeSplitNodeID;
+  writes: Array<FlatAttrWrite>;
+};
+
+/**
+ * `FlatStyleUndo` is what the undo of a range style needs beyond its
+ * writes: the style's ticket and, per marker it changed, the values it
+ * replaced. It is kept on the reverse by the replica that made the style and
+ * never encoded; the undo is sent as plain writes, one per marker (see
+ * `CRDTFlatTree.undoTargets`).
+ */
+export type FlatStyleUndo = {
+  ticket: TimeTicket;
+  prevs: Array<FlatMarkerPrev>;
+};
+
+/**
+ * `prevOf` returns the value a write replaced, old being the register
+ * before it (undefined: none).
+ */
+function prevOf(key: string, old?: FlatAttr): FlatAttrWrite {
+  return old
+    ? { key, value: old.value, removed: old.removed }
+    : { key, value: '', removed: true };
+}
+
+/**
  * `FlatPendingRange` is a range style write that starts at a marker and is
  * kept there until every replica knows it (`ticket`): the split copies of
  * the marker up to `last` get its writes, including ones a concurrent change
@@ -1107,17 +1139,19 @@ export class CRDTFlatTree extends CRDTElement {
 
   /**
    * `setAttrs` writes attributes on the marker of the given id, each a plain
-   * LWW register. It returns the previous values of the writes that applied
-   * (an undo writes them back), the GC pairs of a range write and how much
-   * the markers it wrote grew, in live and in gc. A `last` makes the write a
-   * range up to last (see `FlatStyleRegion`).
+   * LWW register. A `last` makes the write a range up to last (see
+   * `FlatStyleRegion`). It returns, per marker it changed (the marker first,
+   * then the pieces the range reached in token order), the previous values
+   * of the writes that applied, which an undo writes back marker by marker;
+   * the GC pairs of a range write; and how much the markers it wrote grew,
+   * in live and in gc.
    */
   public setAttrs(
     markerID: RGATreeSplitNodeID,
     writes: Array<FlatAttrWrite>,
     executedAt: TimeTicket,
     last?: RGATreeSplitNodeID,
-  ): [Array<FlatAttrWrite>, Array<GCPair>, { live: DataSize; gc: DataSize }] {
+  ): [Array<FlatMarkerPrev>, Array<GCPair>, { live: DataSize; gc: DataSize }] {
     const grew = emptySizeDelta();
     const marker = this.findMarker(markerID);
     if (!marker || !writes.length) {
@@ -1129,6 +1163,7 @@ export class CRDTFlatTree extends CRDTElement {
       this.flatDirty.push(last);
     }
     this.flatHints.push(null);
+    const prevs: Array<FlatMarkerPrev> = [];
     const prev: Array<FlatAttrWrite> = [];
     const pairs: Array<GCPair> = [];
     const region = last
@@ -1137,29 +1172,27 @@ export class CRDTFlatTree extends CRDTElement {
     this.resize(grew, this.rga.findNode(markerID), marker, (m) => {
       for (const w of writes) {
         const [old, applied] = m.set(w.key, w.value, w.removed, executedAt);
-        if (!applied) {
-          continue;
+        if (applied) {
+          prev.push(prevOf(w.key, old));
         }
-        prev.push(
-          old
-            ? { key: w.key, value: old.value, removed: old.removed }
-            : { key: w.key, value: '', removed: true },
-        );
       }
       if (region) {
         m.addPending({ ticket: executedAt, last, writes });
       }
     });
+    if (prev.length) {
+      prevs.push({ markerID, writes: prev });
+    }
     if (region) {
       this.pendingRegions().set(executedAt.toIDString(), region);
-      this.applyRegion(grew, region);
+      this.applyRegion(grew, region, undefined, prevs);
       pairs.push({
         parent: this,
         child: region,
         gcOnlySize: region.getDataSize(),
       });
     }
-    return [prev, pairs, grew];
+    return [prevs, pairs, grew];
   }
 
   /**
@@ -1202,7 +1235,8 @@ export class CRDTFlatTree extends CRDTElement {
    * `applyRegion` writes a range write on the markers of its type between
    * its marker and `last` that `pieceOf` accepts, removed ones included (an
    * undo may bring them back), or only on `target` when it is given. It
-   * returns whether it reached `target`.
+   * returns whether it reached `target`. When `prevs` is given, what it
+   * changed on each marker is added to it.
    *
    * Which markers get the write depends only on what never changes:
    * positions, types, stored levels and `splitOf`. A level in the tree does
@@ -1214,16 +1248,61 @@ export class CRDTFlatTree extends CRDTElement {
     grew: { live: DataSize; gc: DataSize },
     region: FlatStyleRegion,
     target?: FlatMarker,
+    prevs?: Array<FlatMarkerPrev>,
   ): boolean {
-    let node: RGATreeSplitNode<FlatTokens> | undefined = this.rga.findNode(
-      region.markerID,
-    );
+    let reached = false;
+    this.eachPiece(region.markerID, region.last, region.type, (id, node, m) => {
+      if (target && m !== target) {
+        return true;
+      }
+      const prev: Array<FlatAttrWrite> = [];
+      this.resize(grew, node, m, (w) => {
+        for (const wr of region.writes) {
+          const [old, applied] = w.set(
+            wr.key,
+            wr.value,
+            wr.removed,
+            region.ticket,
+          );
+          if (applied) {
+            prev.push(prevOf(wr.key, old));
+          }
+        }
+      });
+      if (prevs && prev.length) {
+        prevs.push({ markerID: id, writes: prev });
+      }
+      if (target) {
+        reached = true;
+        return false;
+      }
+      return true;
+    });
+    return reached;
+  }
+
+  /**
+   * `eachPiece` calls fn, in token order, on the markers of the given type
+   * after the marker of markerID and before `until` (undefined: the end)
+   * that `pieceOf` accepts, removed ones included, until fn returns false.
+   */
+  private eachPiece(
+    markerID: RGATreeSplitNodeID,
+    until: RGATreeSplitNodeID | undefined,
+    type: string,
+    fn: (
+      id: RGATreeSplitNodeID,
+      node: RGATreeSplitNode<FlatTokens>,
+      m: FlatMarker,
+    ) => boolean,
+  ): void {
+    let node: RGATreeSplitNode<FlatTokens> | undefined =
+      this.rga.findNode(markerID);
     if (!node) {
-      return false;
+      return;
     }
-    const origin = this.findMarker(region.markerID);
-    const until = region.last;
-    let i = region.markerID.getOffset() - node.getID().getOffset() + 1;
+    const origin = this.findMarker(markerID);
+    let i = markerID.getOffset() - node.getID().getOffset() + 1;
     for (; node; node = node.getNext(), i = 0) {
       const value = node.getValue();
       if (!value) {
@@ -1233,28 +1312,66 @@ export class CRDTFlatTree extends CRDTElement {
       const last = !!until && id.getCreatedAt().equals(until.getCreatedAt());
       for (; i < value.tokens.length; i++) {
         if (last && id.getOffset() + i === until!.getOffset()) {
-          return false;
+          return;
         }
         const m = value.tokens[i];
         if (
           !(m instanceof FlatMarker) ||
-          m.type !== region.type ||
-          (target && m !== target) ||
+          m.type !== type ||
           !this.pieceOf(m, origin)
         ) {
           continue;
         }
-        this.resize(grew, node, m, (w) => {
-          for (const wr of region.writes) {
-            w.set(wr.key, wr.value, wr.removed, region.ticket);
-          }
-        });
-        if (target) {
-          return true;
+        const at = RGATreeSplitNodeID.of(id.getCreatedAt(), id.getOffset() + i);
+        if (!fn(at, node, m)) {
+          return;
         }
       }
     }
-    return false;
+  }
+
+  /**
+   * `undoTargets` returns what the undo of the range style that started at
+   * markerID and ran up to last writes, marker by marker. A marker the style
+   * changed gets back the values it replaced. Any other piece of the marker
+   * in the range -- a split the style reached later, or a copy a split made
+   * of a marker that held it -- gets the marker's previous value for each
+   * key that still holds the style's ticket; a key another write set since
+   * keeps its value. Which pieces there are is read now, not when the style
+   * ran, so a split made after it is undone too.
+   */
+  public undoTargets(
+    markerID: RGATreeSplitNodeID,
+    last: RGATreeSplitNodeID | undefined,
+    undo: FlatStyleUndo,
+  ): Array<FlatMarkerPrev> {
+    const targets: Array<FlatMarkerPrev> = [];
+    let originPrev: Array<FlatAttrWrite> = [];
+    const recorded = new Set<string>();
+    for (const p of undo.prevs) {
+      targets.push(p);
+      recorded.add(p.markerID.toIDString());
+      if (p.markerID.equals(markerID)) {
+        originPrev = p.writes;
+      }
+    }
+    const origin = this.findMarker(markerID);
+    if (!origin || !originPrev.length) {
+      return targets;
+    }
+    this.eachPiece(markerID, last, origin.type, (id, _, m) => {
+      if (recorded.has(id.toIDString())) {
+        return true;
+      }
+      const writes = originPrev.filter((w) =>
+        m.attrs.some((a) => a.key === w.key && a.updatedAt.equals(undo.ticket)),
+      );
+      if (writes.length) {
+        targets.push({ markerID: id, writes });
+      }
+      return true;
+    });
+    return targets;
   }
 
   /**

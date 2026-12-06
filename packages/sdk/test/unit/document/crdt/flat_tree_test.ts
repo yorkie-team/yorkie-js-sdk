@@ -304,13 +304,15 @@ describe('CRDTFlatTree', () => {
     const markerID = RGATreeSplitNodeID.of(tick(1), 0);
     const last = RGATreeSplitNodeID.of(tick(1), 4);
 
-    const [prev, pairs, grew] = tree.setAttrs(
+    const [prevs, pairs, grew] = tree.setAttrs(
       markerID,
       [{ key: 'k', value: 'v', removed: false }],
       tick(2),
       last,
     );
-    expect(prev).toEqual([{ key: 'k', value: '', removed: true }]);
+    expect(prevs.length).toBe(1);
+    expect(prevs[0].markerID.equals(markerID)).toBe(true);
+    expect(prevs[0].writes).toEqual([{ key: 'k', value: '', removed: true }]);
     expect(pairs.length).toBe(1);
     expect(tree.toXML()).toBe('<root><p k="v">abc</p><p>def</p></root>');
 
@@ -326,6 +328,112 @@ describe('CRDTFlatTree', () => {
     expect(shrank.live!.data + shrank.live!.meta).toBeLessThan(0);
     expect(tree.getGCPairs()).toEqual([]);
     expect(tree.toXML()).toBe('<root><p k="v">abc</p><p>def</p></root>');
+  });
+
+  it('reports what a range write changed on each marker', () => {
+    // a paragraph split in two: the second marker is a piece of the first
+    const tokens = flatParas('ab', 'cd');
+    const first = tokens[0] as FlatMarker;
+    const second = tokens[4] as FlatMarker;
+    first.set('a', '5', false, tick(10));
+    second.set('a', '1', false, tick(1));
+    second.splitOf = RGATreeSplitNodeID.of(tick(1), 0);
+    const tree = CRDTFlatTree.create(tick(1), tokens, 'root');
+    const firstID = RGATreeSplitNodeID.of(tick(1), 0);
+    const secondID = RGATreeSplitNodeID.of(tick(1), 4);
+    const last = RGATreeSplitNodeID.of(tick(1), 7);
+
+    // a range write older than the first marker's value reaches only the
+    // piece: what it changed there is all an undo has to write back
+    let [prevs] = tree.setAttrs(
+      firstID,
+      [{ key: 'a', value: '3', removed: false }],
+      tick(5),
+      last,
+    );
+    expect(prevs.length).toBe(1);
+    expect(prevs[0].markerID.equals(secondID)).toBe(true);
+    expect(prevs[0].writes).toEqual([{ key: 'a', value: '1', removed: false }]);
+
+    // a newer one changes both, each from its own value
+    [prevs] = tree.setAttrs(
+      firstID,
+      [
+        { key: 'a', value: '4', removed: false },
+        { key: 'b', value: 'x', removed: false },
+      ],
+      tick(11),
+      last,
+    );
+    expect(prevs.length).toBe(2);
+    expect(prevs[0].markerID.equals(firstID)).toBe(true);
+    expect(prevs[0].writes).toEqual([
+      { key: 'a', value: '5', removed: false },
+      { key: 'b', value: '', removed: true },
+    ]);
+    expect(prevs[1].markerID.equals(secondID)).toBe(true);
+    expect(prevs[1].writes).toEqual([
+      { key: 'a', value: '3', removed: false },
+      { key: 'b', value: '', removed: true },
+    ]);
+  });
+
+  it('undoes a range write on the pieces that still hold it', () => {
+    // a paragraph split in three after a range write set a=3 on it at 5:
+    // the second piece copied the write, the third was set since
+    const tokens = flatParas('ab', 'cd', 'ef');
+    const ids: Array<RGATreeSplitNodeID> = [];
+    tokens.forEach((t, i) => {
+      if (t instanceof FlatMarker && t.type === 'p') {
+        ids.push(RGATreeSplitNodeID.of(tick(1), i));
+      }
+    });
+    expect(ids.length).toBe(3);
+    const markers = ids.map((id) => tokens[id.getOffset()] as FlatMarker);
+    markers[0].set('a', '3', false, tick(5));
+    markers[1].set('a', '3', false, tick(5));
+    markers[2].set('a', '2', false, tick(7));
+    markers[1].splitOf = ids[0];
+    markers[2].splitOf = ids[0];
+    const tree = CRDTFlatTree.create(tick(1), tokens, 'root');
+
+    // the write changed the first marker from 1: the copy gets that back,
+    // the piece set since keeps its value
+    const undo = {
+      ticket: tick(5),
+      prevs: [
+        {
+          markerID: ids[0],
+          writes: [{ key: 'a', value: '1', removed: false }],
+        },
+      ],
+    };
+    let targets = tree.undoTargets(ids[0], undefined, undo);
+    expect(targets.length).toBe(2);
+    expect(targets[0].markerID.equals(ids[0])).toBe(true);
+    expect(targets[1].markerID.equals(ids[1])).toBe(true);
+    expect(targets[1].writes).toEqual([
+      { key: 'a', value: '1', removed: false },
+    ]);
+
+    // a piece the write changed gets its own previous value back, whatever
+    // it holds now
+    undo.prevs.push({
+      markerID: ids[2],
+      writes: [{ key: 'a', value: '9', removed: false }],
+    });
+    targets = tree.undoTargets(ids[0], undefined, undo);
+    expect(targets.length).toBe(3);
+    expect(targets[1].markerID.equals(ids[2])).toBe(true);
+    expect(targets[1].writes).toEqual([
+      { key: 'a', value: '9', removed: false },
+    ]);
+
+    // a write that did not change the first marker undoes no other piece
+    undo.prevs = undo.prevs.slice(1);
+    targets = tree.undoTargets(ids[0], undefined, undo);
+    expect(targets.length).toBe(1);
+    expect(targets[0].markerID.equals(ids[2])).toBe(true);
   });
 
   describe('wraps what its parent cannot take', () => {
