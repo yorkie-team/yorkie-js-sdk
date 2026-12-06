@@ -461,6 +461,13 @@ export function v1Apply(root: EvNode, changes: Array<FlatTreeChange>): string {
           r.t.removeStyle(c.from, c.to, c.removedKeys);
         } else if (!c.value || !c.value.length) {
           r.t.edit(c.from, c.to, undefined, c.splitLevel ?? 0);
+        } else if (!c.splitLevel && c.value.some(mixed)) {
+          // JS's Tree rejects an element whose children mix text and
+          // elements (yorkie's takes it), so such content goes in a node
+          // at a time, which builds the same tree.
+          r.t.edit(c.from, c.to);
+          let at = c.from;
+          for (const n of c.value) at = insertNode(r.t, at, n);
         } else if (c.value.length === 1) {
           r.t.edit(c.from, c.to, toTreeNode(c.value[0]), c.splitLevel ?? 0);
         } else {
@@ -475,6 +482,32 @@ export function v1Apply(root: EvNode, changes: Array<FlatTreeChange>): string {
     });
   }
   return doc.getRoot().t.toXML();
+}
+
+/**
+ * `mixed` tells whether a node or one of its descendants is an element
+ * whose children mix text and elements.
+ */
+function mixed(n: EvNode): boolean {
+  const kids = n.children ?? [];
+  const texts = kids.filter((k) => k.type === 'text').length;
+  return (texts > 0 && texts < kids.length) || kids.some(mixed);
+}
+
+/**
+ * `insertNode` inserts n at index `at` of t a node at a time and returns
+ * the index after it.
+ */
+function insertNode(t: Tree, at: number, n: EvNode): number {
+  if (n.type === 'text') {
+    t.edit(at, at, toTreeNode(n));
+    return at + (n.value ?? '').length;
+  }
+  const shell = toTreeNode({ ...n, children: [] });
+  t.edit(at, at, shell);
+  let inner = at + 1;
+  for (const k of n.children ?? []) inner = insertNode(t, inner, k);
+  return inner + 1;
 }
 
 /**
