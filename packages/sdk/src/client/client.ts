@@ -1222,9 +1222,10 @@ export class Client {
             keepalive: true,
             leaving: true,
             // A detach already under way may have minted the clear; a second
-            // one is noise. Only a queued clear counts: `resync` marks the
-            // attachment detaching without minting one, and a client's own
-            // detach does not clear presence on the server.
+            // one is noise. Only a clear that is the last queued presence
+            // change counts: `resync` marks the attachment detaching without
+            // minting one, and a client's own detach does not clear presence
+            // on the server.
             skipPresenceClear: a.resource.hasLocalPresenceClear(),
           }),
         );
@@ -1520,12 +1521,9 @@ export class Client {
         // non-store clients keep today's behavior (no guard). The Web Locks
         // default is a no-op in non-browser runtimes.
         if (this.store) {
-          const lockName =
-            'yorkie-session:' +
-            namespaceOf(this.apiKey, this.key, doc.getKey());
           sessionLockHandle = await acquireSessionLock(
             this.sessionLock,
-            lockName,
+            this.sessionLockName(doc.getKey()),
             doc.getKey(),
           );
         }
@@ -2262,6 +2260,9 @@ export class Client {
           }
         }
 
+        // What a leaving detach's ack may apply to: the checkpoint the pack
+        // was built on. See the reconciliation below.
+        const sentFrom = doc.getCheckpoint();
         const res = await this.pushWithPresenceBase(
           doc,
           () => {
@@ -2303,13 +2304,21 @@ export class Client {
           // state, as documented above.
           //
           // Both steps are guarded on nothing having taken the document
-          // over since. A document attached again owns its own queue and
-          // its own envelope, and a response this late belongs to neither.
-          if (doc.getStatus() !== DocStatus.Attached) {
+          // over since; a response this late belongs to neither the queue nor
+          // the envelope of a later attachment. The ack needs the checkpoint
+          // the pack was built on: an attach or a re-anchor moves it, and a
+          // re-anchor restarts `clientSeq`, so the ack would drop changes this
+          // request never carried. The envelope is shared by every client of
+          // this key, so it is removed only while no session holds the
+          // document's session lock.
+          if (
+            doc.getStatus() !== DocStatus.Attached &&
+            doc.getCheckpoint().equals(sentFrom)
+          ) {
             doc.acknowledgePushedChanges(pack);
           }
           if (!this.attachmentMap.has(doc.getKey())) {
-            await this.removeFromStore(doc.getKey());
+            await this.removeFromStoreUnlessHeld(doc.getKey());
           }
           logger.info(`[DD] c:"${this.getKey()}" left d:"${doc.getKey()}"`);
           return doc;
@@ -3295,6 +3304,33 @@ export class Client {
         this.persistQueues.delete(storeKey);
       }
     });
+  }
+
+  /**
+   * `sessionLockName` names the single-active-session lock of a document.
+   */
+  private sessionLockName(docKey: string): string {
+    return 'yorkie-session:' + namespaceOf(this.apiKey, this.key, docKey);
+  }
+
+  /**
+   * `removeFromStoreUnlessHeld` clears the persisted envelope only while no
+   * session holds the document's session lock. A client of the same key that
+   * attached the document meanwhile holds it, and owns the envelope.
+   */
+  private async removeFromStoreUnlessHeld(docKey: string): Promise<void> {
+    if (!this.store) {
+      return;
+    }
+    const handle = await this.sessionLock.acquire(this.sessionLockName(docKey));
+    if (!handle) {
+      return;
+    }
+    try {
+      await this.removeFromStore(docKey);
+    } finally {
+      handle.release();
+    }
   }
 
   /**
@@ -4793,12 +4829,6 @@ export class Client {
       if (!ownsAttachment()) {
         return doc;
       }
-      doc.publish([
-        {
-          type: DocEventType.SyncStatusChanged,
-          value: DocSyncStatus.SyncFailed,
-        },
-      ]);
 
       // The server refused to store what was pushed, and will refuse it again:
       // the push is not retried for these codes, and the attachment is parked
@@ -4807,12 +4837,22 @@ export class Client {
       // to the status the app already gets, so they cover the sync loop, an
       // explicit `sync(doc)` and a Manual-mode document alike — the loop never
       // reaches the last two, and a keepalive deactivate reads the mark to
-      // decide which documents it may detach.
+      // decide which documents it may detach. The mark goes first, before any
+      // event: a subscriber that deactivates from `sync-failed` must already
+      // see it.
       const rejection = unretryableWriteCodes.find((code) =>
         isErrorCode(err, code),
       );
       if (rejection) {
         attachment.markWriteRejected();
+      }
+      doc.publish([
+        {
+          type: DocEventType.SyncStatusChanged,
+          value: DocSyncStatus.SyncFailed,
+        },
+      ]);
+      if (rejection) {
         doc.publish([
           {
             type: DocEventType.WriteRejected,

@@ -59,6 +59,13 @@ one when the detach arrived 5ms late.
       (`Document.hasLocalPresenceClear`), not whenever the attachment is
       detaching: `resync` marks it detaching without minting one.
 - [x] Correct the comments that said a client's own detach clears presence.
+- [x] Mark a write rejection before `sync-failed` is published.
+- [x] Skip the presence clear only when the last queued presence change is a
+      clear.
+- [x] Take a leaving detach's push ack only while the document's checkpoint
+      is the one the pack was built on.
+- [x] Remove a leaving detach's stored envelope only while no session holds
+      the document's session lock.
 
 ## Out of scope
 
@@ -71,21 +78,24 @@ one when the detach arrived 5ms late.
   close it: `DeactivateClient` sent in the same turn as the detaches lost
   12–17% of the changes against a v0.7.29 server (see Problem), and sending
   it alone loses them all. It needs the server to take the changes and the
-  deactivation in one request.
+  deactivation in one request. → #1573
 - A write-rejected document, left to `DeactivateClient`, keeps its offline
   envelope, as every document did on the previous keepalive path; the
-  leaving detach now clears it for the others.
+  leaving detach now clears it for the others. → #1576
 - `resync` detaches without a presence clear, and a client's own
   `DetachDocument` does not clear presence on the server (measured on
   v0.7.29: the presence stays stored after the detach and after a later
   deactivation). The presence lingers until the re-attach puts it again.
   Pre-existing; the comments now say so instead of the opposite.
-- Docs (`js-sdk.mdx`): describe the new behaviour once released.
+  → yorkie-team/yorkie#2438
+- Docs (`js-sdk.mdx`): describe the new behaviour once released. → #1577
 - Keepalive bodies share a ~64 KiB browser quota. Dirty documents go first,
   but if their pending changes exceed it, a refused detach loses them.
+  → #1574
 - `restorePresencePatches` rewrites only the earliest pending patch. A pack
   whose first patch the server already took, followed by a lost presence
   base, can still be refused. Narrow; needs a Document-level change.
+  → #1575
 
 ## Verification
 

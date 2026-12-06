@@ -1926,13 +1926,19 @@ export class Document<
   }
 
   /**
-   * `hasLocalPresenceClear` returns whether a local change not yet pushed
-   * clears this client's presence.
+   * `hasLocalPresenceClear` returns whether the last presence change among
+   * the local changes not yet pushed clears this client's presence. A clear
+   * followed by a later put or patch does not count: the presence it leaves
+   * stored is the later one.
    */
   public hasLocalPresenceClear(): boolean {
-    return this.localChanges.some(
-      (change) => change.getPresenceChange()?.type === PresenceChangeType.Clear,
-    );
+    for (let i = this.localChanges.length - 1; i >= 0; i--) {
+      const presenceChange = this.localChanges[i].getPresenceChange();
+      if (presenceChange) {
+        return presenceChange.type === PresenceChangeType.Clear;
+      }
+    }
+    return false;
   }
 
   /**

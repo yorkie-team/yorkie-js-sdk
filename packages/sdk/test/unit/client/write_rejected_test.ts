@@ -199,6 +199,45 @@ describe('Server rejections that resending cannot fix', () => {
     assert.strictEqual(deactivated, 1, 'DeactivateClient is still sent');
   });
 
+  it('marks the rejection before sync-failed reaches a subscriber', async () => {
+    const err = rejection(
+      Code.ErrDocumentSizeExceedsLimit,
+      'document size exceeds limit',
+    );
+    const { client, doc } = await attachedToRejectingServer(err);
+
+    const detached: Array<string> = [];
+    let deactivated = 0;
+    (client as any).rpcClient.detachDocument = async (req: any) => {
+      detached.push(req.documentId);
+      return create(DetachDocumentResponseSchema, {});
+    };
+    (client as any).rpcClient.deactivateClient = async () => {
+      deactivated++;
+      return {};
+    };
+
+    // An app that leaves on `sync-failed` deactivates from the first event the
+    // rejection raises; the mark must already be there for it.
+    let markedWhenNotified: boolean | undefined;
+    doc.subscribe('sync', (event) => {
+      if (
+        event.value === DocSyncStatus.SyncFailed &&
+        markedWhenNotified === undefined
+      ) {
+        markedWhenNotified = (client as any).attachmentMap
+          .get(doc.getKey())
+          .isWriteRejected();
+        void client.deactivate({ keepalive: true });
+      }
+    });
+    await client.sync(doc).catch(() => {});
+
+    assert.isTrue(markedWhenNotified);
+    assert.isEmpty(detached, 'the refused document is left to the deactivate');
+    assert.strictEqual(deactivated, 1, 'DeactivateClient is still sent');
+  });
+
   it('still retries a ResourceExhausted error that carries no Yorkie code', async () => {
     const client = new yorkie.Client({ rpcAddr: 'http://localhost' });
     const err = new ConnectError('slow down', ConnectCode.ResourceExhausted);

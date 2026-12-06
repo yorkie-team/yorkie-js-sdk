@@ -32,6 +32,7 @@ import {
 import { AttachDocumentResponseSchema } from '@yorkie-js/sdk/src/api/yorkie/v1/yorkie_pb';
 import { Code, YorkieError } from '@yorkie-js/sdk/src/util/error';
 import { converter } from '@yorkie-js/sdk/src/api/converter';
+import { MemoryDocStore } from '@yorkie-js/sdk/src/client/doc-store';
 import { PresenceChangeType } from '@yorkie-js/sdk/src/document/presence/change';
 
 /**
@@ -510,6 +511,123 @@ describe('deactivate({ keepalive: true }) without a response', () => {
     // of the offline envelope — would push them again under a new client,
     // which lands them a second time instead of skipping them.
     expect(doc.hasLocalChanges()).toBe(false);
+  });
+
+  it('does not let a late answer ack changes made after a re-anchor', async () => {
+    const response = deferred<any>();
+    const sentPack = deferred<PbChangePack>();
+    const client: any = makeClient(async () => ({}), {
+      attachDocument: vi.fn(async (req: any) =>
+        attachResponse('reanchored-doc', req.changePack),
+      ),
+      detachDocument: vi.fn((req: any) => {
+        sentPack.resolve(req.changePack);
+        return response.promise;
+      }),
+    });
+    await client.activate();
+    const doc = new Document<{ k: string }>('reanchored-doc');
+    await client.attach(doc, { syncMode: SyncMode.Manual });
+    doc.update((r) => {
+      r.k = 'typed';
+    });
+
+    await client.deactivate({ keepalive: true });
+    const pushed = await sentPack.promise;
+
+    // Before the answer lands, the document is re-anchored — which restarts
+    // `clientSeq` — and edited again. The old answer's checkpoint now covers
+    // a change it never carried.
+    doc.resetForReanchor();
+    doc.update((r) => {
+      r.k = 'after';
+    });
+    response.resolve(attachResponse('reanchored-doc', pushed));
+    await new Promise((r) => setTimeout(r, 20));
+
+    expect(doc.hasLocalOperations()).toBe(true);
+  });
+
+  it('leaves the stored envelope alone while another session holds the document', async () => {
+    for (const heldElsewhere of [true, false]) {
+      const key = `held-${heldElsewhere}`;
+      const response = deferred<any>();
+      const sentPack = deferred<PbChangePack>();
+      const client: any = makeClient(async () => ({}), {
+        attachDocument: vi.fn(async (req: any) =>
+          attachResponse(key, req.changePack),
+        ),
+        detachDocument: vi.fn((req: any) => {
+          sentPack.resolve(req.changePack);
+          return response.promise;
+        }),
+      });
+      await client.activate();
+      const doc = new Document<{ k: string }>(key);
+      await client.attach(doc, { syncMode: SyncMode.Manual });
+      doc.update((r) => {
+        r.k = 'typed';
+      });
+
+      // The store is shared by every client of this key. One that attached the
+      // document after this one left holds its session lock, and owns what is
+      // stored for it now.
+      const store = new MemoryDocStore();
+      const storeKey = client.storeKey(key);
+      await store.saveSnapshot(storeKey, new Uint8Array([1]));
+      client.store = store;
+      client.sessionLock = {
+        acquire: async () =>
+          heldElsewhere ? undefined : { release: () => undefined },
+      };
+
+      await client.deactivate({ keepalive: true });
+      const pushed = await sentPack.promise;
+      response.resolve(attachResponse(key, pushed));
+      await waitFor(() => !doc.hasLocalChanges());
+      await new Promise((r) => setTimeout(r, 20));
+
+      const stored = await store.load(storeKey);
+      if (heldElsewhere) {
+        expect(stored).toBeDefined();
+      } else {
+        expect(stored).toBeUndefined();
+      }
+    }
+  });
+
+  it('mints a final clear when a later presence change follows a queued clear', async () => {
+    const detachDocument = vi.fn(async (req: any) =>
+      attachResponse('clear-then-put', req.changePack),
+    );
+    const client: any = makeClient(async () => ({}), {
+      attachDocument: vi.fn(async (req: any) =>
+        attachResponse('clear-then-put', req.changePack),
+      ),
+      detachDocument,
+    });
+    await client.activate();
+    const doc = new Document<{ k: string }, { name: string }>('clear-then-put');
+    await client.attach(doc, {
+      syncMode: SyncMode.Manual,
+      initialPresence: { name: 'a' },
+    });
+    doc.update((_, p) => p.clear());
+    doc.update((r, p) => {
+      r.k = 'back';
+      p.set({ name: 'back' });
+    });
+    expect(doc.hasLocalPresenceClear()).toBe(false);
+
+    await client.deactivate({ keepalive: true });
+    await waitFor(() => detachDocument.mock.calls.length > 0);
+
+    const types = converter
+      .fromChangePack(detachDocument.mock.calls[0][0].changePack)
+      .getChanges()
+      .map((c) => c.getPresenceChange()?.type)
+      .filter((t) => t !== undefined);
+    expect(types[types.length - 1]).toBe(PresenceChangeType.Clear);
   });
 
   it('tears down locally when the request cannot even be sent', async () => {

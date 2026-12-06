@@ -127,3 +127,18 @@ reviewed).
 - Three comments claimed the server clears presence on a client's own detach;
   rewritten to what the server does.
 
+### CodeRabbit on 9dec44e6–140e635d
+
+- The leaving detach's reconciliation (9dec44e6) had two scoping gaps. Its
+  push ack checked only that the document was not attached, so an answer
+  arriving after a re-anchor — which restarts `clientSeq` — could drop changes
+  it never carried; it now needs the checkpoint the pack was built on. Its
+  store removal checked only this client's `attachmentMap`, but the envelope is
+  keyed by API key, client key and document, so another client of the same key
+  could own it by then; it now needs the document's session lock.
+- `sync-failed` was published before the rejection mark, so a subscriber that
+  deactivates from it saw an unmarked document. The mark comes first.
+- "A clear is queued" was too loose: clear followed by put leaves the put
+  stored. Only a clear that is the last queued presence change skips the
+  leaving detach's own clear.
+
