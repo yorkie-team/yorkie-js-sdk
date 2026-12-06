@@ -159,3 +159,18 @@ reviewed).
 - `write-denial-recovery.md` repeated the "server drops presence on detach"
   premise; corrected to point at yorkie-team/yorkie#2438.
 
+
+### Round 8
+
+- "A client with an offline store sends no leaving detach" was too coarse. A
+  store being configured does not mean the store holds the document: a first
+  snapshot over `maxPersistBytes`/`maxPersistMillis` latches persistence off
+  and installs no subscription, and a poisoned log has a hole no restore can
+  replay past. Those two documents had nothing carrying their unpushed
+  changes. The skip is now per document — a live, unpoisoned persist entry —
+  and the others flush as a storeless client's do.
+- Flushing them means the server detaches their row, so the envelope they
+  leave behind would make the next attach resume against it. It is dropped as
+  the detach is sent: in the teardown turn, before any await and while the
+  attachment still holds the document's session lock, which is what round 7's
+  late-answer removal could not promise.

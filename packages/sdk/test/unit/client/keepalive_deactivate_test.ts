@@ -56,12 +56,14 @@ const clientKey = 'keepalive-client';
 function makeClient(
   deactivateClient: () => Promise<unknown>,
   rpc: Record<string, unknown> = {},
+  opts: Record<string, unknown> = {},
 ) {
   const client = new yorkie.Client({
     rpcAddr: 'http://localhost',
     apiKey,
     key: clientKey,
     deactivateOnUnload: false,
+    ...opts,
   });
   let n = 0;
   (client as any).rpcClient = {
@@ -549,28 +551,114 @@ describe('deactivate({ keepalive: true }) without a response', () => {
   });
 
   it('leaves a store-backed client to DeactivateClient, keeping its unpushed changes in the store', async () => {
+    const store = new MemoryDocStore();
     const detachDocument = vi.fn();
-    const client: any = makeClient(async () => ({}), {
-      attachDocument: vi.fn(async (req: any) =>
-        attachResponse('stored-doc', req.changePack),
-      ),
-      detachDocument,
-    });
+    const client: any = makeClient(
+      async () => ({}),
+      {
+        attachDocument: vi.fn(async (req: any) =>
+          attachResponse('stored-doc', req.changePack),
+        ),
+        detachDocument,
+      },
+      { store },
+    );
     await client.activate();
     const doc = new Document<{ k: string }>('stored-doc');
     await client.attach(doc, { syncMode: SyncMode.Manual });
     doc.update((r) => {
       r.k = 'typed';
     });
-    // The store keeps the unpushed changes and the next attach resumes them;
-    // a flush would push them now and again on that resume.
-    client.store = new MemoryDocStore();
+    await client.persistQueues.get(client.storeKey('stored-doc'));
 
     await client.deactivate({ keepalive: true });
 
+    // The store holds the unpushed changes and the next attach resumes them;
+    // a flush would push them now and again on that resume.
     expect(detachDocument).not.toHaveBeenCalled();
     expect(client.rpcClient.deactivateClient).toHaveBeenCalledTimes(1);
     expect(doc.hasLocalOperations()).toBe(true);
+    expect(await store.load(client.storeKey('stored-doc'))).toBeDefined();
+  });
+
+  it('flushes a store-backed document persistence was latched off for', async () => {
+    const store = new MemoryDocStore();
+    const sentPack = deferred<PbChangePack>();
+    const client: any = makeClient(
+      async () => ({}),
+      {
+        attachDocument: vi.fn(async (req: any) =>
+          attachResponse('over-budget-doc', req.changePack),
+        ),
+        detachDocument: vi.fn(async (req: any) => {
+          sentPack.resolve(req.changePack);
+          return attachResponse('over-budget-doc', req.changePack);
+        }),
+      },
+      // The first snapshot is over budget, so no persist subscription is
+      // installed and the store never sees this document's changes.
+      { store, maxPersistBytes: 1 },
+    );
+    await client.activate();
+    const doc = new Document<{ k: string }>('over-budget-doc');
+    await client.attach(doc, { syncMode: SyncMode.Manual });
+    doc.update((r) => {
+      r.k = 'typed';
+    });
+    expect(client.persistStates.has(client.storeKey('over-budget-doc'))).toBe(
+      false,
+    );
+
+    await client.deactivate({ keepalive: true });
+
+    // Nothing else carries these changes: the store has no entry to resume.
+    const pushed = await sentPack.promise;
+    expect(pushed.changes.length).toBeGreaterThan(0);
+    await waitFor(
+      () => client.rpcClient.deactivateClient.mock.calls.length > 0,
+    );
+    expect(
+      await store.load(client.storeKey('over-budget-doc')),
+    ).toBeUndefined();
+  });
+
+  it('flushes a store-backed document whose append log is poisoned', async () => {
+    const store = new MemoryDocStore();
+    const sentPack = deferred<PbChangePack>();
+    const client: any = makeClient(
+      async () => ({}),
+      {
+        attachDocument: vi.fn(async (req: any) =>
+          attachResponse('poisoned-doc', req.changePack),
+        ),
+        detachDocument: vi.fn(async (req: any) => {
+          sentPack.resolve(req.changePack);
+          return attachResponse('poisoned-doc', req.changePack);
+        }),
+      },
+      { store },
+    );
+    await client.activate();
+    const doc = new Document<{ k: string }>('poisoned-doc');
+    await client.attach(doc, { syncMode: SyncMode.Manual });
+    // An append failed, so the log has a hole and cannot be replayed past it.
+    client.persistStates.get(client.storeKey('poisoned-doc')).poisoned = true;
+    // Snapshot repair is off too, so the hole stays.
+    client.persistDisabled.add(client.storeKey('poisoned-doc'));
+    doc.update((r) => {
+      r.k = 'typed';
+    });
+
+    await client.deactivate({ keepalive: true });
+
+    const pushed = await sentPack.promise;
+    expect(pushed.changes.length).toBeGreaterThan(0);
+    await waitFor(
+      () => client.rpcClient.deactivateClient.mock.calls.length > 0,
+    );
+    // The holed envelope is superseded by the push and names a row this
+    // detach left, so it must not be resumed from.
+    expect(await store.load(client.storeKey('poisoned-doc'))).toBeUndefined();
   });
 
   it('mints a final clear when a later presence change follows a queued clear', async () => {

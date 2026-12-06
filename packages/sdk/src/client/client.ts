@@ -1204,16 +1204,31 @@ export class Client {
     // own; the server skips changes it already took and refuses a second
     // detach of a document already detached.
     //
-    // A client with an offline store does not flush at all. The store keeps
-    // the unpushed changes and the next attach resumes them; pushing them here
-    // as well would land them twice, and removing the envelope afterwards
+    // A document an offline store holds durably is left to the store: it keeps
+    // the unpushed changes and the next attach resumes them, so pushing them
+    // here as well would land them twice, and removing the envelope afterwards
     // would defeat the persistence the store exists for.
-    const docs = this.store
-      ? []
-      : [...this.attachmentMap.values()].filter(
-          (a): a is Attachment<Document<unknown, any>> =>
-            a.resource instanceof Document && !a.isWriteRejected(),
-        );
+    //
+    // Durable means a live persist entry that is not poisoned. A store being
+    // configured is not enough: a first snapshot over `maxPersistBytes` /
+    // `maxPersistMillis` latches persistence off for that document and installs
+    // no subscription, so the store holds nothing newer than whatever an
+    // earlier session left; a poisoned log has a hole an append failed to fill
+    // and cannot be replayed past. Neither document has anything else to carry
+    // its changes, so both flush like a document of a client with no store.
+    const isPersisted = (doc: Document<unknown, any>) => {
+      if (!this.store) {
+        return false;
+      }
+      const state = this.persistStates.get(this.storeKey(doc.getKey()));
+      return state !== undefined && !state.poisoned;
+    };
+    const docs = [...this.attachmentMap.values()].filter(
+      (a): a is Attachment<Document<unknown, any>> =>
+        a.resource instanceof Document &&
+        !a.isWriteRejected() &&
+        !isPersisted(a.resource),
+    );
     const dirty = (a: Attachment<Document<unknown, any>>) =>
       a.resource.hasLocalOperations();
     // Dirty documents go first: in-flight keepalive bodies share one small
@@ -1236,6 +1251,21 @@ export class Client {
             skipPresenceClear: a.resource.hasLocalPresenceClear(),
           }),
         );
+        // The detach carries the changes and leaves the document detached
+        // server-side, so whatever the store still holds for it — the stale
+        // envelope of a document persistence was latched off for, a snapshot
+        // over a holed log — is both superseded and unusable: a later attach
+        // resuming from it would present a checkpoint for a row this request
+        // detached. Best effort, as the page may be gone before it lands.
+        //
+        // The envelope is unambiguously this client's: the removal is issued
+        // in the turn that tears the session down, before anything is awaited
+        // and while the attachment still holds the document's session lock, so
+        // no client of the same identity can have taken it over — unlike the
+        // removal on a late detach answer, which had no such guarantee.
+        if (this.store) {
+          void this.removeFromStore(a.resource.getKey());
+        }
       } catch (err) {
         // Teardown below must run regardless. The document stays attached on
         // the server until `DeactivateClient` lands, or, if the page is gone
@@ -2315,9 +2345,9 @@ export class Client {
           // The ack is guarded on nothing having taken the document over
           // since: it needs the checkpoint the pack was built on. An attach or
           // a re-anchor moves it, and a re-anchor restarts `clientSeq`, so the
-          // ack would drop changes this request never carried. (A client with
-          // an offline store never sends a leaving detach; see
-          // `deactivateKeepalive`.)
+          // ack would drop changes this request never carried. (A store-backed
+          // client sends one only for a document its store does not hold
+          // durably, whose envelope `deactivateKeepalive` drops as it sends.)
           const pack = converter.fromChangePack<P>(res.changePack!);
           if (
             doc.getStatus() !== DocStatus.Attached &&
