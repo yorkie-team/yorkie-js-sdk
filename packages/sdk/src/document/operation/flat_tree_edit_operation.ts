@@ -36,7 +36,9 @@ import {
   readAttr,
 } from '@yorkie-js/sdk/src/document/crdt/flat_view';
 import {
+  applyFlatChange,
   EvNode,
+  evIndexToPath,
   FlatTreeChange,
   flatTreeChanges,
   flatTreeOf,
@@ -130,18 +132,25 @@ export function flatOpInfos(
     }
   }
   flatEventTap?.(before, after, fine, block);
-  const changes = fine.length ? fine : block;
+  let changes = fine.length ? fine : block;
   if (!changes.length) {
     return [];
   }
+  // fine changes that cannot be located are not sent: the block fallback,
+  // whole top-level blocks replaced, always can be
+  let paths = flatChangePaths(before, changes);
+  if (!paths && changes !== block) {
+    changes = block;
+    paths = flatChangePaths(before, changes);
+  }
+  if (!paths) {
+    throw new YorkieError(
+      Code.ErrInvalidArgument,
+      'flat tree: the change events cannot be located',
+    );
+  }
+  const located = paths;
   const path = root.createPath(tree.getCreatedAt());
-  const pathOf = (i: number) => {
-    try {
-      return before.indexToPath(i);
-    } catch {
-      return [];
-    }
-  };
   // events carry attribute values as the user wrote them (as Tree does);
   // the views keep the stored strings
   const readAttrs = (a?: Record<string, string>) =>
@@ -163,15 +172,16 @@ export function flatOpInfos(
       }
       return out;
     });
-  return changes.map((c): OpInfo => {
+  return changes.map((c, i): OpInfo => {
+    const [fromPath, toPath] = located[i];
     if (c.kind === 'style') {
       return {
         type: 'tree-style',
         path,
         from: c.from,
         to: c.to,
-        fromPath: pathOf(c.from),
-        toPath: pathOf(c.to),
+        fromPath,
+        toPath,
         value: c.attributes
           ? { attributes: readAttrs(c.attributes) }
           : { attributesToRemove: c.removedKeys },
@@ -184,10 +194,51 @@ export function flatOpInfos(
       to: c.to,
       value: readNodes(c.value),
       splitLevel: c.splitLevel ?? 0,
-      fromPath: pathOf(c.from),
-      toPath: pathOf(c.to),
+      fromPath,
+      toPath,
     };
   });
+}
+
+/**
+ * `flatChangePaths` gives each change the paths of its positions. The
+ * changes apply one after another, as a binding applies them, so the
+ * positions of each are in the tree the ones before it left: those of the
+ * first, and of any that only styles came before, are found in "before";
+ * after a change that moved something, in "before" with the changes so far
+ * applied (see `applyFlatChange`), read as a plain tree. It returns
+ * undefined when a change cannot be applied or a position is not in its
+ * tree.
+ */
+function flatChangePaths(
+  before: FlatView,
+  changes: Array<FlatTreeChange>,
+): Array<[Array<number>, Array<number>]> | undefined {
+  const out: Array<[Array<number>, Array<number>]> = [];
+  let tree: EvNode | undefined;
+  for (let i = 0; i < changes.length; i++) {
+    const c = changes[i];
+    if (tree) {
+      const from = evIndexToPath(tree, c.from);
+      const to = evIndexToPath(tree, c.to);
+      if (!from || !to) {
+        return;
+      }
+      out.push([from, to]);
+    } else {
+      if (c.from < 0 || c.to < c.from || c.to > before.len()) {
+        return;
+      }
+      out.push([before.indexToPath(c.from), before.indexToPath(c.to)]);
+    }
+    if (c.kind !== 'style' && i < changes.length - 1) {
+      tree = applyFlatChange(tree ?? flatTreeOf(before), c);
+      if (!tree) {
+        return;
+      }
+    }
+  }
+  return out;
 }
 
 /**

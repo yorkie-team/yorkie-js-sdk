@@ -735,3 +735,100 @@ export function flatViewChanges(
   const block = replaceEdits('block', base, base + sizeOf(bm), am);
   return { fine: diffChildren(schema, bm, am, base), block };
 }
+
+/**
+ * `applyFlatChange` applies a change to a plain tree as a Tree edit would:
+ * the units in [from, to) are taken out, merging the elements the range
+ * cuts, and the change's nodes go in at from; a split closes the elements
+ * it cuts at from and opens copies of them; a style writes the attributes
+ * of the element that opens at from. It returns undefined when the change
+ * does not apply to the tree.
+ */
+export function applyFlatChange(
+  root: EvNode,
+  c: FlatTreeChange,
+): EvNode | undefined {
+  const ts = evTokens(kids(root));
+  if (c.from < 0 || c.to < c.from || c.to > ts.length) return;
+  if (c.kind === 'style') {
+    const open = ts[c.from]?.node;
+    if (!open) return;
+    const attrs = { ...(open.attributes ?? {}) };
+    Object.assign(attrs, c.attributes ?? {});
+    for (const k of c.removedKeys ?? []) delete attrs[k];
+    const node: EvNode = { type: open.type };
+    if (Object.keys(attrs).length) node.attributes = attrs;
+    ts[c.from] = { key: ts[c.from].key, node };
+  } else if (c.splitLevel) {
+    if (c.value?.length || c.from !== c.to) return;
+    const open: Array<EvNode> = [];
+    for (const t of ts.slice(0, c.from)) {
+      if (t.node) open.push(t.node);
+      else if (t.close !== undefined) open.pop();
+    }
+    if (open.length < c.splitLevel) return;
+    const cut = open.slice(open.length - c.splitLevel);
+    ts.splice(
+      c.from,
+      0,
+      ...[...cut].reverse().map((n) => ({ key: '</' + n.type, close: n.type })),
+      ...cut.map((n) => ({
+        key: '',
+        node: { type: n.type, attributes: n.attributes },
+      })),
+    );
+  } else {
+    ts.splice(c.from, c.to - c.from, ...evTokens(c.value ?? []));
+  }
+  const children = evNodes(ts);
+  return children && { type: root.type, children };
+}
+
+/**
+ * `evIndexToPath` is the path of an index in a plain tree, as
+ * `FlatView.indexToPath` gives it: in text, the size of the siblings before
+ * plus the offset; between elements, the number of siblings before. It
+ * returns undefined for an index out of the tree or inside a surrogate
+ * pair.
+ */
+export function evIndexToPath(
+  root: EvNode,
+  index: number,
+): Array<number> | undefined {
+  if (index < 0 || index > sizeOf(kids(root))) return;
+  const path: Array<number> = [];
+  let node = root;
+  let idx = index;
+  for (;;) {
+    const ks = kids(node);
+    let pos = 0;
+    let inner: EvNode | undefined;
+    for (let i = 0; i < ks.length && !inner; i++) {
+      const c = ks[i];
+      const size = nodeSize(c);
+      if (isText(c)) {
+        if (idx <= pos + size) {
+          const at = idx - pos;
+          const v = c.value ?? '';
+          if (at > 0 && at < v.length && isLow(v.charCodeAt(at))) return;
+          path.push(sizeOf(ks.slice(0, i)) + at);
+          return path;
+        }
+      } else if (idx === pos) {
+        path.push(i);
+        return path;
+      } else if (idx < pos + size) {
+        path.push(i);
+        inner = c;
+        idx -= pos + 1;
+        break;
+      }
+      pos += size;
+    }
+    if (!inner) {
+      path.push(ks.length);
+      return path;
+    }
+    node = inner;
+  }
+}

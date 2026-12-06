@@ -18,9 +18,16 @@
 
 import { describe, it, expect } from 'vitest';
 import {
+  applyFlatChange,
   EvNode,
+  evIndexToPath,
   flatTreeChanges,
+  flatTreeOf,
 } from '@yorkie-js/sdk/src/document/crdt/flat_events';
+import { Document } from '@yorkie-js/sdk/src/document/document';
+import { FlatTree } from '@yorkie-js/sdk/src/yorkie';
+import { CRDTFlatTree } from '@yorkie-js/sdk/src/document/crdt/flat_tree';
+import { FlatView } from '@yorkie-js/sdk/src/document/crdt/flat_view';
 
 /**
  * `eventParas` is a root of paragraphs, each holding one text and the given
@@ -94,5 +101,96 @@ describe('TestFlatTreeChanges', () => {
     expect(fine).toEqual([
       { kind: 'style', from: 0, to: 1, attributes: { k: 'v' } },
     ]);
+  });
+});
+
+// JS only: yorkie computes no paths for FlatTree events.
+describe('applyFlatChange and evIndexToPath', () => {
+  it('apply the fine changes one after another to give the view after', () => {
+    const p = (attrs: Record<string, string> | undefined, s: string) =>
+      eventParas(attrs, s).children![0];
+    const cases: Array<[EvNode, EvNode]> = [
+      [eventParas(undefined, 'ab'), eventParas(undefined, 'axb')],
+      [eventParas(undefined, 'abcd'), eventParas(undefined, 'ab', 'cd')],
+      [eventParas(undefined, 'ab', 'cd'), eventParas(undefined, 'abcd')],
+      [eventParas(undefined, 'ab'), eventParas({ a: '1' }, 'ab')],
+      [
+        eventParas({ a: '1' }, 'abcd'),
+        { type: 'root', children: [p({ a: '1' }, 'ab'), p({ a: '2' }, 'cd')] },
+      ],
+      [
+        { type: 'root', children: [p(undefined, 'ab'), p({ a: '1' }, 'cd')] },
+        { type: 'root', children: [p({ b: '2' }, 'ab'), p(undefined, 'cd')] },
+      ],
+    ];
+    for (const [before, after] of cases) {
+      const { fine } = flatTreeChanges(undefined, before, after);
+      expect(fine.length).toBeGreaterThan(0);
+      let tree: EvNode | undefined = before;
+      for (const c of fine) {
+        tree = applyFlatChange(tree!, c);
+        expect(tree).toBeDefined();
+      }
+      expect(tree).toEqual(after);
+    }
+  });
+
+  it('refuses a change that does not apply', () => {
+    const root = eventParas(undefined, 'ab');
+    expect(applyFlatChange(root, { kind: 'text', from: 3, to: 9 })).toBe(
+      undefined,
+    );
+    expect(
+      applyFlatChange(root, { kind: 'style', from: 1, to: 2, attributes: {} }),
+    ).toBe(undefined);
+    expect(
+      applyFlatChange(root, { kind: 'split', from: 1, to: 1, splitLevel: 2 }),
+    ).toBe(undefined);
+  });
+
+  it('finds the paths the view finds', () => {
+    type Doc = { t: FlatTree };
+    const doc = new Document<Doc>('paths');
+    doc.update((r) => {
+      r.t = new FlatTree({
+        type: 'root',
+        children: [
+          { type: 'p', children: [{ type: 'text', value: 'ab' }] },
+          {
+            type: 'ul',
+            children: [
+              {
+                type: 'li',
+                children: [
+                  {
+                    type: 'p',
+                    children: [
+                      { type: 'text', value: 'c' },
+                      { type: 'img', children: [] },
+                      { type: 'text', value: '\u{1F600}d' },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+          { type: 'p', children: [] },
+        ],
+      });
+    });
+    const view = FlatView.of(
+      doc.getRootObject().get('t') as unknown as CRDTFlatTree,
+    );
+    const tree = flatTreeOf(view);
+    for (let i = 0; i <= view.len(); i++) {
+      let want: Array<number> | undefined;
+      try {
+        want = view.indexToPath(i);
+      } catch {
+        want = undefined;
+      }
+      expect(evIndexToPath(tree, i), `index ${i}`).toEqual(want);
+    }
+    expect(evIndexToPath(tree, view.len() + 1)).toBe(undefined);
   });
 });

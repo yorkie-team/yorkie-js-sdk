@@ -156,6 +156,51 @@ describe('FlatTree', () => {
     expect((events[0] as any).value).toEqual([{ type: 'text', value: 'X' }]);
   });
 
+  it('gives each event the paths of the tree the events before it left', () => {
+    // undoing a merge of paragraphs with different attributes is a split
+    // and a style of the right half: the style's positions are in the tree
+    // the split left, not in the one before the undo
+    const doc = new Document<Doc>('flat');
+    doc.update((r) => {
+      r.t = new FlatTree({
+        type: 'root',
+        children: [
+          {
+            type: 'p',
+            attributes: { a: '1' },
+            children: [{ type: 'text', value: 'ab' }],
+          },
+          {
+            type: 'p',
+            attributes: { a: '2' },
+            children: [{ type: 'text', value: 'cd' }],
+          },
+        ],
+      });
+    });
+    doc.clearHistory();
+    doc.update((r) => r.t.edit(3, 5, undefined, 0));
+    expect(doc.getRoot().t.toXML()).toBe('<root><p a="1">abcd</p></root>');
+
+    const events: Array<any> = [];
+    doc.subscribe('$.t', (e) => {
+      if (e.type === 'local-change') {
+        events.push(...e.value.operations);
+      }
+    });
+    doc.history.undo();
+    const t = doc.getRoot().t;
+    expect(t.toXML()).toBe('<root><p a="1">ab</p><p a="2">cd</p></root>');
+    expect(
+      events.map((e) => [e.type, e.from, e.to, e.fromPath, e.toPath]),
+    ).toEqual([
+      ['tree-edit', 3, 3, [0, 2], [0, 2]],
+      ['tree-style', 4, 5, t.indexToPath(4), t.indexToPath(5)],
+    ]);
+    expect(t.indexToPath(4)).toEqual([1]);
+    expect(t.indexToPath(5)).toEqual([1, 0]);
+  });
+
   it('lives beside a Tree in one document', () => {
     const doc = new Document<{ t: Tree; f: FlatTree }>('both');
     doc.update((r) => {
