@@ -26,6 +26,10 @@ import {
   CRDTFlatTree,
   FlatMarker,
 } from '@yorkie-js/sdk/src/document/crdt/flat_tree';
+import {
+  EvNode,
+  flatTreeOf,
+} from '@yorkie-js/sdk/src/document/crdt/flat_events';
 import type { FlatTreeRule } from '@yorkie-js/sdk/src/document/crdt/flat_rules';
 import {
   CRDTTree,
@@ -61,6 +65,36 @@ let runEngine: RunEngine = { flat: false };
  */
 export function setRunEngine(engine: RunEngine): void {
   runEngine = engine;
+}
+
+/**
+ * `RunOptions` tune a run beyond the script, as the Go runner's Options.
+ * `snapEveryExchange` replaces every replica that holds no unexchanged
+ * change by its rebuild from its own snapshot after every exchange, pull
+ * and sync, so the rest of the script runs on documents loaded from
+ * snapshots.
+ */
+export type RunOptions = { snapEveryExchange?: boolean };
+
+/**
+ * `FlatEventHook` sees the FlatTree view, as a plain tree, before and after
+ * every remote pack and every undo or redo: what a binding would be told.
+ * `kind` is 'remote', 'undo' or 'redo'.
+ */
+export type FlatEventHook = (
+  kind: string,
+  before: EvNode,
+  after: EvNode,
+) => void;
+
+let flatEventHook: FlatEventHook | undefined;
+
+/**
+ * `setFlatEventHook` sets the hook every following replay calls (undefined:
+ * none), as the Go runner's flatEventHook.
+ */
+export function setFlatEventHook(hook: FlatEventHook | undefined): void {
+  flatEventHook = hook;
 }
 
 /**
@@ -678,6 +712,17 @@ function flatShapeOf(tree: CRDTFlatTree): string {
 }
 
 /**
+ * `flatSnap` is the FlatTree view of `doc`'s tree as a plain tree, copied so
+ * later edits cannot reach it (undefined: no hook, or not a FlatTree).
+ */
+function flatSnap(doc: TestDoc): EvNode | undefined {
+  if (!flatEventHook) return;
+  const elem = doc.getRootObject().get('t');
+  if (!(elem instanceof CRDTFlatTree)) return;
+  return JSON.parse(JSON.stringify(flatTreeOf(elem.view()))) as EvNode;
+}
+
+/**
  * `localChanges` counts the changes of `doc` not yet sent.
  */
 function localChanges(doc: TestDoc): number {
@@ -760,9 +805,48 @@ export class Replay {
   constructor(
     private script: Script,
     private mode: Mode,
+    private opts: RunOptions = {},
   ) {
     this.cursor = new Array(script.replicas).fill(0);
     this.clientSeq = new Array(script.replicas).fill(0);
+  }
+
+  /**
+   * `apply` hands a pack to replica r and shows the hook the views before
+   * and after it, as the Go runner's apply.
+   */
+  apply(r: number, pack: ChangePack<Indexable>) {
+    const before = flatSnap(this.docs[r]);
+    this.docs[r].applyChangePack(pack);
+    if (flatEventHook && before) {
+      flatEventHook('remote', before, flatSnap(this.docs[r])!);
+    }
+  }
+
+  /**
+   * `history` runs an undo or redo on `doc` and shows the hook the views
+   * before and after it.
+   */
+  history(doc: TestDoc, op: 'undo' | 'redo') {
+    const before = flatSnap(doc);
+    if (op === 'undo') doc.history.undo();
+    else doc.history.redo();
+    if (flatEventHook && before) {
+      flatEventHook(op, before, flatSnap(doc)!);
+    }
+  }
+
+  /**
+   * `snapAll` is snapEveryExchange: it rebuilds every replica with nothing
+   * left to exchange from its own snapshot.
+   */
+  snapAll() {
+    if (!this.opts.snapEveryExchange) return;
+    for (let r = 0; r < this.docs.length; r++) {
+      if (!this.docs[r].hasLocalChanges()) {
+        this.docs[r] = rebuild(this.docs[r], actorOf(r), this.clientSeq[r]);
+      }
+    }
   }
 
   /**
@@ -807,7 +891,8 @@ export class Replay {
       : 0;
     this.clientSeq[r] = lastSeq;
     this.storeRow(r);
-    doc.applyChangePack(
+    this.apply(
+      r,
       hop(
         ChangePack.create(
           DocKey,
@@ -836,7 +921,8 @@ export class Replay {
     const idx = this.cursor[r]++;
     const e = this.log[idx];
     if (e.changes) {
-      this.docs[r].applyChangePack(
+      this.apply(
+        r,
         hop(
           ChangePack.create(
             DocKey,
@@ -922,7 +1008,8 @@ export class Replay {
       for (const j of order) {
         const changes = packs[j];
         if (!changes) continue;
-        this.docs[i].applyChangePack(
+        this.apply(
+          i,
           hop(
             ChangePack.create(
               DocKey,
@@ -940,7 +1027,8 @@ export class Replay {
     packs.forEach((changes, i) => {
       if (!changes) return;
       this.clientSeq[i] = changes[changes.length - 1].getID().getClientSeq();
-      this.docs[i].applyChangePack(
+      this.apply(
+        i,
         hop(
           ChangePack.create(
             DocKey,
@@ -955,8 +1043,9 @@ export class Replay {
     if (this.mode === 'minvv') {
       for (let i = 0; i < n; i++) this.storeRow(i);
       const vv = minVV(this.rows);
-      for (const doc of this.docs) {
-        doc.applyChangePack(
+      for (let i = 0; i < n; i++) {
+        this.apply(
+          i,
           hop(ChangePack.create(DocKey, Checkpoint.of(0n, 0), false, [], vv)),
         );
       }
@@ -989,6 +1078,7 @@ export class Replay {
   step(s: Step) {
     if (s.op === 'exchange') {
       this.lines.push(this.exchange(s.orders));
+      this.snapAll();
       return;
     }
     if (s.op === 'expect') {
@@ -1014,12 +1104,12 @@ export class Replay {
         });
       case 'undo':
         return this.local(s.r, (doc) => {
-          doc.history.undo();
+          this.history(doc, 'undo');
           return 'undo';
         });
       case 'redo':
         return this.local(s.r, (doc) => {
-          doc.history.redo();
+          this.history(doc, 'redo');
           return 'redo';
         });
       case 'gen':
@@ -1041,12 +1131,14 @@ export class Replay {
       case 'pull': {
         const idx = this.pull(s.r);
         this.lines.push(idx < 0 ? `pull ${d} -` : `pull ${d} <- #${idx}`);
+        this.snapAll();
         return;
       }
       case 'sync':
         for (let idx = this.pull(s.r); idx >= 0; idx = this.pull(s.r)) {
           this.lines.push(`pull ${d} <- #${idx}`);
         }
+        this.snapAll();
         return;
       case 'snapshot': {
         // The rebuild would drop changes not yet exchanged.
@@ -1112,9 +1204,9 @@ export class Replay {
     this.clientSeq[0] = initChanges[initChanges.length - 1]
       .getID()
       .getClientSeq();
-    this.docs[0].applyChangePack(ack(this.clientSeq[0], []));
+    this.apply(0, ack(this.clientSeq[0], []));
     for (let i = 1; i < n; i++) {
-      this.docs[i].applyChangePack(ack(0, initChanges));
+      this.apply(i, ack(0, initChanges));
     }
     // The init change is not an edit of the script: an undo must not reach
     // it, or it would remove the tree.
@@ -1133,8 +1225,9 @@ export class Replay {
     for (let r = 0; r < n; r++) while (this.pull(r) >= 0);
     if (this.mode === 'minvv') {
       const vv = minVV(this.rows);
-      for (const doc of this.docs) {
-        doc.applyChangePack(
+      for (let i = 0; i < n; i++) {
+        this.apply(
+          i,
           hop(ChangePack.create(DocKey, Checkpoint.of(0n, 0), false, [], vv)),
         );
       }
@@ -1225,8 +1318,9 @@ export function errMessage(e: unknown): string {
 export function replay(
   script: Script,
   mode: Mode,
+  opts: RunOptions = {},
 ): [Replay, string | undefined] {
-  const rn = new Replay(script, mode);
+  const rn = new Replay(script, mode, opts);
   try {
     rn.run();
   } catch (e) {
@@ -1237,15 +1331,16 @@ export function replay(
 
 /**
  * `runScript` replays the script in `off` and `minvv` modes, checks I1-I4
- * and E, and returns the record.
+ * and E, and returns the record. As the Go runner's RunWith, the options
+ * apply to the `minvv` replay only.
  */
-export function runScript(script: Script): RunRecord {
+export function runScript(script: Script, opts: RunOptions = {}): RunRecord {
   const [off, offErr] = replay(script, 'off');
 
   // If `off` mode throws, `minvv` mode is not run.
   const [on, onErr] = offErr
     ? [new Replay(script, 'minvv'), undefined]
-    : replay(script, 'minvv');
+    : replay(script, 'minvv', opts);
 
   const I2 = !offErr && !onErr;
   let I1 = false;

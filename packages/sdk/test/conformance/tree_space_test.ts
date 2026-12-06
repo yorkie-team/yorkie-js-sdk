@@ -16,9 +16,11 @@
 
 /**
  * The JS runner of the tree test space (Go's test/conformance/space_test.go):
- * it replays every script of the given sets and writes one record per
- * script, so a run can be compared with the Go runner's cell by cell
- * (result, checks and xml). Skipped unless SPACE_IN and SPACE_OUT are set.
+ * it replays every script of the given sets and writes one judged record
+ * per script, with the fields of Go's SpaceRecord, so a run can be
+ * compared with the Go runner's cell by cell (judgments, xml, vis). The
+ * judges are in space_judges.ts. Skipped unless SPACE_IN and SPACE_OUT are
+ * set.
  *
  *   SPACE_IN=<dir>[,<dir>...]  scripts to run (every *.json, not recursive)
  *   SPACE_OUT=<file.jsonl>     one JSON line per script
@@ -31,14 +33,39 @@
  *                              schema; unset, each script's own (C5: the
  *                              Zero editor's, other a/ and fz/: plain,
  *                              else the space schema), as Go's runner
+ *   SPACE_NO_L4=1, SPACE_NO_L5=1
+ *                              skip the snapshot (L4) or the events (L5)
+ *                              judgment, as Go's runner
+ *
+ * The record has no mat, clash and moved (the JS FlatTree has no
+ * materialize hook), and its internal is the JS runner's digest, whose
+ * FlatTree shapes are not written as Go's.
  *
  *   pnpm sdk exec vitest run test/conformance/tree_space_test.ts
  */
 import { readdirSync, readFileSync, writeFileSync } from 'fs';
 import path from 'path';
 import { describe, it } from 'vitest';
-import { checksString, parseScript, runScript, setRunEngine } from './runner';
+import { createHash } from 'crypto';
+import {
+  checksString,
+  parseScript,
+  runScript,
+  Script,
+  setRunEngine,
+} from './runner';
 import { spaceRulesOf } from './flat_rules';
+import {
+  contextSchema,
+  eventsJudge,
+  hasHistory,
+  judgeSchema,
+  preservedScript,
+  snapContinues,
+  usesCellOps,
+  xmlShapeOf,
+} from './space_judges';
+import type { FlatTreeRule } from '@yorkie-js/sdk/src/document/crdt/flat_rules';
 import { setFlatEventTap } from '@yorkie-js/sdk/src/document/operation/flat_tree_edit_operation';
 import { flatTreeOf } from '@yorkie-js/sdk/src/document/crdt/flat_events';
 import {
@@ -49,6 +76,99 @@ import {
 const IN = process.env.SPACE_IN;
 const OUT = process.env.SPACE_OUT;
 const ENGINE = process.env.SPACE_ENGINE || 'tree';
+
+/**
+ * `spaceRecord` is a record in the field order and with the empty fields
+ * left out as Go's SpaceRecord marshals them.
+ */
+function spaceRecord(f: {
+  id: string;
+  file: string;
+  result: string;
+  checks?: string;
+  L0?: boolean;
+  shapeOnly?: boolean;
+  L1?: boolean;
+  L2?: [boolean, string];
+  L3?: ReturnType<typeof xmlShapeOf>;
+  L3s?: ReturnType<typeof judgeSchema>;
+  L4?: [boolean, string];
+  L5?: [boolean, string];
+  xml?: Array<string>;
+  vis?: string;
+  internal?: string;
+  err?: string;
+}): Record<string, unknown> {
+  const rec: Record<string, unknown> = {
+    id: f.id,
+    file: f.file,
+    engine: ENGINE,
+    result: f.result,
+    checks: f.checks ?? '',
+    L0: f.L0 ?? false,
+  };
+  if (f.shapeOnly) rec.shapeOnly = true;
+  rec.L1 = f.L1 ?? false;
+  rec.L2 = f.L2 ? f.L2[0] : null;
+  if (f.L2?.[1]) rec.L2detail = f.L2[1];
+  rec.L3 = f.L3 ?? { empty: 0, textAtRoot: 0, mixed: 0 };
+  if (f.L3s) rec.L3s = f.L3s;
+  if (f.L4) rec.L4 = f.L4[0];
+  if (f.L4?.[1]) rec.L4detail = f.L4[1];
+  if (f.L5) rec.L5 = f.L5[0];
+  if (f.L5?.[1]) rec.L5detail = f.L5[1];
+  rec.xml = f.xml ?? null;
+  rec.vis = f.vis ?? '';
+  rec.internal = f.internal ?? '';
+  if (f.err) rec.err = f.err;
+  return rec;
+}
+
+/**
+ * `runSpace` runs one script and judges it, as Go's runSpace. `onMain`
+ * brackets the plain run, the one SPACE_EVENTS records.
+ */
+function runSpace(
+  s: Script,
+  file: string,
+  rules: Array<FlatTreeRule> | undefined,
+  onMain: (on: boolean) => void,
+): Record<string, unknown> {
+  onMain(true);
+  const r = runScript(s);
+  onMain(false);
+  const xml = r.xml;
+  const xmlSame = xml.length > 0 && xml.every((x) => x === xml[0]);
+  const f: Parameters<typeof spaceRecord>[0] = {
+    id: s.id,
+    file,
+    result: r.result,
+    checks: checksString(r.checks),
+    L0: xmlSame && r.checks.I4,
+    shapeOnly: xmlSame && !r.checks.I1,
+    L1: r.checks.I2,
+    xml,
+    internal: r.digest,
+    err: r.error,
+  };
+  if (xml.length) {
+    f.L3 = xmlShapeOf(xml[0]);
+    f.L2 = preservedScript(s, xml[0]);
+    const sc = contextSchema(s.id);
+    if (sc) f.L3s = judgeSchema(sc, xml[0]);
+    if (r.result !== 'error' && !hasHistory(s) && !process.env.SPACE_NO_L4) {
+      f.L4 = snapContinues(s, xml);
+    }
+    if (ENGINE === 'flat' && !process.env.SPACE_NO_L5) {
+      f.L5 = eventsJudge(s, rules);
+    }
+  }
+  const h = createHash('sha256');
+  for (const x of xml) h.update(x + '\n');
+  h.update(r.result);
+  f.vis = h.digest('hex').slice(0, 16);
+  return spaceRecord(f);
+}
 
 describe.runIf(IN && OUT)('tree space', () => {
   it('runs the sets', () => {
@@ -62,8 +182,11 @@ describe.runIf(IN && OUT)('tree space', () => {
     const eventsOut = process.env.SPACE_EVENTS;
     const events: Array<string> = [];
     let cur = '';
+    // only the plain run of a script is recorded, not the judges' reruns
+    let main = false;
     if (eventsOut) {
       setFlatEventTap((before, after, fine, block) => {
+        if (!main) return;
         events.push(
           JSON.stringify({
             id: cur,
@@ -84,35 +207,30 @@ describe.runIf(IN && OUT)('tree space', () => {
     files.sort();
     const lines: Array<string> = [];
     for (const f of files) {
+      const file = path.basename(f);
       let rec: Record<string, unknown>;
       try {
-        const s = parseScript(readFileSync(f, 'utf8'), path.basename(f));
-        cur = s.id;
-        setRunEngine(
-          ENGINE === 'flat'
-            ? { flat: true, rules: spaceRulesOf(s.id) }
-            : { flat: false },
-        );
-        const r = runScript(s);
-        rec = {
-          id: s.id,
-          file: path.basename(f),
-          engine: ENGINE,
-          result: r.result,
-          checks: checksString(r.checks),
-          xml: r.xml,
-          err: r.error ?? '',
-        };
+        const text = readFileSync(f, 'utf8');
+        // parseScript does not know the cell ops: read them first
+        const raw = JSON.parse(text) as { id?: unknown; steps?: unknown };
+        if (usesCellOps(raw.steps)) {
+          rec = spaceRecord({
+            id: typeof raw.id === 'string' ? raw.id : '',
+            file,
+            result: 'unsupported',
+            err: 'cell ops are not supported',
+          });
+        } else {
+          const s = parseScript(text, file);
+          cur = s.id;
+          const rules = ENGINE === 'flat' ? spaceRulesOf(s.id) : undefined;
+          setRunEngine(
+            ENGINE === 'flat' ? { flat: true, rules } : { flat: false },
+          );
+          rec = runSpace(s, file, rules, (on) => (main = on));
+        }
       } catch (e) {
-        rec = {
-          id: '',
-          file: path.basename(f),
-          engine: ENGINE,
-          result: 'error',
-          checks: '',
-          xml: [],
-          err: String(e),
-        };
+        rec = spaceRecord({ id: '', file, result: 'error', err: String(e) });
       }
       lines.push(JSON.stringify(rec));
     }
