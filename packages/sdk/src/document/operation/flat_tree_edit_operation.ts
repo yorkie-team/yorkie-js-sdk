@@ -136,20 +136,17 @@ export function flatOpInfos(
   if (!changes.length) {
     return [];
   }
-  // fine changes that cannot be located are not sent: the block fallback,
-  // whole top-level blocks replaced, always can be
+  // The operation has already run: an event that cannot be located must
+  // not undo that, or a replica would apply half a pack. Fine changes that
+  // cannot be located give way to the block fallback, and should that not
+  // be located either, the events go out without paths.
   let paths = flatChangePaths(before, changes);
-  if (!paths && changes !== block) {
+  if (!paths && changes !== block && block.length) {
     changes = block;
     paths = flatChangePaths(before, changes);
   }
-  if (!paths) {
-    throw new YorkieError(
-      Code.ErrInvalidArgument,
-      'flat tree: the change events cannot be located',
-    );
-  }
-  const located = paths;
+  const located: Array<[Array<number>, Array<number>]> =
+    paths ?? changes.map(() => [[], []]);
   const path = root.createPath(tree.getCreatedAt());
   // events carry attribute values as the user wrote them (as Tree does);
   // the views keep the stored strings
@@ -208,7 +205,7 @@ export function flatOpInfos(
  * after a change that moved something, in "before" with the changes so far
  * applied (see `applyFlatChange`), read as a plain tree. It returns
  * undefined when a change cannot be applied or a position is not in its
- * tree.
+ * tree; it never throws, as it runs after the operation changed the tree.
  */
 function flatChangePaths(
   before: FlatView,
@@ -229,7 +226,11 @@ function flatChangePaths(
       if (c.from < 0 || c.to < c.from || c.to > before.len()) {
         return;
       }
-      out.push([before.indexToPath(c.from), before.indexToPath(c.to)]);
+      try {
+        out.push([before.indexToPath(c.from), before.indexToPath(c.to)]);
+      } catch {
+        return;
+      }
     }
     if (c.kind !== 'style' && i < changes.length - 1) {
       tree = applyFlatChange(tree ?? flatTreeOf(before), c);

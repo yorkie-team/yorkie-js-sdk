@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { Document } from '@yorkie-js/sdk/src/document/document';
 import { FlatTree, Tree } from '@yorkie-js/sdk/src/yorkie';
 import type { FlatTreeRule } from '@yorkie-js/sdk/src/document/crdt/flat_rules';
@@ -23,6 +23,7 @@ import { maxVectorOf } from '@yorkie-js/sdk/test/helper/helper';
 import type { TreeChange } from '@yorkie-js/sdk/src/document/crdt/tree';
 import { converter } from '@yorkie-js/sdk/src/api/converter';
 import { CRDTFlatTree } from '@yorkie-js/sdk/src/document/crdt/flat_tree';
+import { FlatView } from '@yorkie-js/sdk/src/document/crdt/flat_view';
 
 const A1 = '000000000000000000000001';
 const A2 = '000000000000000000000002';
@@ -199,6 +200,44 @@ describe('FlatTree', () => {
     ]);
     expect(t.indexToPath(4)).toEqual([1]);
     expect(t.indexToPath(5)).toEqual([1, 0]);
+  });
+
+  it('applies a change whose events cannot be located', () => {
+    // the events are computed after the change ran: failing to locate them
+    // must not stop the change, or a replica applies half a pack
+    const d1 = new Document<Doc>('flat');
+    const d2 = new Document<Doc>('flat');
+    d1.update((r) => {
+      r.t = new FlatTree({
+        type: 'root',
+        children: [{ type: 'p', children: [{ type: 'text', value: 'ab' }] }],
+      });
+    });
+    syncFlat(d1, d2);
+    const events: Array<any> = [];
+    d2.subscribe('$.t', (e) => {
+      if (e.type === 'remote-change') {
+        events.push(...e.value.operations);
+      }
+    });
+    d1.update((r) => r.t.edit(1, 3, { type: 'text', value: 'X' }));
+    d1.update((r) => r.t.edit(0, 0, { type: 'p', children: [] }));
+    const spy = vi
+      .spyOn(FlatView.prototype, 'indexToPath')
+      .mockImplementation(() => {
+        throw new Error('no path');
+      });
+    try {
+      syncFlat(d1, d2);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(d2.getRoot().t.toXML()).toBe(d1.getRoot().t.toXML());
+    expect(events.length).toBe(2);
+    for (const e of events) {
+      expect(e.fromPath).toEqual([]);
+      expect(e.toPath).toEqual([]);
+    }
   });
 
   it('lives beside a Tree in one document', () => {
