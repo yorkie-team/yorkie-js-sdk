@@ -1,0 +1,327 @@
+package document_test
+
+import (
+	"encoding/base64"
+	gojson "encoding/json"
+	"os"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/yorkie-team/yorkie/api/converter"
+	api "github.com/yorkie-team/yorkie/api/yorkie/v1"
+	"github.com/yorkie-team/yorkie/pkg/document"
+	"github.com/yorkie-team/yorkie/pkg/document/change"
+	"github.com/yorkie-team/yorkie/pkg/document/crdt"
+	"github.com/yorkie-team/yorkie/pkg/document/json"
+	"github.com/yorkie-team/yorkie/pkg/document/presence"
+	"github.com/yorkie-team/yorkie/pkg/document/time"
+	"github.com/yorkie-team/yorkie/pkg/document/resource"
+	"github.com/yorkie-team/yorkie/test/helper"
+)
+
+type zzState struct {
+	XML      string            `json:"xml"`
+	JSON     string            `json:"json"`
+	DataSize resource.DataSize `json:"dataSize"`
+	DocSize  resource.DocSize  `json:"docSize"`
+	Snapshot string            `json:"snapshot"`
+	// the document read back from Snapshot
+	ReadDocSize resource.DocSize `json:"readDocSize"`
+	Features    map[string]int   `json:"features"`
+}
+
+type zzPack struct {
+	From string `json:"from"`
+	Pack string `json:"pack"`
+}
+
+type zzFixture struct {
+	Name  string   `json:"name"`
+	Packs []zzPack `json:"packs"`
+	// the replicas after the scenario, and an observer that took every pack
+	// in order, before and after collecting garbage
+	Replicas   map[string]zzState `json:"replicas"`
+	Observer   zzState            `json:"observer"`
+	ObserverGC zzState            `json:"observerGC"`
+	Collected  int                `json:"collected"`
+}
+
+func zzFeatures(tr *crdt.FlatTree) map[string]int {
+	f := map[string]int{}
+	for _, node := range tr.Nodes() {
+		v := node.Value()
+		if v == nil {
+			continue
+		}
+		if node.RemovedAt() != nil {
+			f["removedRuns"]++
+		}
+		if v.Ghost {
+			f["ghostRuns"]++
+		}
+		if v.Scope != nil {
+			f["scopedRuns"]++
+		}
+		for _, tok := range v.Tokens {
+			m := tok.Marker
+			if m == nil {
+				continue
+			}
+			f["markers"]++
+			if m.ColKey != "" {
+				f["colKey"]++
+			}
+			if m.SplitOf != nil {
+				f["splitOf"]++
+			}
+			if m.DeepenEnd != nil {
+				f["deepenEnd"]++
+			}
+			if m.Materialized != nil {
+				f["materialized"]++
+			}
+			if len(m.Pending) > 0 {
+				f["pending"]++
+			}
+			if len(m.Attrs) > 0 {
+				f["attrs"]++
+			}
+		}
+	}
+	if tr.Rules() != nil {
+		f["rules"] = len(tr.Rules())
+	}
+	return f
+}
+
+func zzStateOf(t *testing.T, d *document.Document) zzState {
+	tr := d.RootObject().Get("t").(*crdt.FlatTree)
+	b, err := converter.SnapshotToBytes(d.RootObject(), nil)
+	require.NoError(t, err)
+	obj, _, err := converter.BytesToSnapshot(b)
+	require.NoError(t, err)
+	read := crdt.NewRoot(obj)
+	require.Equal(t, tr.ToXML(), obj.Get("t").(*crdt.FlatTree).ToXML())
+	return zzState{
+		XML:         tr.ToXML(),
+		JSON:        d.Root().GetFlatTree("t").Marshal(),
+		DataSize:    tr.DataSize(),
+		DocSize:     d.DocSize(),
+		Snapshot:    base64.StdEncoding.EncodeToString(b),
+		ReadDocSize: read.DocSize(),
+		Features:    zzFeatures(tr),
+	}
+}
+
+type zzRun struct {
+	t     *testing.T
+	docs  map[string]*document.Document
+	order []string
+	obs   *document.Document
+	fx    *zzFixture
+}
+
+func zzNewRun(t *testing.T, name string, names ...string) *zzRun {
+	r := &zzRun{t: t, docs: map[string]*document.Document{}, fx: &zzFixture{Name: name}}
+	for i, n := range names {
+		d := document.New("fx")
+		id, err := time.ActorIDFromHex("00000000000000000000000" + string(rune('1'+i)))
+		require.NoError(t, err)
+		d.SetActor(id)
+		r.docs[n] = d
+		r.order = append(r.order, n)
+	}
+	r.obs = document.New("fx")
+	id, _ := time.ActorIDFromHex("000000000000000000000009")
+	r.obs.SetActor(id)
+	return r
+}
+
+func (r *zzRun) up(name string, f func(t *json.FlatTree), msg ...any) {
+	require.NoError(r.t, r.docs[name].Update(func(o *json.Object, _ *presence.Presence) error {
+		f(o.GetFlatTree("t"))
+		return nil
+	}, msg...))
+}
+
+// send delivers the pending changes of a replica, through the wire, to the
+// other replicas and the observer.
+func (r *zzRun) send(from string) {
+	d := r.docs[from]
+	pack := d.CreateChangePack()
+	pb, err := converter.ToChangePack(pack)
+	require.NoError(r.t, err)
+	b, err := proto.Marshal(pb)
+	require.NoError(r.t, err)
+	r.fx.Packs = append(r.fx.Packs, zzPack{From: from, Pack: base64.StdEncoding.EncodeToString(b)})
+	apply := func(to *document.Document) {
+		var back api.ChangePack
+		require.NoError(r.t, proto.Unmarshal(b, &back))
+		decoded, err := converter.FromChangePack(&back)
+		require.NoError(r.t, err)
+		require.NoError(r.t, to.ApplyChangePack(change.NewPack(
+			pack.DocumentKey, change.NewCheckpoint(0, 0), decoded.Changes, time.InitialVersionVector, nil,
+		)))
+	}
+	for _, n := range r.order {
+		if n != from {
+			apply(r.docs[n])
+		}
+	}
+	apply(r.obs)
+	require.NoError(r.t, d.ApplyChangePack(change.NewPack(
+		pack.DocumentKey, pack.Checkpoint, nil, time.InitialVersionVector, nil,
+	)))
+}
+
+func (r *zzRun) finish() *zzFixture {
+	r.fx.Replicas = map[string]zzState{}
+	for _, n := range r.order {
+		r.fx.Replicas[n] = zzStateOf(r.t, r.docs[n])
+	}
+	r.fx.Observer = zzStateOf(r.t, r.obs)
+	var actors []time.ActorID
+	for _, n := range r.order {
+		actors = append(actors, r.docs[n].ActorID())
+	}
+	actors = append(actors, r.obs.ActorID())
+	r.fx.Collected = r.obs.GarbageCollect(helper.MaxVersionVector(actors...))
+	r.fx.ObserverGC = zzStateOf(r.t, r.obs)
+	return r.fx
+}
+
+func zzText(v string) *json.TreeNode { return &json.TreeNode{Type: "text", Value: v} }
+
+func TestZZFixtures(t *testing.T) {
+	out := os.Getenv("FIX_OUT")
+	if out == "" {
+		t.Skip()
+	}
+	var fixtures []*zzFixture
+
+	// paras: edits, a split, styles, a removal, its undo and redo
+	{
+		r := zzNewRun(t, "paras", "d1", "d2")
+		require.NoError(t, r.docs["d1"].Update(func(o *json.Object, _ *presence.Presence) error {
+			o.SetNewFlatTree("t", flatParas("abc", "def"))
+			return nil
+		}))
+		r.send("d1")
+		r.up("d1", func(t *json.FlatTree) {
+			t.Edit(2, 2, zzText("x"), 0)
+			t.Edit(4, 4, nil, 1)
+		})
+		r.up("d1", func(t *json.FlatTree) { t.Style(0, 1, map[string]string{"k": "v"}) })
+		r.up("d2", func(t *json.FlatTree) { t.Style(5, 6, map[string]string{"q": "1"}) })
+		r.send("d1")
+		r.send("d2")
+		r.up("d1", func(t *json.FlatTree) { t.Edit(1, 3, nil, 0) }, "remove")
+		r.up("d2", func(t *json.FlatTree) { t.Edit(10, 10, zzText("yz"), 0) })
+		r.send("d2")
+		r.send("d1")
+		require.NoError(t, r.docs["d1"].Undo())
+		r.send("d1")
+		require.NoError(t, r.docs["d1"].Redo())
+		r.up("d1", func(t *json.FlatTree) { t.RemoveStyle(0, 1, []string{"k"}) })
+		r.send("d1")
+		fixtures = append(fixtures, r.finish())
+	}
+
+	// deepen: a virtual list item made real around real markers
+	{
+		r := zzNewRun(t, "deepen", "d1", "d2")
+		rules := []json.FlatTreeRule{
+			{NodeType: "ul", Content: "li+"},
+			{NodeType: "li", Content: "(p | ul)+"},
+			{NodeType: "img"},
+		}
+		p := json.TreeNode{Type: "p", Children: []json.TreeNode{{Type: "text", Value: "y"}}}
+		for range 3 {
+			p.Children = append(p.Children, json.TreeNode{Type: "img"})
+		}
+		init := json.TreeNode{Type: "root", Children: []json.TreeNode{{Type: "ul", Children: []json.TreeNode{p, p}}}}
+		require.NoError(t, r.docs["d1"].Update(func(o *json.Object, _ *presence.Presence) error {
+			o.SetNewFlatTreeWithOptions("t", init, json.FlatTreeOptions{Rules: rules})
+			return nil
+		}))
+		r.send("d1")
+		r.up("d1", func(t *json.FlatTree) { t.Style(1, 2, map[string]string{"k": "v"}) })
+		r.up("d2", func(t *json.FlatTree) { t.Edit(3, 3, zzText("z"), 0) })
+		r.send("d1")
+		r.send("d2")
+		r.up("d2", func(t *json.FlatTree) { t.Edit(3, 3, nil, 2) })
+		r.send("d2")
+		fixtures = append(fixtures, r.finish())
+	}
+
+	// grid: a table told by its rows, a column and a row added concurrently
+	{
+		r := zzNewRun(t, "grid", "d1", "d2")
+		cell := func(v string) json.TreeNode {
+			return json.TreeNode{Type: "cell", Children: []json.TreeNode{{Type: "block", Children: []json.TreeNode{
+				{Type: "inline", Children: []json.TreeNode{{Type: "text", Value: v}}},
+			}}}}
+		}
+		row := func(cells ...json.TreeNode) json.TreeNode { return json.TreeNode{Type: "row", Children: cells} }
+		init := json.TreeNode{Type: "doc", Children: []json.TreeNode{
+			{Type: "block", Attributes: map[string]string{"type": "table"}, Children: []json.TreeNode{
+				row(cell("a"), cell("b")), row(cell("c")),
+			}},
+		}}
+		require.NoError(t, r.docs["d1"].Update(func(o *json.Object, _ *presence.Presence) error {
+			o.SetNewFlatTreeWithOptions("t", init, json.FlatTreeOptions{Rules: waffleRules})
+			return nil
+		}))
+		r.send("d1")
+		r.up("d1", func(t *json.FlatTree) {
+			t.EditByPath([]int{0, 0, 0}, []int{0, 0, 0}, &json.TreeNode{Type: "cell", Children: []json.TreeNode{{Type: "block"}}}, 0)
+			t.EditByPath([]int{0, 1, 0}, []int{0, 1, 0}, &json.TreeNode{Type: "cell", Children: []json.TreeNode{{Type: "block"}}}, 0)
+		})
+		r.up("d2", func(t *json.FlatTree) {
+			t.EditByPath([]int{0, 2}, []int{0, 2}, &json.TreeNode{Type: "row", Children: []json.TreeNode{cell("d"), cell("e")}}, 0)
+		})
+		r.send("d1")
+		r.send("d2")
+		fixtures = append(fixtures, r.finish())
+	}
+
+	// scoped: cells that own what is typed into them, one removed while text
+	// is typed into it
+	{
+		r := zzNewRun(t, "scoped", "d1", "d2")
+		rules := []json.FlatTreeRule{
+			{NodeType: "root", Content: "(p | table)*"},
+			{NodeType: "p", Content: "text*"},
+			{NodeType: "table", Content: "tr+", TableRole: crdt.FlatTableRoleTable},
+			{NodeType: "tr", Content: "td+", TableRole: crdt.FlatTableRoleRow},
+			{NodeType: "td", Content: "p+", TableRole: crdt.FlatTableRoleCell, Scoped: true},
+		}
+		td := func(v string) json.TreeNode {
+			return json.TreeNode{Type: "td", Children: []json.TreeNode{{Type: "p", Children: []json.TreeNode{{Type: "text", Value: v}}}}}
+		}
+		tr := func(a, b string) json.TreeNode { return json.TreeNode{Type: "tr", Children: []json.TreeNode{td(a), td(b)}} }
+		init := json.TreeNode{Type: "root", Children: []json.TreeNode{
+			{Type: "p", Children: []json.TreeNode{{Type: "text", Value: "t"}}},
+			{Type: "table", Children: []json.TreeNode{tr("a", "b"), tr("c", "d")}},
+		}}
+		require.NoError(t, r.docs["d1"].Update(func(o *json.Object, _ *presence.Presence) error {
+			o.SetNewFlatTreeWithOptions("t", init, json.FlatTreeOptions{Rules: rules})
+			return nil
+		}))
+		r.send("d1")
+		r.up("d1", func(t *json.FlatTree) { t.EditByPath([]int{1, 0, 0, 0, 1}, []int{1, 0, 0, 0, 1}, zzText("1"), 0) })
+		r.up("d2", func(t *json.FlatTree) { t.EditByPath([]int{1, 1}, []int{1, 2}, nil, 0) })
+		r.up("d2", func(t *json.FlatTree) { t.EditByPath([]int{1, 0, 1, 0, 0}, []int{1, 0, 1, 0, 1}, nil, 0) })
+		r.send("d1")
+		r.send("d2")
+		r.up("d1", func(t *json.FlatTree) { t.StyleByPath([]int{1, 0, 0}, []int{1, 0, 1}, map[string]string{"w": "2"}) })
+		r.send("d1")
+		fixtures = append(fixtures, r.finish())
+	}
+
+	b, err := gojson.MarshalIndent(fixtures, "", " ")
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(out, b, 0o600))
+}
