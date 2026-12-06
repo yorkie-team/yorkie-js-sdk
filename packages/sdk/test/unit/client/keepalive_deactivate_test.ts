@@ -548,52 +548,29 @@ describe('deactivate({ keepalive: true }) without a response', () => {
     expect(doc.hasLocalOperations()).toBe(true);
   });
 
-  it('leaves the stored envelope alone while another session holds the document', async () => {
-    for (const heldElsewhere of [true, false]) {
-      const key = `held-${heldElsewhere}`;
-      const response = deferred<any>();
-      const sentPack = deferred<PbChangePack>();
-      const client: any = makeClient(async () => ({}), {
-        attachDocument: vi.fn(async (req: any) =>
-          attachResponse(key, req.changePack),
-        ),
-        detachDocument: vi.fn((req: any) => {
-          sentPack.resolve(req.changePack);
-          return response.promise;
-        }),
-      });
-      await client.activate();
-      const doc = new Document<{ k: string }>(key);
-      await client.attach(doc, { syncMode: SyncMode.Manual });
-      doc.update((r) => {
-        r.k = 'typed';
-      });
+  it('leaves a store-backed client to DeactivateClient, keeping its unpushed changes in the store', async () => {
+    const detachDocument = vi.fn();
+    const client: any = makeClient(async () => ({}), {
+      attachDocument: vi.fn(async (req: any) =>
+        attachResponse('stored-doc', req.changePack),
+      ),
+      detachDocument,
+    });
+    await client.activate();
+    const doc = new Document<{ k: string }>('stored-doc');
+    await client.attach(doc, { syncMode: SyncMode.Manual });
+    doc.update((r) => {
+      r.k = 'typed';
+    });
+    // The store keeps the unpushed changes and the next attach resumes them;
+    // a flush would push them now and again on that resume.
+    client.store = new MemoryDocStore();
 
-      // The store is shared by every client of this key. One that attached the
-      // document after this one left holds its session lock, and owns what is
-      // stored for it now.
-      const store = new MemoryDocStore();
-      const storeKey = client.storeKey(key);
-      await store.saveSnapshot(storeKey, new Uint8Array([1]));
-      client.store = store;
-      client.sessionLock = {
-        acquire: async () =>
-          heldElsewhere ? undefined : { release: () => undefined },
-      };
+    await client.deactivate({ keepalive: true });
 
-      await client.deactivate({ keepalive: true });
-      const pushed = await sentPack.promise;
-      response.resolve(attachResponse(key, pushed));
-      await waitFor(() => !doc.hasLocalChanges());
-      await new Promise((r) => setTimeout(r, 20));
-
-      const stored = await store.load(storeKey);
-      if (heldElsewhere) {
-        expect(stored).toBeDefined();
-      } else {
-        expect(stored).toBeUndefined();
-      }
-    }
+    expect(detachDocument).not.toHaveBeenCalled();
+    expect(client.rpcClient.deactivateClient).toHaveBeenCalledTimes(1);
+    expect(doc.hasLocalOperations()).toBe(true);
   });
 
   it('mints a final clear when a later presence change follows a queued clear', async () => {

@@ -64,8 +64,9 @@ one when the detach arrived 5ms late.
       clear.
 - [x] Take a leaving detach's push ack only while the document's checkpoint
       is the one the pack was built on.
-- [x] Remove a leaving detach's stored envelope only while no session holds
-      the document's session lock.
+- [x] Leave a client with an offline store to `DeactivateClient`: its store
+      keeps the unpushed changes for the next attach, so it sends no leaving
+      detach and its envelopes are not touched.
 
 ## Out of scope
 
@@ -79,9 +80,10 @@ one when the detach arrived 5ms late.
   12–17% of the changes against a v0.7.29 server (see Problem), and sending
   it alone loses them all. It needs the server to take the changes and the
   deactivation in one request. → #1573
-- A write-rejected document, left to `DeactivateClient`, keeps its offline
-  envelope, as every document did on the previous keepalive path; the
-  leaving detach now clears it for the others. → #1576
+- A write-rejected document keeps its offline envelope, refused changes
+  included, so the next attach replays them and is refused again. Clients
+  with a store are not flushed, so this is the previous keepalive behaviour,
+  unchanged. → #1576
 - `resync` detaches without a presence clear, and a client's own
   `DetachDocument` does not clear presence on the server (measured on
   v0.7.29: the presence stays stored after the detach and after a later

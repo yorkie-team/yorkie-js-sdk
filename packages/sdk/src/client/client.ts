@@ -1203,10 +1203,17 @@ export class Client {
     // the changes it carried would be lost. Each document gets a detach of its
     // own; the server skips changes it already took and refuses a second
     // detach of a document already detached.
-    const docs = [...this.attachmentMap.values()].filter(
-      (a): a is Attachment<Document<unknown, any>> =>
-        a.resource instanceof Document && !a.isWriteRejected(),
-    );
+    //
+    // A client with an offline store does not flush at all. The store keeps
+    // the unpushed changes and the next attach resumes them; pushing them here
+    // as well would land them twice, and removing the envelope afterwards
+    // would defeat the persistence the store exists for.
+    const docs = this.store
+      ? []
+      : [...this.attachmentMap.values()].filter(
+          (a): a is Attachment<Document<unknown, any>> =>
+            a.resource instanceof Document && !a.isWriteRejected(),
+        );
     const dirty = (a: Attachment<Document<unknown, any>>) =>
       a.resource.hasLocalOperations();
     // Dirty documents go first: in-flight keepalive bodies share one small
@@ -1254,6 +1261,8 @@ export class Client {
       // back/forward cache — gets its client deactivated rather than left
       // activated until the server's deactivate threshold.
       const timer = setTimeout(send, KeepaliveFlushTimeoutMs);
+      // In Node (SSR, tests) the timer must not keep the process alive.
+      (timer as { unref?: () => void }).unref?.();
       void Promise.allSettled(detaches).then(() => {
         clearTimeout(timer);
         send();
@@ -1521,9 +1530,12 @@ export class Client {
         // non-store clients keep today's behavior (no guard). The Web Locks
         // default is a no-op in non-browser runtimes.
         if (this.store) {
+          const lockName =
+            'yorkie-session:' +
+            namespaceOf(this.apiKey, this.key, doc.getKey());
           sessionLockHandle = await acquireSessionLock(
             this.sessionLock,
-            this.sessionLockName(doc.getKey()),
+            lockName,
             doc.getKey(),
           );
         }
@@ -2290,35 +2302,28 @@ export class Client {
             ),
         );
 
-        const pack = converter.fromChangePack<P>(res.changePack!);
         if (opts.leaving) {
           // `deactivateKeepalive` tore the session down in the turn that
           // issued this request, so `ownsAttachment` is false and the
           // reconciliation below is skipped. The push itself did land,
-          // though, and changes left queued are pushed again — by a
-          // re-attach of this very document, or by a restore of the
-          // envelope the offline store still holds. That second push is
-          // made under a different client, so the server takes it as new
-          // content rather than skipping it by `clientSeq`: the same edits
-          // land twice. Take the push ack, and drop the pack's remote
-          // state, as documented above.
+          // though, and changes left queued would be pushed again by a
+          // re-attach of this very document — under a different client, so
+          // the server takes them as new content rather than skipping them by
+          // `clientSeq`: the same edits land twice. Take the push ack, and drop
+          // the pack's remote state, as documented above.
           //
-          // Both steps are guarded on nothing having taken the document
-          // over since; a response this late belongs to neither the queue nor
-          // the envelope of a later attachment. The ack needs the checkpoint
-          // the pack was built on: an attach or a re-anchor moves it, and a
-          // re-anchor restarts `clientSeq`, so the ack would drop changes this
-          // request never carried. The envelope is shared by every client of
-          // this key, so it is removed only while no session holds the
-          // document's session lock.
+          // The ack is guarded on nothing having taken the document over
+          // since: it needs the checkpoint the pack was built on. An attach or
+          // a re-anchor moves it, and a re-anchor restarts `clientSeq`, so the
+          // ack would drop changes this request never carried. (A client with
+          // an offline store never sends a leaving detach; see
+          // `deactivateKeepalive`.)
+          const pack = converter.fromChangePack<P>(res.changePack!);
           if (
             doc.getStatus() !== DocStatus.Attached &&
             doc.getCheckpoint().equals(sentFrom)
           ) {
             doc.acknowledgePushedChanges(pack);
-          }
-          if (!this.attachmentMap.has(doc.getKey())) {
-            await this.removeFromStoreUnlessHeld(doc.getKey());
           }
           logger.info(`[DD] c:"${this.getKey()}" left d:"${doc.getKey()}"`);
           return doc;
@@ -2327,6 +2332,7 @@ export class Client {
         if (!ownsAttachment()) {
           return doc;
         }
+        const pack = converter.fromChangePack<P>(res.changePack!);
         doc.applyChangePack(pack);
 
         if (doc.getStatus() !== DocStatus.Removed) {
@@ -3304,33 +3310,6 @@ export class Client {
         this.persistQueues.delete(storeKey);
       }
     });
-  }
-
-  /**
-   * `sessionLockName` names the single-active-session lock of a document.
-   */
-  private sessionLockName(docKey: string): string {
-    return 'yorkie-session:' + namespaceOf(this.apiKey, this.key, docKey);
-  }
-
-  /**
-   * `removeFromStoreUnlessHeld` clears the persisted envelope only while no
-   * session holds the document's session lock. A client of the same key that
-   * attached the document meanwhile holds it, and owns the envelope.
-   */
-  private async removeFromStoreUnlessHeld(docKey: string): Promise<void> {
-    if (!this.store) {
-      return;
-    }
-    const handle = await this.sessionLock.acquire(this.sessionLockName(docKey));
-    if (!handle) {
-      return;
-    }
-    try {
-      await this.removeFromStore(docKey);
-    } finally {
-      handle.release();
-    }
   }
 
   /**

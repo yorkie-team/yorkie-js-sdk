@@ -142,3 +142,20 @@ reviewed).
   stored. Only a clear that is the last queued presence change skips the
   leaving detach's own clear.
 
+### Round 7
+
+- The session-lock guard on the store removal was itself the problem: holding
+  the lock, even briefly, makes a concurrent attach of the document fail fast
+  with `ErrDocumentOpenElsewhere`, and a lock released by a replacement
+  client's own teardown still let a late answer delete its envelope. A client
+  with an offline store now sends no leaving detach at all. Its store already
+  keeps the unpushed changes for the next attach, and flushing them as well
+  would land them twice; the envelope is never touched.
+- Finding believed wrong: "attached channels' sessions linger until the
+  deactivate threshold when `DeactivateClient` is deferred". The server's
+  `DeactivateClient` and `clients.Deactivate` never touch channels; channel
+  sessions expire by heartbeat TTL (`server/backend/channel/manager.go`,
+  15s by default) whether or not `DeactivateClient` arrives.
+- `write-denial-recovery.md` repeated the "server drops presence on detach"
+  premise; corrected to point at yorkie-team/yorkie#2438.
+
