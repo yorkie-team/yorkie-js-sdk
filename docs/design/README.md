@@ -12,6 +12,7 @@ New design documents should be based on [TEMPLATE.md](TEMPLATE.md).
 - [ProseMirror Binding](prosemirror.md): Bidirectional sync between ProseMirror and Yorkie Tree CRDT
 - [ProseMirror Native Split/Merge](prosemirror-native-split-merge.md): Use Tree.Edit splitLevel and boundary deletion for splits and merges instead of block replacement
 - [One Node per CRDTTreeNodeID](tree-node-id-identity.md): Rules that keep a Tree position resolvable when two nodes claim one ID, mirroring the server
+- [FlatTree (Tree v3)](flat-tree.md): A tree document kept as one token line, the tree read as a view; deepening, identity, ghost purge, range styles and their undo, change events, and the known limitations
 - [One Live Element per createdAt](element-identity.md): Why a client can stop syncing for good after an undo, what closes the paths that get it there, and why the root cause needs a wire change
 - [React Chat Example](react-chat-example.md): A Slack-like example on a workspace Document plus one Document per channel; presence rail, per-person reactions, threads, and a real offline toggle
 - [Recovering from a Write Denial](write-denial-recovery.md): Report a `PermissionDenied` push as `auth-error`, and re-anchor the document in place with `Client.resync` instead of re-creating the client
