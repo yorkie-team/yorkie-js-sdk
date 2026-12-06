@@ -1426,6 +1426,19 @@ export class RGATreeSplit<T extends RGATreeSplitValue> implements GCParent {
             // cancels is the one uncancelled removal by that actor: one actor
             // cannot remove a piece already removed in its view. No other
             // removal holds it if there is none.
+            // A ghost the span cannot refill is refused before its removal
+            // is cancelled: a live ghost would stay so. (`validateRestore`
+            // has checked it already.)
+            const offset = target.getID().getOffset() - span.start;
+            const ghost = ghostSize
+              ? (target.getValue() as unknown as GhostableValue)
+              : undefined;
+            if (ghost && !ghost.canRefill(span.value, offset)) {
+              throw new YorkieError(
+                Code.ErrInvalidArgument,
+                `invalid restore span value: span [${span.start}, ${span.end}) misses a character of a ghost`,
+              );
+            }
             let live = false;
             const d = target.uncancelledRemovalBy(executedAt.getActorID());
             if (d) {
@@ -1435,12 +1448,7 @@ export class RGATreeSplit<T extends RGATreeSplitValue> implements GCParent {
             if (live) {
               // A ghost gets its content back from the span (content never
               // changes, so the span's copy is the content).
-              if (ghostSize) {
-                (target.getValue() as unknown as GhostableValue).refill(
-                  span.value,
-                  target.getID().getOffset() - span.start,
-                );
-              }
+              ghost?.refill(span.value, offset);
               // Repair splay weights on the path to root (length 0 → len).
               this.treeByIndex.splayNode(target);
               if (ghostSize) {

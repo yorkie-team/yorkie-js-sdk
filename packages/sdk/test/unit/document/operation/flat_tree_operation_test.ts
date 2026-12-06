@@ -16,7 +16,7 @@
 
 // A port of yorkie's pkg/document/operations/flat_tree_test.go.
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import {
   InitialTimeTicket,
   TimeTicket,
@@ -132,6 +132,40 @@ describe('TestFlatTreeEdit', () => {
     redo.setExecutedAt(tick(4));
     redo.execute(root, OpSource.UndoRedo);
     expect(tree.toXML()).toBe('<root><p>a</p><p>def</p></root>');
+  });
+
+  it('a restore that fails still accounts for the re-removal', () => {
+    const [root, tree] = newFlatTreeTestRoot();
+    const head = RGATreeSplitNodeID.of(TimeTicket.of(1n, 1, actor), 0);
+
+    // replace "bc" with "X": the undo re-removes X and revives bc
+    const edit = FlatTreeEditOperation.create(
+      tree.getCreatedAt(),
+      RGATreeSplitPos.of(head, 3),
+      RGATreeSplitPos.of(head, 5),
+      new FlatTokens(['X']),
+      tick(2),
+    );
+    const reverse = edit.execute(root, OpSource.Local)
+      .reverseOp as FlatTreeEditOperation;
+    expect(tree.toXML()).toBe('<root><p>aX</p><p>def</p></root>');
+    expect(reverse.getRetombstoneSpans()?.length).toBeGreaterThan(0);
+
+    const spy = vi
+      .spyOn(CRDTFlatTree.prototype, 'restore')
+      .mockImplementation(() => {
+        throw new Error('restore failed');
+      });
+    try {
+      reverse.setExecutedAt(tick(3));
+      expect(() => reverse.execute(root, OpSource.UndoRedo)).toThrow(
+        'restore failed',
+      );
+    } finally {
+      spy.mockRestore();
+    }
+    expect(tree.toXML()).toBe('<root><p>a</p><p>def</p></root>');
+    expectRebuiltSize(root);
   });
 
   it('a restore identity the change cannot know is refused', () => {

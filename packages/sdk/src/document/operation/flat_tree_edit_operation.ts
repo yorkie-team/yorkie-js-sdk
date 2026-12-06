@@ -470,40 +470,44 @@ export class FlatTreeEditOperation extends Operation {
     // `CRDTFlatTree.edit` does: naming it on a piece someone else removed
     // would cancel a removal that piece never had.
     let recorded: Array<FlatRestoreSpan> | undefined;
-    if (toRetombstone.length) {
-      const [pairs, , diff, spans] = tree.retombstone(
-        toRetombstone,
-        this.getExecutedAt(),
-        versionVector,
-      );
-      recorded = spans;
-      addDataSizes(total, diff);
-      for (const pair of pairs) {
-        root.registerGCPair(pair);
+    // What ran is accounted for even if the restore throws.
+    try {
+      if (toRetombstone.length) {
+        const [pairs, , diff, spans] = tree.retombstone(
+          toRetombstone,
+          this.getExecutedAt(),
+          versionVector,
+        );
+        recorded = spans;
+        addDataSizes(total, diff);
+        for (const pair of pairs) {
+          root.registerGCPair(pair);
+        }
       }
+      if (toRestore.length) {
+        const [untombstoned, , , liveDiff, pending] = tree.restore(
+          toRestore,
+          this.getExecutedAt(),
+          this.fromPos,
+        );
+        if (tree.hasCancelledRemovals()) {
+          root.registerLedgerHolder(tree);
+        }
+        // Register first: a pending pair whose child was revived was never
+        // registered under its own id (it was born by splitting a larger
+        // tombstone), so the unregister below can only move its size back
+        // from gc to live if it is registered here first.
+        for (const pair of pending) {
+          root.registerGCPair(pair);
+        }
+        for (const node of untombstoned) {
+          root.unregisterGCPair({ parent: tree.getRGA(), child: node });
+        }
+        addDataSizes(total, liveDiff);
+      }
+    } finally {
+      root.acc(total);
     }
-    if (toRestore.length) {
-      const [untombstoned, , , liveDiff, pending] = tree.restore(
-        toRestore,
-        this.getExecutedAt(),
-        this.fromPos,
-      );
-      if (tree.hasCancelledRemovals()) {
-        root.registerLedgerHolder(tree);
-      }
-      // Register first: a pending pair whose child was revived was never
-      // registered under its own id (it was born by splitting a larger
-      // tombstone), so the unregister below can only move its size back
-      // from gc to live if it is registered here first.
-      for (const pair of pending) {
-        root.registerGCPair(pair);
-      }
-      for (const node of untombstoned) {
-        root.unregisterGCPair({ parent: tree.getRGA(), child: node });
-      }
-      addDataSizes(total, liveDiff);
-    }
-    root.acc(total);
 
     if (source === OpSource.Remote) {
       return;
