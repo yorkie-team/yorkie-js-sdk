@@ -20,6 +20,8 @@ import { describe, it, expect } from 'vitest';
 import { create, equals, toBinary } from '@bufbuild/protobuf';
 import { converter, MaxFlatTreeTokens } from '@yorkie-js/sdk/src/api/converter';
 import {
+  ChangeIDSchema,
+  ChangeSchema,
   FlatTreeAnchorSchema,
   FlatTreeMarker as PbFlatTreeMarker,
   FlatTreeMarkerSchema,
@@ -34,12 +36,15 @@ import {
   JSONElementSchema,
   JSONElementSimpleSchema,
   JSONElement_FlatTreeSchema,
+  JSONElement_JSONObjectSchema,
   Operation as PbOperation,
   OperationSchema,
   Operation_FlatTreeEditSchema,
   RestoreMode as PbRestoreMode,
   Operation_SetSchema,
+  RHTNodeSchema,
   RuleSchema,
+  SnapshotSchema,
   TextNodeIDSchema,
   TextNodePosSchema,
   TimeTicketSchema,
@@ -608,9 +613,12 @@ describe('FlatTree converter', () => {
     }
 
     it('a restore span longer than its range is refused', () => {
-      expect(() =>
+      const err = errorOf(() =>
         decodeOps([edit(undefined, span(0, 1, tokens(chars('ab'))))]),
-      ).toThrow();
+      );
+      expect((err as YorkieError).code).toBe(Code.ErrInvalidArgument);
+      // the refusal names the span's own limit, not the message's
+      expect((err as YorkieError).message).toContain('more than 1 tokens');
     });
 
     const node = (
@@ -623,39 +631,36 @@ describe('FlatTree converter', () => {
         value: tokens(...ts),
         removedAt: removed ? pbTick(3) : undefined,
       });
-    const decodeTree = (...nodes: Array<ReturnType<typeof node>>) => {
-      const bytes = toBinary(
-        JSONElementSchema,
-        create(JSONElementSchema, {
-          body: {
-            case: 'flatTree',
-            value: create(JSONElement_FlatTreeSchema, {
-              createdAt: pbTick(1),
-              nodes,
-            }),
-          },
-        }),
-      );
-      return errorOf(() =>
-        decodeOps([
-          create(OperationSchema, {
-            body: {
-              case: 'set',
-              value: create(Operation_SetSchema, {
-                parentCreatedAt: pbInitialTick(),
-                key: 't',
-                value: create(JSONElementSimpleSchema, {
-                  type: ValueType.FLAT_TREE,
-                  createdAt: pbTick(1),
-                  value: bytes,
-                }),
-                executedAt: pbTick(1),
-              }),
-            },
+    const pbTree = (...nodes: Array<ReturnType<typeof node>>) =>
+      create(JSONElementSchema, {
+        body: {
+          case: 'flatTree',
+          value: create(JSONElement_FlatTreeSchema, {
+            createdAt: pbTick(1),
+            nodes,
           }),
-        ]),
+        },
+      });
+    const set = (key: string, bytes: Uint8Array) =>
+      create(OperationSchema, {
+        body: {
+          case: 'set',
+          value: create(Operation_SetSchema, {
+            parentCreatedAt: pbInitialTick(),
+            key,
+            value: create(JSONElementSimpleSchema, {
+              type: ValueType.FLAT_TREE,
+              createdAt: pbTick(1),
+              value: bytes,
+            }),
+            executedAt: pbTick(1),
+          }),
+        },
+      });
+    const decodeTree = (...nodes: Array<ReturnType<typeof node>>) =>
+      errorOf(() =>
+        decodeOps([set('t', toBinary(JSONElementSchema, pbTree(...nodes)))]),
       );
-    };
 
     it('a snapshot asking for 2^32-1 ghosts is refused', () => {
       expect(decodeTree(node(0, true, ghosts(2 ** 32 - 1)))).toBeInstanceOf(
@@ -668,6 +673,70 @@ describe('FlatTree converter', () => {
       expect(
         decodeTree(node(0, true, ghosts(half)), node(half, true, ghosts(half))),
       ).toBeInstanceOf(YorkieError);
+    });
+
+    // A few bytes of ghost count ask for many tokens, so the limit is one
+    // for the whole message: trees that each stay under it could otherwise
+    // add up to any number of tokens.
+    const half = MaxFlatTreeTokens / 2 + 1;
+    const halfTree = () =>
+      toBinary(JSONElementSchema, pbTree(node(0, true, ghosts(half))));
+    const change = (lamport: number, ...ops: Array<PbOperation>) =>
+      create(ChangeSchema, {
+        id: create(ChangeIDSchema, {
+          clientSeq: lamport,
+          lamport: BigInt(lamport),
+          actorId: converter.toUint8Array(flatActor),
+        }),
+        operations: ops,
+      });
+
+    it('the limit counts the trees of every operation of a message', () => {
+      expect(() =>
+        converter.fromChanges([change(1, set('a', halfTree()))]),
+      ).not.toThrow();
+      const err = errorOf(() =>
+        converter.fromChanges([
+          change(1, set('a', halfTree()), set('b', halfTree())),
+        ]),
+      );
+      expect((err as YorkieError).code).toBe(Code.ErrInvalidArgument);
+    });
+
+    it('the limit counts the trees of every change of a pack', () => {
+      const err = errorOf(() =>
+        converter.fromChanges([
+          change(1, set('a', halfTree())),
+          change(2, set('b', halfTree())),
+        ]),
+      );
+      expect((err as YorkieError).code).toBe(Code.ErrInvalidArgument);
+    });
+
+    it('the limit counts the trees of a whole snapshot', () => {
+      const root = (...keys: Array<string>) =>
+        toBinary(
+          SnapshotSchema,
+          create(SnapshotSchema, {
+            root: create(JSONElementSchema, {
+              body: {
+                case: 'jsonObject',
+                value: create(JSONElement_JSONObjectSchema, {
+                  createdAt: pbInitialTick(),
+                  nodes: keys.map((key) =>
+                    create(RHTNodeSchema, {
+                      key,
+                      element: pbTree(node(0, true, ghosts(half))),
+                    }),
+                  ),
+                }),
+              },
+            }),
+          }),
+        );
+      expect(() => converter.bytesToSnapshot(root('a'))).not.toThrow();
+      const err = errorOf(() => converter.bytesToSnapshot(root('a', 'b')));
+      expect((err as YorkieError).code).toBe(Code.ErrInvalidArgument);
     });
 
     it('a ghost on a live node of a snapshot is refused', () => {

@@ -1327,18 +1327,25 @@ function fromCounterType(pbValueType: PbValueType): CounterType {
 /**
  * `fromElementSimple` converts the given Protobuf format to model format.
  */
-function fromElementSimple(pbElementSimple: PbJSONElementSimple): CRDTElement {
+function fromElementSimple(
+  pbElementSimple: PbJSONElementSimple,
+  budget: FlatBudget,
+): CRDTElement {
   switch (pbElementSimple.type) {
     case PbValueType.JSON_OBJECT:
       if (!pbElementSimple.value) {
         return CRDTObject.create(fromTimeTicket(pbElementSimple.createdAt)!);
       }
-      return dropSplitLinksInElement(bytesToObject(pbElementSimple.value));
+      return dropSplitLinksInElement(
+        bytesToObject(pbElementSimple.value, budget),
+      );
     case PbValueType.JSON_ARRAY:
       if (!pbElementSimple.value) {
         return CRDTArray.create(fromTimeTicket(pbElementSimple.createdAt)!);
       }
-      return dropSplitLinksInElement(bytesToArray(pbElementSimple.value));
+      return dropSplitLinksInElement(
+        bytesToArray(pbElementSimple.value, budget),
+      );
     case PbValueType.TEXT:
       return CRDTText.create(
         RGATreeSplit.create(),
@@ -1347,7 +1354,7 @@ function fromElementSimple(pbElementSimple: PbJSONElementSimple): CRDTElement {
     case PbValueType.TREE:
       return dropSplitLinksInElement(bytesToTree(pbElementSimple.value)!);
     case PbValueType.FLAT_TREE:
-      return bytesToFlatTree(pbElementSimple.value);
+      return bytesToFlatTree(pbElementSimple.value, budget);
     case PbValueType.NULL:
     case PbValueType.BOOLEAN:
     case PbValueType.INTEGER:
@@ -1636,12 +1643,15 @@ function fromTreeNode(pbTreeNode: PbTreeNode): CRDTTreeNode {
 /**
  * `fromOperation` converts the given Protobuf format to model format.
  */
-export function fromOperation(pbOperation: PbOperation): Operation | undefined {
+export function fromOperation(
+  pbOperation: PbOperation,
+  budget: FlatBudget = newFlatBudget(),
+): Operation | undefined {
   if (pbOperation.body.case === 'set') {
     const pbSetOperation = pbOperation.body.value;
     return SetOperation.create(
       pbSetOperation!.key,
-      fromElementSimple(pbSetOperation!.value!),
+      fromElementSimple(pbSetOperation!.value!, budget),
       fromTimeTicket(pbSetOperation!.parentCreatedAt)!,
       fromTimeTicket(pbSetOperation!.executedAt)!,
     );
@@ -1650,7 +1660,7 @@ export function fromOperation(pbOperation: PbOperation): Operation | undefined {
     return AddOperation.create(
       fromTimeTicket(pbAddOperation!.parentCreatedAt)!,
       fromTimeTicket(pbAddOperation!.prevCreatedAt)!,
-      fromElementSimple(pbAddOperation!.value!),
+      fromElementSimple(pbAddOperation!.value!, budget),
       fromTimeTicket(pbAddOperation!.executedAt)!,
     );
   } else if (pbOperation.body.case === 'move') {
@@ -1754,7 +1764,7 @@ export function fromOperation(pbOperation: PbOperation): Operation | undefined {
     const pbIncreaseOperation = pbOperation.body.value;
     return IncreaseOperation.create(
       fromTimeTicket(pbIncreaseOperation!.parentCreatedAt)!,
-      fromElementSimple(pbIncreaseOperation!.value!),
+      fromElementSimple(pbIncreaseOperation!.value!, budget),
       fromTimeTicket(pbIncreaseOperation!.executedAt)!,
       pbIncreaseOperation!.actor || undefined,
     );
@@ -1835,11 +1845,11 @@ export function fromOperation(pbOperation: PbOperation): Operation | undefined {
     return ArraySetOperation.create(
       fromTimeTicket(pbArraySetOperation!.parentCreatedAt)!,
       fromTimeTicket(pbArraySetOperation!.createdAt)!,
-      fromElementSimple(pbArraySetOperation!.value!),
+      fromElementSimple(pbArraySetOperation!.value!, budget),
       fromTimeTicket(pbArraySetOperation!.executedAt)!,
     );
   } else if (pbOperation.body.case === 'flatTreeEdit') {
-    return fromFlatTreeEdit(pbOperation.body.value);
+    return fromFlatTreeEdit(pbOperation.body.value, budget);
   } else if (pbOperation.body.case === 'flatTreeStyle') {
     return fromFlatTreeStyle(pbOperation.body.value);
   } else {
@@ -1850,10 +1860,13 @@ export function fromOperation(pbOperation: PbOperation): Operation | undefined {
 /**
  * `fromOperations` converts the given Protobuf format to model format.
  */
-function fromOperations(pbOperations: Array<PbOperation>): Array<Operation> {
+function fromOperations(
+  pbOperations: Array<PbOperation>,
+  budget: FlatBudget,
+): Array<Operation> {
   const operations = [];
   for (const pbOperation of pbOperations) {
-    const operation = fromOperation(pbOperation);
+    const operation = fromOperation(pbOperation, budget);
     if (operation) {
       operations.push(operation);
     }
@@ -1868,12 +1881,14 @@ function fromChanges<P extends Indexable>(
   pbChanges: Array<PbChange>,
 ): Array<Change<P>> {
   const changes: Array<Change<P>> = [];
+  // Every change of the pack shares one FlatTree token budget.
+  const budget = newFlatBudget();
 
   for (const pbChange of pbChanges) {
     changes.push(
       Change.create({
         id: fromChangeID(pbChange.id!),
-        operations: fromOperations(pbChange.operations),
+        operations: fromOperations(pbChange.operations, budget),
         presenceChange: pbChange.presenceChange
           ? fromPresenceChange(pbChange.presenceChange!)
           : undefined,
@@ -1913,10 +1928,13 @@ function fromChangePack<P extends Indexable>(
 /**
  * `fromObject` converts the given Protobuf format to model format.
  */
-function fromObject(pbObject: PbJSONElement_JSONObject): CRDTObject {
+function fromObject(
+  pbObject: PbJSONElement_JSONObject,
+  budget: FlatBudget,
+): CRDTObject {
   const rht = new ElementRHT();
   for (const pbRHTNode of pbObject.nodes) {
-    const value = fromElement(pbRHTNode.element!);
+    const value = fromElement(pbRHTNode.element!, budget);
     rht.set(pbRHTNode.key, value, value.getPositionedAt());
   }
 
@@ -1929,7 +1947,10 @@ function fromObject(pbObject: PbJSONElement_JSONObject): CRDTObject {
 /**
  * `fromArray` converts the given Protobuf format to model format.
  */
-function fromArray(pbArray: PbJSONElement_JSONArray): CRDTArray {
+function fromArray(
+  pbArray: PbJSONElement_JSONArray,
+  budget: FlatBudget,
+): CRDTArray {
   const rgaTreeList = new RGATreeList();
   for (const pbRGANode of pbArray.nodes) {
     if (!pbRGANode.element) {
@@ -1946,7 +1967,7 @@ function fromArray(pbArray: PbJSONElement_JSONArray): CRDTArray {
       continue;
     }
 
-    const elem = fromElement(pbRGANode.element);
+    const elem = fromElement(pbRGANode.element, budget);
     const posMovedAt = fromTimeTicket(pbRGANode.positionMovedAt);
 
     if (posMovedAt) {
@@ -2083,11 +2104,14 @@ function fromTree(pbTree: PbJSONElement_Tree): CRDTTree {
 /**
  * `fromElement` converts the given Protobuf format to model format.
  */
-export function fromElement(pbElement: PbJSONElement): CRDTElement {
+export function fromElement(
+  pbElement: PbJSONElement,
+  budget: FlatBudget = newFlatBudget(),
+): CRDTElement {
   if (pbElement.body.case === 'jsonObject') {
-    return fromObject(pbElement.body.value!);
+    return fromObject(pbElement.body.value!, budget);
   } else if (pbElement.body.case === 'jsonArray') {
-    return fromArray(pbElement.body.value!);
+    return fromArray(pbElement.body.value!, budget);
   } else if (pbElement.body.case === 'primitive') {
     return fromPrimitive(pbElement.body.value!);
   } else if (pbElement.body.case === 'text') {
@@ -2097,7 +2121,7 @@ export function fromElement(pbElement: PbJSONElement): CRDTElement {
   } else if (pbElement.body.case === 'tree') {
     return fromTree(pbElement.body.value!);
   } else if (pbElement.body.case === 'flatTree') {
-    return fromFlatTree(pbElement.body.value!);
+    return fromFlatTree(pbElement.body.value!, budget);
   } else {
     throw new YorkieError(Code.ErrUnimplemented, `unimplemented element`);
   }
@@ -2144,7 +2168,8 @@ function bytesToSnapshot<P extends Indexable>(
 
   const snapshot = fromBinary(PbSnapshotSchema, bytes);
   return {
-    root: fromElement(snapshot.root!) as CRDTObject,
+    // The whole snapshot shares one FlatTree token budget.
+    root: fromElement(snapshot.root!, newFlatBudget()) as CRDTObject,
     presences: fromPresences<P>(snapshot.presences),
   };
 }
@@ -2192,13 +2217,16 @@ function hexToVersionVector(hex: string): VersionVector {
 /**
  * `bytesToObject` creates an JSONObject from the given byte array.
  */
-function bytesToObject(bytes?: Uint8Array): CRDTObject {
+function bytesToObject(
+  bytes?: Uint8Array,
+  budget: FlatBudget = newFlatBudget(),
+): CRDTObject {
   if (!bytes) {
     throw new YorkieError(Code.ErrInvalidArgument, 'bytes is empty');
   }
 
   const pbElement = fromBinary(PbJSONElementSchema, bytes);
-  return fromObject(pbElement.body.value! as PbJSONElement_JSONObject);
+  return fromObject(pbElement.body.value! as PbJSONElement_JSONObject, budget);
 }
 
 /**
@@ -2211,13 +2239,16 @@ function objectToBytes(obj: CRDTObject): Uint8Array {
 /**
  * `bytesToArray` creates an CRDTArray from the given bytes.
  */
-function bytesToArray(bytes?: Uint8Array): CRDTArray {
+function bytesToArray(
+  bytes?: Uint8Array,
+  budget: FlatBudget = newFlatBudget(),
+): CRDTArray {
   if (!bytes) {
     throw new YorkieError(Code.ErrInvalidArgument, 'bytes is empty');
   }
 
   const pbElement = fromBinary(PbJSONElementSchema, bytes);
-  return fromArray(pbElement.body.value! as PbJSONElement_JSONArray);
+  return fromArray(pbElement.body.value! as PbJSONElement_JSONArray, budget);
 }
 
 /**
@@ -2512,28 +2543,36 @@ function fromRequiredTicket(pb: PbTimeTicket | undefined, field: string) {
 }
 
 /**
- * `MaxFlatTreeTokens` is the most tokens one FlatTree, or one token run of
- * an operation, may decode into, as Go's converter.MaxFlatTreeTokens. A run
- * of ghost characters travels as its length, so a few bytes could otherwise
- * ask for any number of tokens: the count is checked before anything is
- * made.
+ * `MaxFlatTreeTokens` is the most tokens one message -- a change pack, an
+ * operation list or a snapshot -- may decode into across all its FlatTrees
+ * and token runs, as Go's converter.MaxFlatTreeTokens. A run of ghost
+ * characters travels as its length, so a few bytes could otherwise ask for
+ * any number of tokens: the count is checked before anything is made, and is
+ * one for the whole message so that trees each under it cannot add up past
+ * it.
  */
 export const MaxFlatTreeTokens = 1 << 24;
 
 /**
- * `FlatTokensRule` is what a decoded token run may hold: `ghosts` tells
- * whether it may hold ghost characters and the ghost flag (only a removed
- * node of a snapshot, where the purge made them), and `budget` how many
- * tokens it may still decode into, shared by the runs of one tree.
+ * `FlatBudget` is how many tokens a message may still decode into, shared by
+ * every token run the message holds.
  */
-type FlatTokensRule = { ghosts: boolean; budget: { left: number } };
+type FlatBudget = { left: number };
 
 /**
- * `flatTokensRule` returns a rule allowing at most `limit` tokens.
+ * `newFlatBudget` returns the budget of one message.
  */
-function flatTokensRule(ghosts: boolean, limit: number): FlatTokensRule {
-  return { ghosts, budget: { left: limit } };
+function newFlatBudget(): FlatBudget {
+  return { left: MaxFlatTreeTokens };
 }
+
+/**
+ * `FlatTokensRule` is what a decoded token run may hold: `ghosts` tells
+ * whether it may hold ghost characters and the ghost flag (only a removed
+ * node of a snapshot, where the purge made them), `limit` how many tokens
+ * the run itself may hold, and `budget` what the message has left.
+ */
+type FlatTokensRule = { ghosts: boolean; limit: number; budget: FlatBudget };
 
 /**
  * `codePointCount` counts the characters `for...of` gives of `s`, without
@@ -2564,6 +2603,7 @@ function countFlatTreeTokens(
   if (pbTokens.ghost && !rule.ghosts) {
     throw invalidFlatTree('ghost flag where no ghost may be');
   }
+  const limit = Math.min(rule.limit, rule.budget.left);
   let count = 0;
   for (const pbToken of pbTokens.tokens) {
     const body = pbToken.body;
@@ -2583,8 +2623,8 @@ function countFlatTreeTokens(
       default:
         throw invalidFlatTree('token body missing');
     }
-    if (count > rule.budget.left) {
-      throw invalidFlatTree(`more than ${MaxFlatTreeTokens} tokens`);
+    if (count > limit) {
+      throw invalidFlatTree(`more than ${limit} tokens`);
     }
   }
   return count;
@@ -2710,6 +2750,7 @@ function toFlatTreeRestoreSpans(
  */
 function fromFlatTreeRestoreSpans(
   pbSpans: Array<PbFlatTreeRestoreSpan>,
+  budget: FlatBudget,
 ): Array<FlatRestoreSpan> {
   return pbSpans.map((pbSpan) => {
     const malformed = () =>
@@ -2729,10 +2770,11 @@ function fromFlatTreeRestoreSpans(
     }
     // A span names what its tokens were when removed, never a ghost, and
     // holds exactly end-start of them.
-    const value = fromFlatTreeTokens(
-      pbSpan.value,
-      flatTokensRule(false, pbSpan.end - pbSpan.start),
-    );
+    const value = fromFlatTreeTokens(pbSpan.value, {
+      ghosts: false,
+      limit: pbSpan.end - pbSpan.start,
+      budget,
+    });
     if (value.length !== pbSpan.end - pbSpan.start) {
       throw malformed();
     }
@@ -2774,6 +2816,7 @@ function toFlatTreeEdit(op: FlatTreeEditOperation): PbOperation_FlatTreeEdit {
  */
 function fromFlatTreeEdit(
   pbEdit: PbOperation_FlatTreeEdit,
+  budget: FlatBudget,
 ): FlatTreeEditOperation {
   const parentCreatedAt = fromRequiredTicket(
     pbEdit.parentCreatedAt,
@@ -2791,14 +2834,18 @@ function fromFlatTreeEdit(
   let content: FlatTokens | undefined;
   if (pbEdit.content) {
     // What an edit inserts is new, so it holds no ghost.
-    content = fromFlatTreeTokens(
-      pbEdit.content,
-      flatTokensRule(false, MaxFlatTreeTokens),
-    );
+    content = fromFlatTreeTokens(pbEdit.content, {
+      ghosts: false,
+      limit: MaxFlatTreeTokens,
+      budget,
+    });
     content.scope = fromOptionalTextNodeID(pbEdit.scope);
   }
-  const restoreSpans = fromFlatTreeRestoreSpans(pbEdit.restoreSpans);
-  const retombstoneSpans = fromFlatTreeRestoreSpans(pbEdit.retombstoneSpans);
+  const restoreSpans = fromFlatTreeRestoreSpans(pbEdit.restoreSpans, budget);
+  const retombstoneSpans = fromFlatTreeRestoreSpans(
+    pbEdit.retombstoneSpans,
+    budget,
+  );
   let mode: RestoreMode | undefined;
   if (pbEdit.restoreMode === PbRestoreMode.RESTORE) {
     mode = 'restore';
@@ -2953,7 +3000,10 @@ function toFlatTree(tree: CRDTFlatTree): PbJSONElement {
 /**
  * `fromFlatTree` converts the given Protobuf format to model format.
  */
-function fromFlatTree(pbTree: PbJSONElement_FlatTree): CRDTFlatTree {
+function fromFlatTree(
+  pbTree: PbJSONElement_FlatTree,
+  budget: FlatBudget,
+): CRDTFlatTree {
   const createdAt = fromRequiredTicket(
     pbTree.createdAt,
     'json_flat_tree.created_at',
@@ -2961,18 +3011,19 @@ function fromFlatTree(pbTree: PbJSONElement_FlatTree): CRDTFlatTree {
   const rga = new RGATreeSplit<FlatTokens>();
   const decoded = new Map<string, RGATreeSplitNode<FlatTokens>>();
   let current = rga.getHead();
-  // The tokens of every node count against one limit, checked before any
-  // node is decoded.
-  let total = 0;
+  // The tokens of every node count against the message's budget, checked
+  // before any node is decoded.
+  const probe = { ...budget };
   for (const pbNode of pbTree.nodes) {
     if (pbNode?.value) {
-      total += countFlatTreeTokens(
-        pbNode.value,
-        flatTokensRule(true, MaxFlatTreeTokens - total),
-      );
+      probe.left -= countFlatTreeTokens(pbNode.value, {
+        ghosts: true,
+        limit: MaxFlatTreeTokens,
+        budget: probe,
+      });
     }
   }
-  const rule = flatTokensRule(true, MaxFlatTreeTokens);
+  const rule = { ghosts: true, limit: MaxFlatTreeTokens, budget };
   for (const pbNode of pbTree.nodes) {
     if (!pbNode) {
       throw invalidFlatTree('node missing');
@@ -3044,7 +3095,10 @@ function flatTreeToBytes(tree: CRDTFlatTree): Uint8Array {
 /**
  * `bytesToFlatTree` creates a FlatTree from the given bytes.
  */
-function bytesToFlatTree(bytes?: Uint8Array): CRDTFlatTree {
+function bytesToFlatTree(
+  bytes?: Uint8Array,
+  budget: FlatBudget = newFlatBudget(),
+): CRDTFlatTree {
   if (!bytes) {
     throw new YorkieError(Code.ErrInvalidArgument, 'bytes is empty');
   }
@@ -3052,7 +3106,7 @@ function bytesToFlatTree(bytes?: Uint8Array): CRDTFlatTree {
   if (pbElement.body.case !== 'flatTree') {
     throw new YorkieError(Code.ErrUnimplemented, 'unimplemented element');
   }
-  return fromFlatTree(pbElement.body.value);
+  return fromFlatTree(pbElement.body.value, budget);
 }
 
 /**
