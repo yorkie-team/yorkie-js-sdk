@@ -1356,7 +1356,6 @@ export class FlatTree {
       for (const pair of pairs) {
         context.registerGCPair(pair);
       }
-      this.bookSizeDelta();
       context.push(
         FlatTreeStyleOperation.create(
           tree.getCreatedAt(),
@@ -1367,12 +1366,6 @@ export class FlatTree {
         ),
       );
     }
-  }
-
-  private bookSizeDelta(): void {
-    const delta = this.tree!.takeSizeDelta();
-    this.context!.acc(delta.live);
-    this.context!.accGC(delta.gc);
   }
 
   /**
@@ -1394,8 +1387,9 @@ export class FlatTree {
     for (const pair of pairs) {
       context.registerGCPair(pair);
     }
+    // How much markers changed in place stays with the tree until an
+    // operation executes on it, as in yorkie's json.FlatTree.
     context.acc(diff);
-    this.bookSizeDelta();
     const op = FlatTreeEditOperation.create(
       tree.getCreatedAt(),
       from,
