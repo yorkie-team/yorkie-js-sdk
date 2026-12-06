@@ -1,4 +1,5 @@
 **Created**: 2026-12-06
+Tracked as #1572
 
 # Send the last local change before a keepalive deactivate
 
