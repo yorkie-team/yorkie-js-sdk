@@ -419,6 +419,29 @@ export class FlatTokens {
   }
 
   /**
+   * `splitOff` keeps [0, offset) in place and returns [offset, length). The
+   * markers move to the right part as they are, not copied: each token is in
+   * one part only.
+   */
+  public splitOff(offset: number): FlatTokens {
+    const right = new FlatTokens(
+      this.tokens.slice(offset),
+      this.scope,
+      this.ghost,
+    );
+    this.tokens.length = Math.max(0, offset);
+    return right;
+  }
+
+  /**
+   * `isSizeAdditive` tells that the data size of a run is the sum of its
+   * tokens' (see `RGATreeSplitValue.isSizeAdditive`).
+   */
+  public isSizeAdditive(): boolean {
+    return true;
+  }
+
+  /**
    * `truncate` drops the tokens from offset on.
    */
   public truncate(offset: number): void {

@@ -84,6 +84,22 @@ export interface RGATreeSplitValue {
    */
   truncate(offset: number): void;
 
+  /**
+   * `splitOff`, for a value that has it, keeps [0, offset) IN PLACE (see
+   * `truncate`) and returns [offset, length) without copying what the tokens
+   * hold: each part keeps only its own, so nothing is shared. A split uses it
+   * instead of `substring` and `truncate`.
+   */
+  splitOff?(offset: number): RGATreeSplitValue;
+
+  /**
+   * `isSizeAdditive`, when it returns true, tells that the value's data size
+   * is the sum of its parts' sizes, so a split moves data and makes none:
+   * `splitNode` then books the new node's own metadata without measuring the
+   * parts, which for a long value would cost as much as the value is long.
+   */
+  isSizeAdditive?(): boolean;
+
   getDataSize(): DataSize;
 
   /**
@@ -1036,6 +1052,9 @@ export class RGATreeSplitNode<T extends RGATreeSplitValue>
   }
 
   private splitValue(offset: number): T {
+    if (this.value.splitOff) {
+      return this.value.splitOff(offset) as T;
+    }
     // Take the right part first -- `substring` deep-copies the attributes --
     // then shorten this value IN PLACE rather than replacing it, so the GC
     // pairs registered against it keep pointing at a live object.
@@ -2170,7 +2189,10 @@ export class RGATreeSplit<T extends RGATreeSplitValue> implements GCParent {
       return [node.getNext(), diff];
     }
 
-    const prvSize = node.getDataSize();
+    // A value whose size is the sum of its parts' is not measured: the
+    // split adds only the new node's own metadata.
+    const additive = node.getValue().isSizeAdditive?.() === true;
+    const prvSize = additive ? { data: 0, meta: 0 } : node.getDataSize();
 
     const splitNode = node.split(offset);
     if (splitNode.hasCancels()) {
@@ -2189,8 +2211,15 @@ export class RGATreeSplit<T extends RGATreeSplitValue> implements GCParent {
     // Take the sum of the two split nodes(left and right) minus the size of
     // the original node. This calculates the net metadata overhead added by
     // the split operation.
-    addDataSizes(diff, node.getDataSize(), splitNode.getDataSize());
-    subDataSize(diff, prvSize);
+    if (additive) {
+      diff.meta += TimeTicketSize;
+      if (splitNode.isRemoved()) {
+        diff.meta += TimeTicketSize;
+      }
+    } else {
+      addDataSizes(diff, node.getDataSize(), splitNode.getDataSize());
+      subDataSize(diff, prvSize);
+    }
 
     // A split deep-copies the value's attributes, so every tombstone among
     // them is duplicated under the new node.
