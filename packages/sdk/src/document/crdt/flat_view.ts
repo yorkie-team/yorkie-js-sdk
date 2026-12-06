@@ -87,24 +87,123 @@ function xmlAttr(v: string): string {
 }
 
 /**
- * `FlatTok` is one live token with where it lives in the RGA.
+ * `FlatTok` is one live token with where it lives in the RGA. In the lists a
+ * view keeps (a block's tokens, a text node's characters) one `FlatTok`
+ * stands for a run of characters next to each other in one insertion
+ * (`count` of them, from `offset`): a view holds no object per character.
+ * The view hands out single tokens (see `tokAt`).
  */
 export class FlatTok {
-  /** the block it is in (see `FlatBlock`); `seq` is its index there */
+  /** how many tokens it stands for (1 for a marker) */
+  public count = 1;
+  /**
+   * the characters of a run of more than one: a string when each is one
+   * UTF-16 unit, else the characters
+   */
+  public chars?: string | Array<string>;
+  /** the block it is in (see `FlatBlock`); `seq` is its (first) index there */
   public blk?: FlatBlock;
   /** the text node it is a character of (follow `next` to the latest) */
   public txt?: FlatNode;
   /** a marker's level in the tree: its stored level plus its deepening */
   public level = 0;
-  /** the deepening of a token inserted right after this one */
+  /**
+   * the deepening of a token inserted right after this one, the same after
+   * every character of a run
+   */
   public deepening = 0;
 
   constructor(
     public node: RGATreeSplitNode<FlatTokens>,
     public offset: number,
+    /** the marker, or the first character of a run */
     public token: FlatToken,
     public seq: number,
   ) {}
+
+  /**
+   * `char` is the k-th character of a run.
+   */
+  public char(k: number): string {
+    if (this.count === 1) {
+      return this.token as string;
+    }
+    return this.chars![k];
+  }
+
+  /**
+   * `like` is a run from this one's character `from` on, in its place in the
+   * view.
+   */
+  private like(offset: number, count: number, from: number): FlatTok {
+    const t = new FlatTok(this.node, offset, this.char(from), this.seq + from);
+    t.count = count;
+    t.blk = this.blk;
+    t.txt = this.txt;
+    t.deepening = this.deepening;
+    return t;
+  }
+
+  /**
+   * `tokAt` is the k-th token of this run: itself when it stands for one.
+   */
+  public tokAt(k: number): FlatTok {
+    if (this.count === 1) {
+      return this;
+    }
+    return this.like(this.offset + k, 1, k);
+  }
+
+  /**
+   * `lastTok` is the last token of this run.
+   */
+  public lastTok(): FlatTok {
+    return this.tokAt(this.count - 1);
+  }
+
+  /**
+   * `sub` is the run of this one's characters [from, to), itself when that
+   * is all of them.
+   */
+  public sub(from: number, to: number): FlatTok {
+    if (from === 0 && to === this.count) {
+      return this;
+    }
+    const t = this.like(this.offset + from, to - from, from);
+    if (t.count > 1) {
+      t.chars = this.chars!.slice(from, to);
+    }
+    return t;
+  }
+
+  /**
+   * `units` is the UTF-16 length of the first n characters of a run.
+   */
+  public units(n: number): number {
+    if (this.count === 1) {
+      return n ? (this.token as string).length : 0;
+    }
+    const c = this.chars!;
+    if (typeof c === 'string') {
+      return n;
+    }
+    let u = 0;
+    for (let i = 0; i < n; i++) {
+      u += c[i].length;
+    }
+    return u;
+  }
+
+  /**
+   * `value` is the text of a run.
+   */
+  public value(): string {
+    if (this.count === 1) {
+      return this.token as string;
+    }
+    const c = this.chars!;
+    return typeof c === 'string' ? c : c.join('');
+  }
 
   /**
    * `marker` is the marker of this token (undefined: a character).
@@ -147,18 +246,52 @@ export class FlatTok {
 }
 
 /**
+ * `noNodes` and `noToks` are the empty lists nodes start with, shared and
+ * never changed: a node gets a list of its own when one is put in (see
+ * `FlatNode.addChild`).
+ */
+const noNodes: Array<FlatNode> = Object.freeze(
+  [],
+) as unknown as Array<FlatNode>;
+const noToks: Array<FlatTok> = Object.freeze([]) as unknown as Array<FlatTok>;
+
+/**
+ * `charsOf` are the characters of tokens[from, to) of one insertion, for a
+ * run (see `FlatTok.chars`).
+ */
+export function charsOf(
+  tokens: Array<FlatToken>,
+  from: number,
+  to: number,
+): string | Array<string> {
+  const out = tokens.slice(from, to) as Array<string>;
+  for (const c of out) {
+    if (c.length !== 1) {
+      return out;
+    }
+  }
+  return out.join('');
+}
+
+/**
  * `FlatNode` is a node of the view.
  */
 export class FlatNode {
-  public children: Array<FlatNode> = [];
-  /** the characters of a text node */
-  public chars: Array<FlatTok> = [];
-  /** the last token of the node's subtree */
+  /** its children (none: a shared empty list, see `addChild`) */
+  public children: Array<FlatNode> = noNodes;
+  /** the characters of a text node, as runs (see `FlatTok`) */
+  public runs: Array<FlatTok> = noToks;
+  /** how many characters the runs hold */
+  public nChars = 0;
+  /**
+   * the last token of the node's subtree, or the run it is the last
+   * character of (see `lastTok`)
+   */
   public last?: FlatTok;
   /** a cell's column key ('' when none) */
   public col = '';
   /** markers that made the same virtual node real concurrently */
-  public group: Array<FlatTok> = [];
+  public group: Array<FlatTok> = noToks;
   /** the text node of a text-only parent (no marker, not virtual) */
   public implicit = false;
   /** the copy that replaced this text node in a later view (fast path) */
@@ -193,10 +326,107 @@ export class FlatNode {
    */
   public value(): string {
     let s = '';
-    for (const c of this.chars) {
-      s += c.token as string;
+    for (const r of this.runs) {
+      s += r.value();
     }
     return s;
+  }
+
+  /**
+   * `lastTok` is the last token of the node's subtree (undefined: none).
+   */
+  public lastTok(): FlatTok | undefined {
+    return this.last?.lastTok();
+  }
+
+  /**
+   * `runOf` is the run the k-th character of a text node is in and where in
+   * it; for k at the end, the number of runs.
+   */
+  public runOf(k: number): [number, number] {
+    for (let i = 0; i < this.runs.length; i++) {
+      const c = this.runs[i].count;
+      if (k < c) {
+        return [i, k];
+      }
+      k -= c;
+    }
+    return [this.runs.length, 0];
+  }
+
+  /**
+   * `charAt` is the k-th character of a text node.
+   */
+  public charAt(k: number): FlatTok {
+    const [i, at] = this.runOf(k);
+    return this.runs[i].tokAt(at);
+  }
+
+  /**
+   * `addRun` puts the characters of a run at the end of a text node.
+   */
+  public addRun(r: FlatTok): void {
+    if (this.runs.length) {
+      this.runs.push(r);
+    } else {
+      this.runs = [r];
+    }
+    this.nChars += r.count;
+  }
+
+  /**
+   * `addChild` puts a child at the end, or at `pos`.
+   */
+  public addChild(c: FlatNode, pos = this.children.length): void {
+    if (!this.children.length) {
+      this.children = [c];
+    } else if (pos === this.children.length) {
+      this.children.push(c);
+    } else {
+      this.children.splice(pos, 0, c);
+    }
+  }
+
+  /**
+   * `addGroup` folds a marker into the node (see `group`).
+   */
+  public addGroup(tok: FlatTok): void {
+    if (this.group.length) {
+      this.group.push(tok);
+    } else {
+      this.group = [tok];
+    }
+  }
+
+  /**
+   * `unitsIn` is the UTF-16 length of the characters [from, to) of a text
+   * node, read from them alone.
+   */
+  public unitsIn(from: number, to: number): number {
+    let [i, at] = this.runOf(from);
+    let u = 0;
+    for (let k = from; k < to; i++, at = 0) {
+      const r = this.runs[i];
+      const end = Math.min(r.count, at + to - k);
+      u += r.units(end) - r.units(at);
+      k += end - at;
+    }
+    return u;
+  }
+
+  /**
+   * `units` is the UTF-16 length of the first k characters of a text node.
+   */
+  public units(k: number): number {
+    let u = 0;
+    for (const r of this.runs) {
+      if (k <= r.count) {
+        return u + r.units(k);
+      }
+      u += r.units(r.count);
+      k -= r.count;
+    }
+    return u;
   }
 
   /**
@@ -251,7 +481,7 @@ export class FlatNode {
       return this.sizeMemo;
     }
     if (this.isText()) {
-      return unitsOf(this.chars, this.chars.length);
+      return this.units(this.nChars);
     }
     let s = 0;
     for (const c of this.children) {
@@ -364,7 +594,7 @@ function padRow(r: FlatNode, order: Array<string>, g: FlatGrid): void {
     }
     const cell = new FlatNode(g.cell, r, r.level + 1);
     cell.col = key;
-    r.children.splice(pos, 0, cell);
+    r.addChild(cell, pos);
   });
 }
 
@@ -404,7 +634,7 @@ function fillRequired(n: FlatNode, schema: FlatSchema): void {
       break;
     }
     const c = new FlatNode(d, p, p.level + 1);
-    p.children.push(c);
+    p.addChild(c);
     if (!schema.required.has(d)) {
       break;
     }
@@ -416,7 +646,7 @@ function fillRequired(n: FlatNode, schema: FlatSchema): void {
  * `memoSizes` sets the size memo of n and its subtree.
  */
 function memoSizes(n: FlatNode): number {
-  let s = n.isText() ? unitsOf(n.chars, n.chars.length) : 2;
+  let s = n.isText() ? n.units(n.nChars) : 2;
   if (!n.isText()) {
     for (const c of n.children) {
       s += memoSizes(c);
@@ -437,15 +667,70 @@ function memoSizes(n: FlatNode): number {
 export type FlatBlock = {
   start: number;
   len: number;
+  /** its live tokens, characters by runs, each with its (first) index */
   toks: Array<FlatTok>;
   nodes: Array<FlatNode>;
-  /** scopes of its runs whose marker is outside it, live when built */
-  ext: Map<string, { id: RGATreeSplitNodeID; live: boolean }>;
+  /**
+   * scopes of its runs whose marker is outside it, live when built
+   * (undefined: none)
+   */
+  ext?: Map<string, { id: RGATreeSplitNodeID; live: boolean }>;
   /** the id of the token that starts it (undefined: the start) */
   first?: RGATreeSplitNodeID;
   /** the deepening extents open at its start */
   deep: FlatDeepening;
 };
+
+/**
+ * `blockCount` is the number of live tokens of a block.
+ */
+function blockCount(b: FlatBlock): number {
+  const last = b.toks[b.toks.length - 1];
+  return last ? last.seq + last.count : 0;
+}
+
+/**
+ * `blockEntry` is the index in a block's toks of what holds the token of
+ * index seq (the number of entries for seq at the end).
+ */
+function blockEntry(b: FlatBlock, seq: number): number {
+  let lo = 0;
+  let hi = b.toks.length - 1;
+  let at = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (b.toks[mid].seq <= seq) {
+      at = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  if (at < 0 || seq >= b.toks[at].seq + b.toks[at].count) {
+    return b.toks.length;
+  }
+  return at;
+}
+
+/**
+ * `blockTokAt` is the token of index seq of a block.
+ */
+function blockTokAt(b: FlatBlock, seq: number): FlatTok {
+  const e = b.toks[blockEntry(b, seq)];
+  return e.tokAt(seq - e.seq);
+}
+
+/**
+ * `renumber` gives the entries of b from i on their indexes and the block.
+ */
+function renumber(b: FlatBlock, i: number): void {
+  let seq = i > 0 ? b.toks[i - 1].seq + b.toks[i - 1].count : 0;
+  for (let k = i; k < b.toks.length; k++) {
+    b.toks[k].seq = seq;
+    b.toks[k].blk = b;
+    seq += b.toks[k].count;
+  }
+}
 
 type ViewCache = {
   version: number;
@@ -573,15 +858,25 @@ function collectBlocks(
   const deep = from ? from.deep.clone() : new FlatDeepening();
   const deepens = t.hasDeepening();
   let cur: FlatBlock | undefined;
+  // the run of characters the next one may join (see `FlatTok`), its
+  // characters read when it ends
+  let run: FlatTok | undefined;
+  let runSrc: Array<FlatToken> = [];
+  const close = () => {
+    if (run && run.count > 1) {
+      run.chars = charsOf(runSrc, run.offset, run.offset + run.count);
+    }
+    run = undefined;
+  };
   const begin = (start: number, first?: RGATreeSplitNodeID) => {
+    close();
     cur = {
       start,
       len: 0,
       toks: [],
       nodes: [],
-      ext: new Map(),
       first,
-      deep: deep.clone(),
+      deep: deep.snapshot(),
     };
     blocks.push(cur);
     own.clear();
@@ -630,7 +925,10 @@ function collectBlocks(
           begin(u);
         }
         if (scopeKey && !own.has(scopeKey)) {
-          cur!.ext.set(scopeKey, { id: v.scope!, live: !dead });
+          (cur!.ext ??= new Map()).set(scopeKey, {
+            id: v.scope!,
+            live: !dead,
+          });
         }
         continue;
       }
@@ -642,6 +940,7 @@ function collectBlocks(
         const level = m.getLevel() + depth;
         if (opts.stopAt !== undefined && idKey === opts.stopAt) {
           if (stop(u, id, deep)) {
+            close();
             return finish(blocks, u);
           }
         }
@@ -652,6 +951,7 @@ function collectBlocks(
           !(grid && !grid.table && m.type === grid.row)
         ) {
           if (stop(u, id, deep)) {
+            close();
             return finish(blocks, u);
           }
           if (!cur || cur.toks.length || cur.first !== undefined) {
@@ -671,16 +971,36 @@ function collectBlocks(
         own.add(idKey);
       }
       if (scopeKey && !own.has(scopeKey)) {
-        cur!.ext.set(scopeKey, { id: v.scope!, live: true });
+        (cur!.ext ??= new Map()).set(scopeKey, { id: v.scope!, live: true });
       }
-      const tok = new FlatTok(node, i, tk, cur!.toks.length);
+      const deepening = deepens ? deep.size() : 0;
+      // a character next to the run before it in one insertion, with the
+      // same deepening after it, joins the run
+      if (
+        !m &&
+        run &&
+        run.node === node &&
+        run.offset + run.count === i &&
+        run.deepening === deepening &&
+        cur!.toks[cur!.toks.length - 1] === run
+      ) {
+        run.count++;
+        continue;
+      }
+      close();
+      const last = cur!.toks[cur!.toks.length - 1];
+      const tok = new FlatTok(node, i, tk, last ? last.seq + last.count : 0);
       if (m) {
         tok.level = m.getLevel() + depth;
+      } else {
+        run = tok;
+        runSrc = v.tokens;
       }
-      tok.deepening = deepens ? deep.size() : 0;
+      tok.deepening = deepening;
       tok.blk = cur;
       cur!.toks.push(tok);
     }
+    close();
   }
   return finish(blocks, u);
 }
@@ -735,7 +1055,7 @@ function buildToks(
         let p = anc;
         for (const c of ch) {
           const n = new FlatNode(c, p, p.level + 1);
-          p.children.push(n);
+          p.addChild(n);
           stack.push(n);
           p = n;
         }
@@ -760,7 +1080,7 @@ function buildToks(
       if (idKey !== undefined) {
         const ex = materialized.get(idKey);
         if (ex && stack.includes(ex)) {
-          ex.group.push(tok);
+          ex.addGroup(tok);
           mark(tok);
           continue;
         }
@@ -783,7 +1103,7 @@ function buildToks(
           }
         }
       }
-      parent.children.push(n);
+      parent.addChild(n);
       if (idKey !== undefined) {
         materialized.set(idKey, n);
       }
@@ -804,11 +1124,11 @@ function buildToks(
       }
       const n = new FlatNode(FlatTextType, parent, parent.level + 1);
       n.implicit = implicit;
-      parent.children.push(n);
+      parent.addChild(n);
       stack.push(n);
       parent = n;
     }
-    parent.chars.push(tok);
+    parent.addRun(tok);
     tok.txt = parent;
     mark(tok);
   }
@@ -856,7 +1176,7 @@ function signature(v: FlatView): string {
   const w = (n: FlatNode): string =>
     `${n.type}${n.marker ? '#' + n.marker.id().toIDString() : ''}${n.group.length ? '+' + n.group.length : ''}${n.col ? '@' + n.col : ''}` +
     (n.isText()
-      ? `"${n.chars.map((c) => c.id().toIDString()).join(',')}"`
+      ? `"${Array.from({ length: n.nChars }, (_, k) => n.charAt(k).id().toIDString()).join(',')}"`
       : '') +
     `{${JSON.stringify(n.attrs() ?? {})}}[${n.children.map(w).join(',')}]`;
   return w(v.root);
@@ -1015,7 +1335,7 @@ export class FlatView {
       }
     }
     const b = blocks[bi];
-    if (!b || b.len !== b.toks.length) {
+    if (!b || b.len !== blockCount(b)) {
       return; // dead scopes in it
     }
     if (probe >= b.start + b.len || from + r > b.start + b.len) {
@@ -1034,48 +1354,72 @@ export class FlatView {
     };
     let T: FlatNode | undefined;
     let anchor: FlatTok | undefined;
+    if (at + r > blockCount(b)) {
+      return;
+    }
     if (h.n > 0) {
-      anchor = b.toks[at - 1];
-      if (!anchor || typeof anchor.token !== 'string') {
+      if (at < 1) {
+        return;
+      }
+      anchor = blockTokAt(b, at - 1);
+      if (typeof anchor.token !== 'string') {
         return;
       }
       T = textOf(anchor);
     }
-    const removed = b.toks.slice(at, at + r);
+    // the removed tokens [at, at+r), run by run
     const gone = new Set(h.removed);
-    for (const x of removed) {
-      if (typeof x.token !== 'string') {
+    for (let seq = at; seq < at + r; ) {
+      const e = b.toks[blockEntry(b, seq)];
+      if (typeof e.token !== 'string') {
         return;
       }
-      if (!gone.has(x.id().toIDString())) {
-        return;
+      const end = Math.min(e.seq + e.count, at + r);
+      const id = e.node.getID();
+      for (let k = seq; k < end; k++) {
+        const key = RGATreeSplitNodeID.of(
+          id.getCreatedAt(),
+          id.getOffset() + e.offset + k - e.seq,
+        ).toIDString();
+        if (!gone.has(key)) {
+          return;
+        }
       }
-      const n = textOf(x);
+      const n = textOf(e);
       if (!n || (T && n !== T)) {
         return;
       }
       T = n;
+      seq = end;
     }
-    if (!T || !T.parent || !T.chars.length) {
+    if (!T || !T.parent || !T.nChars) {
       return;
     }
-    const first = T.chars[0].seq;
-    const k0 = anchor ? anchor.seq - first + 1 : removed[0].seq - first;
-    if (anchor && T.chars[k0 - 1] !== anchor) {
+    // the characters of the text node and of the block line up: the ones at
+    // the ends of the change are the block's
+    const first = T.runs[0].seq;
+    const k0 = anchor ? anchor.seq - first + 1 : at - first;
+    if (
+      anchor &&
+      (k0 < 1 || k0 > T.nChars || T.charAt(k0 - 1).seq !== anchor.seq)
+    ) {
       return;
     }
     if (
       r &&
-      (T.chars[k0] !== removed[0] || T.chars[k0 + r - 1] !== removed[r - 1])
+      (k0 < 0 ||
+        k0 + r > T.nChars ||
+        T.charAt(k0).seq !== at ||
+        T.charAt(k0 + r - 1).seq !== at + r - 1)
     ) {
       return;
     }
-    if (T.chars.length - r + h.n === 0) {
+    if (T.nChars - r + h.n === 0) {
       return;
     }
     // the inserted characters
     const node = h.inserted;
-    let added: Array<FlatTok> = [];
+    let added: FlatTok | undefined;
     if (h.n > 0) {
       if (
         !node ||
@@ -1099,7 +1443,7 @@ export class FlatView {
         if (!scopeLive(t, sc, new Map())) {
           return;
         }
-        if (!b.ext.has(sc.toIDString())) {
+        if (!b.ext?.has(sc.toIDString())) {
           let mi: number;
           try {
             mi = rga.posToIndex(RGATreeSplitPos.of(sc, 0), false);
@@ -1111,55 +1455,87 @@ export class FlatView {
           }
         }
       }
-      added = node.getValue().tokens.map((tk, i) => {
-        const tok = new FlatTok(node, i, tk, 0);
-        tok.deepening = anchor!.deepening;
-        return tok;
-      });
+      const tokens = node.getValue().tokens;
+      added = new FlatTok(node, 0, tokens[0], 0);
+      added.count = h.n;
+      if (h.n > 1) {
+        added.chars = charsOf(tokens, 0, h.n);
+      }
+      added.deepening = anchor!.deepening;
+      added.blk = b;
     }
+    // the runs the change replaces in the text node, and in the block
+    const oldR = T.runs;
+    const [ra, off0] = T.runOf(k0);
+    const [rb, off1] = T.runOf(k0 + r);
+    const cut = off1 > 0 ? rb + 1 : rb;
+    const repl: Array<FlatTok> = [];
+    if (off0 > 0) {
+      repl.push(oldR[ra].sub(0, off0));
+    }
+    if (added) {
+      repl.push(added);
+    }
+    if (off1 > 0) {
+      repl.push(oldR[rb].sub(off1, oldR[rb].count));
+    }
+    // in the block, the same runs from entry ea (an insertion between two
+    // runs goes right after the anchor's)
+    let ea: number;
+    if (cut > ra) {
+      ea = blockEntry(b, oldR[ra].seq);
+    } else if (ra > 0) {
+      ea = blockEntry(b, oldR[ra - 1].seq);
+      if (b.toks[ea] !== oldR[ra - 1]) {
+        return;
+      }
+      ea++;
+    } else {
+      return;
+    }
+    for (let i = ra; i < cut; i++) {
+      if (b.toks[ea + i - ra] !== oldR[i]) {
+        return;
+      }
+    }
+    const newR = oldR.slice(0, ra).concat(repl, oldR.slice(cut));
+    const newN = T.nChars - r + h.n;
     // the event, in "before" indexes (as the views' text diff would give)
     const baseIdx = base.indexOf(T);
-    const oldC = T.chars;
-    const newC = oldC.slice(0, k0).concat(added, oldC.slice(k0 + r));
+    const oldAt = runIndex(oldR);
+    const newAt = runIndex(newR);
     let pre = k0;
-    while (
-      pre < oldC.length &&
-      pre < newC.length &&
-      oldC[pre].token === newC[pre].token
-    ) {
+    while (pre < T.nChars && pre < newN && oldAt(pre) === newAt(pre)) {
       pre++;
     }
-    let suf = Math.min(
-      oldC.length - k0 - r,
-      oldC.length - pre,
-      newC.length - pre,
-    );
+    let suf = Math.min(T.nChars - k0 - r, T.nChars - pre, newN - pre);
     while (
-      suf < oldC.length - pre &&
-      suf < newC.length - pre &&
-      oldC[oldC.length - 1 - suf].token === newC[newC.length - 1 - suf].token
+      suf < T.nChars - pre &&
+      suf < newN - pre &&
+      oldAt(T.nChars - 1 - suf) === newAt(newN - 1 - suf)
     ) {
       suf++;
     }
-    const mid = newC
-      .slice(pre, newC.length - suf)
-      .map((x) => x.token as string)
-      .join('');
-    const evFrom = baseIdx + unitsOf(oldC, pre);
+    let mid = '';
+    for (let k = pre; k < newN - suf; k++) {
+      mid += newAt(k);
+    }
+    const evFrom = baseIdx + T.units(pre);
     const change = {
       kind: 'text' as const,
       from: evFrom,
-      to: evFrom + unitsOf(oldC.slice(pre), oldC.length - suf - pre),
+      to: baseIdx + T.units(T.nChars - suf),
       value: mid ? [{ type: FlatTextType, value: mid }] : undefined,
     };
     // copy the text node and its ancestors with the change
-    const du = unitsOf(added, added.length) - unitsOf(removed, removed.length);
-    const oldLast = oldC[oldC.length - 1];
-    const newLast = newC[newC.length - 1];
+    const du = (added ? added.units(added.count) : 0) - T.unitsIn(k0, k0 + r);
+    const oldLast = oldR[oldR.length - 1];
+    const newLast = newR[newR.length - 1];
     const copy = (n: FlatNode): FlatNode => {
       const m = new FlatNode(n.type, n.parent, n.level, n.marker);
       m.children = n.children;
-      m.chars = n.chars;
+      m.runs = n.runs;
+      m.nChars = n.nChars;
       m.last = n.last === oldLast ? newLast : n.last;
       m.col = n.col;
       m.group = n.group;
@@ -1168,21 +1544,17 @@ export class FlatView {
       return m;
     };
     const T2 = copy(T);
-    T2.chars = newC;
+    T2.runs = newR;
+    T2.nChars = newN;
     T2.last = newLast;
-    T.next = T2;
-    for (const x of added) {
-      x.txt = T2;
-    }
     let child = T;
     let child2 = T2;
     let p = T.parent;
+    const copies: Array<FlatNode> = [];
     while (p && p.parent) {
       const p2 = copy(p);
       p2.children = p.children.map((x) => (x === child ? child2 : x));
-      for (const x of p2.children) {
-        x.parent = p2;
-      }
+      copies.push(p2);
       child = p;
       child2 = p2;
       p = p.parent;
@@ -1192,15 +1564,19 @@ export class FlatView {
       return;
     }
     // nothing changed so far but new objects: commit
+    T.next = T2;
+    for (const x of repl) {
+      x.txt = T2;
+    }
+    for (const p2 of copies) {
+      for (const x of p2.children) {
+        x.parent = p2;
+      }
+    }
     b.nodes = b.nodes.slice();
     b.nodes[ni] = child2;
-    b.toks.splice(at, r, ...added);
-    for (const x of added) {
-      x.blk = b;
-    }
-    for (let i = at; i < b.toks.length; i++) {
-      b.toks[i].seq = i;
-    }
+    b.toks.splice(ea, cut - lo, ...repl);
+    renumber(b, ea);
     b.len += delta;
     for (let i = bi + 1; i < blocks.length; i++) {
       blocks[i].start += delta;
@@ -1312,7 +1688,7 @@ export class FlatView {
       [j, blocks.length],
     ]) {
       for (let i = lo2; i < hi2; i++) {
-        for (const sc of blocks[i].ext.values()) {
+        for (const sc of blocks[i].ext?.values() ?? []) {
           if (scopeLive(t, sc.id, memo) !== sc.live) {
             noteReason('outside scope');
             return;
@@ -1537,15 +1913,16 @@ export class FlatView {
     if (run.toks[0]?.id().toIDString() !== startTok.id().toIDString()) {
       return bail('collect');
     }
-    // the old tokens of those rows
+    // the old tokens of those rows: the entries [e0, e1)
     const s0 = startTok.seq;
-    const s1 = endTok ? endTok.seq : T.toks.length;
-    if (T.toks[s0] !== startTok || (endTok && T.toks[s1] !== endTok)) {
+    const e0 = blockEntry(T, s0);
+    const e1 = endTok ? blockEntry(T, endTok.seq) : T.toks.length;
+    if (T.toks[e0] !== startTok || (endTok && T.toks[e1] !== endTok)) {
       return bail('seq');
     }
     // markers the change made or removed: no other row may hang on them
     const oldMarks = new Set<string>();
-    for (let i = s0; i < s1; i++) {
+    for (let i = e0; i < e1; i++) {
       if (T.toks[i].marker) {
         oldMarks.add(T.toks[i].id().toIDString());
       }
@@ -1571,8 +1948,8 @@ export class FlatView {
     }
     if (changed.size) {
       for (let i = 1; i < T.toks.length; i++) {
-        if (i === s0) {
-          i = s1;
+        if (i === e0) {
+          i = e1;
         }
         if (i >= T.toks.length) {
           break;
@@ -1588,9 +1965,10 @@ export class FlatView {
     const TN2 = new FlatNode(TN.type, fake, TN.level, TN.marker);
     TN2.col = TN.col;
     TN2.implicit = TN.implicit;
-    fake.children.push(TN2);
-    for (let i = 0; i < run.toks.length; i++) {
-      run.toks[i].seq = s0 + i;
+    fake.addChild(TN2);
+    for (let i = 0, seq = s0; i < run.toks.length; i++) {
+      run.toks[i].seq = seq;
+      seq += run.toks[i].count;
     }
     buildToks(run.toks, [fake, TN2], schema);
     const built = TN2.children;
@@ -1651,14 +2029,11 @@ export class FlatView {
     TN2.sizeMemo = size;
     TN2.last = rb + 1 < rows.length ? TN.last : run.toks[run.toks.length - 1];
     // commit: the block's tokens, the rows' units, the later blocks
-    T.toks.splice(s0, s1 - s0, ...run.toks);
-    for (let i = s0; i < T.toks.length; i++) {
-      T.toks[i].seq = i;
-      T.toks[i].blk = T;
-    }
-    for (const [sc, lv] of run.ext) {
-      if (!T.ext.has(sc)) {
-        T.ext.set(sc, lv);
+    T.toks.splice(e0, e1 - e0, ...run.toks);
+    renumber(T, e0);
+    for (const [sc, lv] of run.ext ?? []) {
+      if (!T.ext?.has(sc)) {
+        (T.ext ??= new Map()).set(sc, lv);
       }
     }
     T.len += delta;
@@ -1753,7 +2128,7 @@ export class FlatView {
     for (const b of blocks) {
       for (const n of b.nodes) {
         n.parent = root;
-        root.children.push(n);
+        root.addChild(n);
         size += n.size();
       }
     }
@@ -1865,7 +2240,7 @@ export class FlatView {
       at: number,
       depth: number,
     ): Devtools.TreeNodeInfo => {
-      const tok = n.marker ?? (n.isText() ? n.chars[0] : undefined);
+      const tok = n.marker ?? (n.isText() ? n.runs[0]?.tokAt(0) : undefined);
       const id = !parent
         ? rootID
         : tok
@@ -1948,7 +2323,7 @@ export class FlatView {
               parent: n,
               child: 0,
               text: c,
-              offset: charIndexOf(c.chars, idx - pos),
+              offset: charIndexOf(c, idx - pos),
             };
           }
           pos += l;
@@ -1983,8 +2358,8 @@ export class FlatView {
     if (n.marker) {
       return n.marker;
     }
-    if (n.chars.length) {
-      return n.chars[0];
+    if (n.runs.length) {
+      return n.runs[0].tokAt(0);
     }
     for (const c of this.kids(n)) {
       const t = this.firstTok(c);
@@ -2004,7 +2379,7 @@ export class FlatView {
     const i = kids.indexOf(n);
     for (let j = i - 1; j >= 0; j--) {
       if (kids[j].last) {
-        return kids[j].last;
+        return kids[j].lastTok();
       }
     }
     if (p.marker) {
@@ -2026,15 +2401,36 @@ export class FlatView {
     }
     const b = first.blk!;
     if (first.seq > 0) {
-      return b.toks[first.seq - 1];
+      return blockTokAt(b, first.seq - 1);
     }
-    for (let i = this.blocks.indexOf(b) - 1; i >= 0; i--) {
+    for (let i = this.blockIndex(b) - 1; i >= 0; i--) {
       const bt = this.blocks[i].toks;
       if (bt.length) {
-        return bt[bt.length - 1];
+        return bt[bt.length - 1].lastTok();
       }
     }
     return;
+  }
+
+  /**
+   * `blockIndex` is the index of b in the view's blocks (-1: none). The
+   * blocks of the latest view are in the order of their starts.
+   */
+  private blockIndex(b: FlatBlock): number {
+    let lo = 0;
+    let hi = this.blocks.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (this.blocks[mid].start < b.start) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    if (lo < this.blocks.length && this.blocks[lo] === b) {
+      return lo;
+    }
+    return this.blocks.indexOf(b);
   }
 
   /**
@@ -2044,7 +2440,7 @@ export class FlatView {
   public anchor(g: FlatGap): FlatTok | undefined {
     if (g.text) {
       if (g.offset > 0) {
-        return g.text.chars[g.offset - 1];
+        return g.text.charAt(g.offset - 1);
       }
       if (g.text.marker) {
         return g.text.marker;
@@ -2062,7 +2458,7 @@ export class FlatView {
     }
     const prev = this.kids(g.parent)[g.child - 1];
     if (prev.last) {
-      return prev.last;
+      return prev.lastTok();
     }
     return this.lastOfPrefix(prev);
   }
@@ -2182,7 +2578,7 @@ export class FlatView {
     }
     const path: Array<number> = [];
     if (g.text && g.text.size() > 0) {
-      path.push(sizeOfNodes(before) + unitsOf(g.text.chars, g.offset));
+      path.push(sizeOfNodes(before) + g.text.units(g.offset));
     } else if (allText(kids)) {
       path.push(sizeOfNodes(before));
     } else {
@@ -2200,25 +2596,52 @@ export class FlatView {
 }
 
 /**
- * `unitsOf` is the UTF-16 length of the first n characters.
+ * `runIndex` reads the k-th character of a text node's runs.
  */
-export function unitsOf(chars: Array<FlatTok>, n: number): number {
-  let u = 0;
-  for (let i = 0; i < n; i++) {
-    u += (chars[i].token as string).length;
+function runIndex(runs: Array<FlatTok>): (k: number) => string {
+  const starts: Array<number> = [];
+  let n = 0;
+  for (const r of runs) {
+    starts.push(n);
+    n += r.count;
   }
-  return u;
+  return (k: number) => {
+    let lo = 0;
+    let hi = runs.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (starts[mid] <= k) {
+        lo = mid;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    return runs[lo].char(k - starts[lo]);
+  };
 }
 
 /**
  * `charIndexOf` maps a UTF-16 offset in a text node to a character index;
  * an offset inside a surrogate pair is refused, as the tree engine does.
  */
-function charIndexOf(chars: Array<FlatTok>, units: number): number {
+function charIndexOf(n: FlatNode, units: number): number {
   let u = 0;
   let k = 0;
-  while (u < units && k < chars.length) {
-    u += (chars[k++].token as string).length;
+  for (const r of n.runs) {
+    if (u >= units) {
+      break;
+    }
+    const c = r.count === 1 ? undefined : r.chars!;
+    if (typeof c === 'string' && u + r.count <= units) {
+      // each character one unit
+      u += r.count;
+      k += r.count;
+      continue;
+    }
+    for (let i = 0; i < r.count && u < units; i++) {
+      u += r.char(i).length;
+      k++;
+    }
   }
   if (u !== units) {
     throw new YorkieError(

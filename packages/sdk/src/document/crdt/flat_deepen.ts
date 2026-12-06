@@ -88,6 +88,14 @@ export class FlatDeepening {
   }
 
   /**
+   * `snapshot` is a copy of this state to keep and never change (a block's
+   * start): one shared empty state for every state with no extent open.
+   */
+  public snapshot(): FlatDeepening {
+    return this.open.length ? this.clone() : emptyDeepening;
+  }
+
+  /**
    * `isEmpty` tells whether no extent is open.
    */
   public isEmpty(): boolean {
@@ -190,3 +198,9 @@ export class FlatDeepening {
     this.open = kept;
   }
 }
+
+/**
+ * `emptyDeepening` is the state with no extent open that blocks share (see
+ * `FlatDeepening.snapshot`); it is never stepped.
+ */
+const emptyDeepening = new FlatDeepening();

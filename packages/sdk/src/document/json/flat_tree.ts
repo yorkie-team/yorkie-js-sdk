@@ -354,7 +354,7 @@ function omitText(
  * `charsAfter` tells whether characters of the gap's text node follow it.
  */
 function charsAfter(g: FlatGap): boolean {
-  return !!g.text && g.offset < g.text.chars.length;
+  return !!g.text && g.offset < g.text.nChars;
 }
 
 /**
@@ -989,9 +989,12 @@ export class FlatTree {
           out.set(key(n.marker), at);
         }
         let u = at;
-        for (const c of n.chars) {
-          u += (c.token as string).length;
-          out.set(key(c), u);
+        for (const r of n.runs) {
+          for (let k = 0; k < r.count; k++) {
+            const c = r.tokAt(k);
+            u += (c.token as string).length;
+            out.set(key(c), u);
+          }
         }
         return;
       }
@@ -1178,7 +1181,7 @@ export class FlatTree {
       }
       const low = innerLevel(v, c);
       if (low !== undefined && low + deepened <= c.level && c.last) {
-        m.deepenEnd = c.last.id();
+        m.deepenEnd = c.lastTok()!.id();
         deepened++;
       }
       m.colKey = c.col;
@@ -1355,7 +1358,8 @@ export class FlatTree {
       // A range write: split copies of the marker up to the node's last
       // token in this view get it too, and so do ones a change that did not
       // know the write puts there.
-      const last = n.last && n.last !== n.marker ? n.last.id() : undefined;
+      const lastTok = n.lastTok();
+      const last = lastTok && lastTok !== n.marker ? lastTok.id() : undefined;
       const [, pairs, grew] = tree.setAttrs(id, writes, ticket, last);
       for (const pair of pairs) {
         context.registerGCPair(pair);
