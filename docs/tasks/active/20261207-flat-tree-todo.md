@@ -22,8 +22,8 @@ not change. Design: [flat-tree.md](../../design/flat-tree.md).
 ## Checklist
 
 - [x] Bound the ghost count a message decodes into: tokens counted before
-      allocation, one budget per message (`MaxFlatTreeTokens`) (aada90e5;
-      yorkie 92c92be3)
+      allocation under `MaxFlatTreeTokens` (aada90e5; yorkie 92c92be3; the
+      budget was per tree, made per message in round 2)
 - [x] Re-issue the tickets inside a FlatTree value before attach: already
       done here, now tested (e766ea47; yorkie e0be4e61 fixed its side)
 - [x] Bound content expressions: `MaxContentExprDepth` 64,
@@ -48,5 +48,24 @@ not change. Design: [flat-tree.md](../../design/flat-tree.md).
       equal to yorkie's `FlatTreeChanges` in every set
 - [x] Integration: `test/integration/flat_tree_test.ts` against a server
       built from yorkie's `feat/flat-tree`
+- [x] Round 2 review: undo of a range style as one range write per piece,
+      up to the next piece, so a copy split off concurrently with the undo is
+      reached and the redo is symmetric; a piece split off since gets the
+      previous value of the last changed marker before it, not the origin's,
+      and is undone even when the origin kept a newer value (7861dd42)
+- [x] Round 2: one `MaxFlatTreeTokens` budget per message (change pack,
+      snapshot), not per tree; a refusal names the limit the run had
+      (09d96cf7)
+- [x] Round 2: event paths that cannot be located fall back to the block
+      change, else `[]`, after the CRDT changed rather than throwing
+      (e3923bec)
+- [x] Round 2: canRefill checked before a ghost's removal is cancelled, and
+      a failed restore still accounts for the re-removal; both unreachable
+      after `validateRestore`, pinned (2a2ed846)
+- [x] Round 2 verification: the gate; JS sets `cr2` against `cr`: 16 cells
+      change XML and views, the same 16 as yorkie's run, all back to their
+      result before round 1; equal to yorkie's `cr2` in XML and views; events
+      equal to `FlatTreeChanges` (1,144,786 events); `flat_tree_test.ts` (11)
+      against yorkie's branch server
 - [ ] Table merged cells (deferred; see the design's Known Limitations)
 - [ ] Archive this pair before the pull request merges
