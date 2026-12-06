@@ -97,7 +97,8 @@ export function flatTicketKey(t: TimeTicket): string {
 
 /**
  * `attrValue` is how a FlatTree stores an attribute value: a string as it
- * is (as the Go SDK does), anything else as JSON. `readAttr` reads it back.
+ * is (as the Go SDK does), anything else as JSON. Values read back as the
+ * stored strings (see `readAttr`).
  */
 export function attrValue(v: unknown): string {
   return typeof v === 'string' ? v : JSON.stringify(v);

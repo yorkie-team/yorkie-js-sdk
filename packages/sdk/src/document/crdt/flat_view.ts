@@ -66,17 +66,13 @@ import type * as Devtools from '@yorkie-js/sdk/src/devtools/types';
 export { FlatTextType };
 
 /**
- * `readAttr` reads back an attribute value a FlatTree stores (a string as it
- * is, anything else as JSON) for `toJSON` and events: a string that is valid
- * JSON of a non-string reads as its value.
+ * `readAttr` reads back an attribute value a FlatTree stores, for `toJSON`
+ * and events. Values are strings, as yorkie keeps them: a value that was
+ * not a string when written was stored as its JSON and reads as that text,
+ * so that both SDKs show the same document.
  */
-export function readAttr(v: string): unknown {
-  try {
-    const parsed = JSON.parse(v);
-    return typeof parsed === 'string' ? v : parsed;
-  } catch {
-    return v;
-  }
+export function readAttr(v: string): string {
+  return v;
 }
 
 /**
@@ -121,7 +117,16 @@ export class FlatTok {
    * `after` is the RGA position right after this token.
    */
   public after(): RGATreeSplitPos {
-    return RGATreeSplitPos.of(this.node.getID(), this.offset + 1);
+    // The node may have been split since the view was built (a view keeps
+    // the tokens of the blocks a change did not touch): name the piece
+    // holding the token, as a view built now would, and as yorkie does.
+    let node = this.node;
+    let offset = this.offset;
+    while (offset >= node.getContentLength() && node.getInsNext()) {
+      offset -= node.getContentLength();
+      node = node.getInsNext()!;
+    }
+    return RGATreeSplitPos.of(node.getID(), offset + 1);
   }
 }
 
