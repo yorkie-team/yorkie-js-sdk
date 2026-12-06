@@ -25,7 +25,6 @@ import {
   OpSource,
 } from '@yorkie-js/sdk/src/document/operation/operation';
 import {
-  bookFlatSizeDelta,
   findFlatTree,
   flatOpInfos,
 } from '@yorkie-js/sdk/src/document/operation/flat_tree_edit_operation';
@@ -97,7 +96,7 @@ export class FlatTreeStyleOperation extends Operation {
   public execute(root: CRDTRoot, source: OpSource): ExecutionResult {
     const tree = findFlatTree(root, this.getParentCreatedAt());
     const before = FlatView.of(tree);
-    const [prev, pairs] = tree.setAttrs(
+    const [prev, pairs, grew] = tree.setAttrs(
       this.markerID,
       this.writes,
       this.getExecutedAt(),
@@ -106,7 +105,8 @@ export class FlatTreeStyleOperation extends Operation {
     for (const pair of pairs) {
       root.registerGCPair(pair);
     }
-    bookFlatSizeDelta(root, tree);
+    root.acc(grew.live);
+    root.accGC(grew.gc);
     const opInfos = flatOpInfos(root, tree, before, FlatView.of(tree));
     if (source === OpSource.Remote) {
       return { opInfos };

@@ -618,12 +618,6 @@ export class CRDTFlatTree extends CRDTElement {
    */
   private deepens = false;
   private deepensKnown = false;
-  /**
-   * how much the markers grew since `takeSizeDelta`, in live and in gc as
-   * their nodes are: a marker changes in place, under no insertion or
-   * removal that would count it
-   */
-  private sizeDelta = emptySizeDelta();
 
   /** counts the changes to the tokens (the view cache) */
   public version = 0;
@@ -838,7 +832,10 @@ export class CRDTFlatTree extends CRDTElement {
     );
     if (content) {
       this.noteDeepening(content);
-      this.applyPending(editedAt, versionVector);
+      // range writes reach only the markers it put in, which are live
+      const grew = emptySizeDelta();
+      this.applyPending(grew, editedAt, versionVector);
+      addDataSizes(diff, grew.live);
     }
     return [pairs, diff, removedSpans];
   }
@@ -857,8 +854,6 @@ export class CRDTFlatTree extends CRDTElement {
       this.noteDeepening(node.getValue());
     }
     this.markSpansDirty(spans);
-    // The caller counts the revived nodes at their sizes, markers included.
-    this.sizeDelta = emptySizeDelta();
     return result;
   }
 
@@ -1039,18 +1034,20 @@ export class CRDTFlatTree extends CRDTElement {
   /**
    * `setAttrs` writes attributes on the marker of the given id, each a plain
    * LWW register. It returns the previous values of the writes that applied
-   * (an undo writes them back) and the GC pairs of a range write. A `last`
-   * makes the write a range up to last (see `FlatStyleRegion`).
+   * (an undo writes them back), the GC pairs of a range write and how much
+   * the markers it wrote grew, in live and in gc. A `last` makes the write a
+   * range up to last (see `FlatStyleRegion`).
    */
   public setAttrs(
     markerID: RGATreeSplitNodeID,
     writes: Array<FlatAttrWrite>,
     executedAt: TimeTicket,
     last?: RGATreeSplitNodeID,
-  ): [Array<FlatAttrWrite>, Array<GCPair>] {
+  ): [Array<FlatAttrWrite>, Array<GCPair>, { live: DataSize; gc: DataSize }] {
+    const grew = emptySizeDelta();
     const marker = this.findMarker(markerID);
     if (!marker || !writes.length) {
-      return [[], []];
+      return [[], [], grew];
     }
     this.version++;
     this.flatDirty.push(markerID);
@@ -1063,7 +1060,7 @@ export class CRDTFlatTree extends CRDTElement {
     const region = last
       ? new FlatStyleRegion(markerID, marker.type, last, writes, executedAt)
       : undefined;
-    this.resize(this.rga.findNode(markerID), marker, (m) => {
+    this.resize(grew, this.rga.findNode(markerID), marker, (m) => {
       for (const w of writes) {
         const [old, applied] = m.set(w.key, w.value, w.removed, executedAt);
         if (!applied) {
@@ -1081,14 +1078,14 @@ export class CRDTFlatTree extends CRDTElement {
     });
     if (region) {
       this.pendingRegions().set(executedAt.toIDString(), region);
-      this.applyRegion(region);
+      this.applyRegion(grew, region);
       pairs.push({
         parent: this,
         child: region,
         gcOnlySize: region.getDataSize(),
       });
     }
-    return [prev, pairs];
+    return [prev, pairs, grew];
   }
 
   /**
@@ -1139,7 +1136,11 @@ export class CRDTFlatTree extends CRDTElement {
    * the write, and replicas must give the write to the same markers whatever
    * arrived first.
    */
-  private applyRegion(region: FlatStyleRegion, target?: FlatMarker): boolean {
+  private applyRegion(
+    grew: { live: DataSize; gc: DataSize },
+    region: FlatStyleRegion,
+    target?: FlatMarker,
+  ): boolean {
     let node: RGATreeSplitNode<FlatTokens> | undefined = this.rga.findNode(
       region.markerID,
     );
@@ -1169,7 +1170,7 @@ export class CRDTFlatTree extends CRDTElement {
         ) {
           continue;
         }
-        this.resize(node, m, (w) => {
+        this.resize(grew, node, m, (w) => {
           for (const wr of region.writes) {
             w.set(wr.key, wr.value, wr.removed, region.ticket);
           }
@@ -1218,6 +1219,7 @@ export class CRDTFlatTree extends CRDTElement {
    * not know a pending range write the write, when they fall in its range.
    */
   private applyPending(
+    grew: { live: DataSize; gc: DataSize },
     executedAt: TimeTicket,
     versionVector?: VersionVector,
   ): void {
@@ -1246,7 +1248,7 @@ export class CRDTFlatTree extends CRDTElement {
         // read it again: a write replaces the marker with a copy (resize)
         const t = node.getValue().tokens[i];
         if (t instanceof FlatMarker && region.type === t.type) {
-          this.applyRegion(region, t);
+          this.applyRegion(grew, region, t);
         }
       }
     }
@@ -1261,22 +1263,26 @@ export class CRDTFlatTree extends CRDTElement {
       return;
     }
     this.pendingRegions().delete(child.ticket.toIDString());
+    const shrank = emptySizeDelta();
     const marker = this.findMarker(child.markerID);
     if (marker) {
       this.version++;
       this.flatHints.push(null);
-      this.resize(this.rga.findNode(child.markerID), marker, (m) =>
+      this.resize(shrank, this.rga.findNode(child.markerID), marker, (m) =>
         m.removePending(child.ticket),
       );
     }
-    return this.takeSizeDelta();
+    return shrank;
   }
 
   /**
-   * `resize` applies `change` to `marker` of `node` and books how much the
-   * marker grew (see `sizeDelta`). A ghost counts in live.
+   * `resize` applies `change` to `marker` of `node` and adds how much the
+   * marker grew to `grew`, in live or in gc as the node is: a marker changes
+   * in place, under no insertion or removal that would count it. A ghost
+   * counts in live.
    */
   private resize(
+    grew: { live: DataSize; gc: DataSize },
     node: RGATreeSplitNode<FlatTokens> | undefined,
     marker: FlatMarker,
     change: (marker: FlatMarker) => void,
@@ -1303,21 +1309,9 @@ export class CRDTFlatTree extends CRDTElement {
     }
     change(marker);
     const bucket =
-      node?.isRemoved() && !node.getValue()?.ghost
-        ? this.sizeDelta.gc
-        : this.sizeDelta.live;
+      node?.isRemoved() && !node.getValue()?.ghost ? grew.gc : grew.live;
     addDataSizes(bucket, marker.getDataSize());
     subDataSize(bucket, before);
-  }
-
-  /**
-   * `takeSizeDelta` returns how much the markers grew since the last call
-   * (see `sizeDelta`), for the root to book.
-   */
-  public takeSizeDelta(): { live: DataSize; gc: DataSize } {
-    const delta = this.sizeDelta;
-    this.sizeDelta = emptySizeDelta();
-    return delta;
   }
 
   /**

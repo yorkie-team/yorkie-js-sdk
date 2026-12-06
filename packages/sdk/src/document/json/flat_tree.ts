@@ -1353,10 +1353,13 @@ export class FlatTree {
       // token in this view get it too, and so do ones a change that did not
       // know the write puts there.
       const last = n.last && n.last !== n.marker ? n.last.id() : undefined;
-      const [, pairs] = tree.setAttrs(id, writes, ticket, last);
+      const [, pairs, grew] = tree.setAttrs(id, writes, ticket, last);
       for (const pair of pairs) {
         context.registerGCPair(pair);
       }
+      // booked now, as Tree.style does: the clone and the root must agree
+      context.acc(grew.live);
+      context.accGC(grew.gc);
       context.push(
         FlatTreeStyleOperation.create(
           tree.getCreatedAt(),
@@ -1388,8 +1391,6 @@ export class FlatTree {
     for (const pair of pairs) {
       context.registerGCPair(pair);
     }
-    // How much markers changed in place stays with the tree until an
-    // operation executes on it, as in yorkie's json.FlatTree.
     context.acc(diff);
     const op = FlatTreeEditOperation.create(
       tree.getCreatedAt(),

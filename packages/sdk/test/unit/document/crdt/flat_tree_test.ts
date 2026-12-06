@@ -243,7 +243,7 @@ describe('CRDTFlatTree', () => {
     const markerID = RGATreeSplitNodeID.of(tick(1), 0);
     const last = RGATreeSplitNodeID.of(tick(1), 4);
 
-    const [prev, pairs] = tree.setAttrs(
+    const [prev, pairs, grew] = tree.setAttrs(
       markerID,
       [{ key: 'k', value: 'v', removed: false }],
       tick(2),
@@ -256,7 +256,6 @@ describe('CRDTFlatTree', () => {
     const marker = tree.findMarker(markerID)!;
     expect(marker.pending.length).toBe(1);
     expect(marker.pending[0].ticket.equals(tick(2))).toBe(true);
-    const grew = tree.takeSizeDelta();
     expect(grew.live.data + grew.live.meta).toBeGreaterThan(0);
 
     const shrank = pairs[0].parent.purge(pairs[0].child) as {

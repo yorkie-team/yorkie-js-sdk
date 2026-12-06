@@ -19,6 +19,7 @@ import { Document } from '@yorkie-js/sdk/src/document/document';
 import { FlatTree, Tree } from '@yorkie-js/sdk/src/yorkie';
 import type { FlatTreeRule } from '@yorkie-js/sdk/src/document/crdt/flat_rules';
 import { syncFlat } from '@yorkie-js/sdk/test/helper/flat_tree_helper';
+import { maxVectorOf } from '@yorkie-js/sdk/test/helper/helper';
 import type { TreeChange } from '@yorkie-js/sdk/src/document/crdt/tree';
 import { converter } from '@yorkie-js/sdk/src/api/converter';
 import { CRDTFlatTree } from '@yorkie-js/sdk/src/document/crdt/flat_tree';
@@ -338,6 +339,54 @@ describe('FlatTree', () => {
       ['tree-edit', 8, 8],
       ['tree-edit', 10, 10],
     ]);
+  });
+
+  it('books the same size on the clone as on the root', () => {
+    const [d1, d2] = newPair({
+      type: 'root',
+      children: [
+        { type: 'p', children: [{ type: 'text', value: 'abc' }] },
+        { type: 'p', children: [{ type: 'text', value: 'def' }] },
+      ],
+    });
+    const same = (d: Document<Doc>, step: string) => {
+      (d as any).ensureClone();
+      expect((d as any).clone.root.getDocSize(), step).toEqual(d.getDocSize());
+    };
+    same(d1, 'create');
+    d1.update((r) => r.t.edit(2, 2, { type: 'text', value: 'x' }));
+    same(d1, 'edit');
+    d1.update((r) => r.t.style(0, 1, { k: 'v' }));
+    same(d1, 'style');
+    d1.update((r) => r.t.edit(5, 5, undefined, 1));
+    same(d1, 'split');
+    d1.update((r) => r.t.removeStyle(0, 1, ['k']));
+    same(d1, 'remove style');
+    d1.update((r) => r.t.style(0, 1, { k: 'w' }));
+    same(d1, 'style again');
+
+    // d2 styles and edits concurrently; d1 takes them on its clone as well
+    d2.update((r) => r.t.style(5, 6, { q: '1' }));
+    d2.update((r) => r.t.edit(6, 7));
+    syncFlat(d1, d2);
+    same(d1, 'remote');
+
+    d1.history.undo();
+    same(d1, 'undo style');
+    d1.history.undo();
+    same(d1, 'undo remove style');
+    d1.history.redo();
+    same(d1, 'redo');
+    d1.update((r) => r.t.style(0, 1, { z: '1' }));
+    d1.history.undo();
+    same(d1, 'style then undo');
+
+    syncFlat(d1, d2);
+    expect(d1.garbageCollect(maxVectorOf([A1, A2]))).toBeGreaterThan(0);
+    same(d1, 'gc');
+    d1.update((r) => r.t.style(0, 1, { k: 'after gc' }));
+    same(d1, 'style after gc');
+    same(d2, 'the other replica');
   });
 
   it('refuses rules that make no view schema', () => {

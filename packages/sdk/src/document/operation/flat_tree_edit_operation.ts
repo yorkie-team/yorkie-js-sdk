@@ -79,16 +79,6 @@ export function findFlatTree(
 }
 
 /**
- * `bookFlatSizeDelta` books on the root how much the markers of the tree
- * changed in place (see `CRDTFlatTree.takeSizeDelta`).
- */
-export function bookFlatSizeDelta(root: CRDTRoot, tree: CRDTFlatTree): void {
-  const delta = tree.takeSizeDelta();
-  root.acc(delta.live);
-  root.accGC(delta.gc);
-}
-
-/**
  * `FlatEventTap` sees the views an operation went between and the changes
  * computed from them (for tests that compare the events with yorkie's).
  */
@@ -351,7 +341,6 @@ export class FlatTreeEditOperation extends Operation {
         versionVector,
       );
       root.acc(diff);
-      bookFlatSizeDelta(root, tree);
       for (const pair of pairs) {
         root.registerGCPair(pair);
       }
@@ -457,7 +446,6 @@ export class FlatTreeEditOperation extends Operation {
       addDataSizes(total, liveDiff);
     }
     root.acc(total);
-    bookFlatSizeDelta(root, tree);
 
     if (source === OpSource.Remote) {
       return;
