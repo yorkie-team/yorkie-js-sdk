@@ -88,5 +88,39 @@ not change. Design: [flat-tree.md](../../design/flat-tree.md).
       changes, equal to yorkie's `cr4` in XML and views; events equal to
       `FlatTreeChanges` (1,144,786 events, 0 mismatches);
       `flat_tree_test.ts` (11) against yorkie's branch server
+- [x] Round 5: the same kind check and no-op as yorkie, `validateRestore`
+      returning its refusal; in restore a revived or recreated node is
+      reported, with its size, as soon as it is live or in the tree, and
+      `isolateRange` adds each split as it is made; a `Text` identity op
+      checks its restore spans before it re-removes and accounts in a
+      `finally`; the comment on `CRDTFlatTree.restore`'s catch says what it
+      guards (fd98bd33)
+- [x] Round 5 verification: the gate; JS sets `cr5` against `cr4`: no cell
+      changes, equal to yorkie's `cr5` in XML and views; events equal to
+      `FlatTreeChanges` (1,144,786 events, 0 mismatches);
+      `flat_tree_test.ts` (11) against yorkie's branch server
 - [ ] Table merged cells (deferred; see the design's Known Limitations)
 - [ ] Archive this pair before the pull request merges
+
+## Known limitations for the PR body
+
+Non-blocking findings of the review rounds, with the design's Known
+Limitations:
+
+- Table merged cells are deferred.
+- A column insert concurrent with a row insert at the same token may
+  misorder the columns of the new row.
+- The undo of a range style gives a concurrently pasted marker between two
+  pieces the previous value of the piece before it.
+- The ghost budget is per message (2^24 ghost characters), so a document
+  whose FlatTrees together hold more cannot load from a snapshot.
+- One tree holds at most 2^24 tokens.
+- JS event paths after a structural change in the same event are read from
+  a tree with adjacent text joined.
+- Only the kinds of a restore span's tokens are checked; a forged span with
+  other characters leaves a ghosted replica and one holding the tombstone
+  with different text. The push path checks no kinds; a wrong kind replays
+  as a no-op.
+- Found before this work: yorkie's `Text` restore failing past its check
+  drops what it did (the JS SDK accounts it); `findRestoreAnchor`'s fallback
+  split drops its size, in both.
