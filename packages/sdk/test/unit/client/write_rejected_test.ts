@@ -168,19 +168,21 @@ describe('Server rejections that resending cannot fix', () => {
     ]);
   });
 
-  it('parks a document the server refuses on an explicit sync', async () => {
+  it('records a refusal on an explicit sync for the keepalive deactivate', async () => {
     const err = rejection(
       Code.ErrDocumentSizeExceedsLimit,
       'document size exceeds limit',
     );
     const { client, doc } = await attachedToRejectingServer(err);
 
-    // The sync loop never reaches a Manual-mode document, so the mark has to
-    // be set by the push path itself. Without it a keepalive deactivate below
-    // would spend the shared quota on a detach carrying the refused pack.
+    // The sync loop never reaches a Manual-mode document, so the refusal has
+    // to be recorded by the push path itself. Without it a keepalive
+    // deactivate below would spend the shared quota on a detach carrying the
+    // refused pack. Only the loop parks, so the loop's park stays clear.
     await client.sync(doc).catch(() => {});
     const attachment = (client as any).attachmentMap.get(doc.getKey());
-    assert.isTrue(attachment.isWriteRejected());
+    assert.isTrue(attachment.isPushRefused());
+    assert.isFalse(attachment.isWriteRejected());
 
     const detached: Array<string> = [];
     let deactivated = 0;
@@ -199,7 +201,7 @@ describe('Server rejections that resending cannot fix', () => {
     assert.strictEqual(deactivated, 1, 'DeactivateClient is still sent');
   });
 
-  it('unparks a document parked off the loop when its sync mode changes', async () => {
+  it('lets the loop carry a document refused off the loop once it leaves Manual', async () => {
     const err = rejection(
       Code.ErrDocumentSizeExceedsLimit,
       'document size exceeds limit',
@@ -208,11 +210,11 @@ describe('Server rejections that resending cannot fix', () => {
 
     await client.sync(doc).catch(() => {});
     const attachment = (client as any).attachmentMap.get(doc.getKey());
-    assert.isTrue(attachment.isWriteRejected());
+    assert.isTrue(attachment.isPushRefused());
 
-    // The push that was refused was made off the loop, so the accepted push
-    // that is the only other way out would never be attempted: the loop skips
-    // a parked attachment, and nothing here would call `sync(doc)` again.
+    // The push that was refused was made off the loop, so the loop has not
+    // parked the document: once the app switches it to Realtime, the loop
+    // pushes it like any other, and nothing here calls `sync(doc)` again.
     let pushes = 0;
     (client as any).rpcClient.pushPullChanges = async (req: any) => {
       pushes++;
@@ -243,13 +245,58 @@ describe('Server rejections that resending cannot fix', () => {
     await client.changeSyncMode(doc, SyncMode.Realtime);
     assert.isFalse(
       attachment.isWriteRejected(),
-      'the mode switch puts the document back on the loop',
+      'a push refused off the loop does not park it',
     );
 
     (client as any).runSyncLoop();
     await new Promise((resolve) => setTimeout(resolve, 200));
     assert.isAbove(pushes, 0, 'the loop carries the document again');
     assert.isFalse(doc.hasLocalChanges(), 'the pushed change was acked');
+    assert.isFalse(attachment.isPushRefused(), 'the accepted push clears it');
+
+    (client as any).deactivating = true;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  });
+
+  it('keeps a document the loop parked parked across sync-mode switches', async () => {
+    const err = rejection(
+      Code.ErrDocumentSizeExceedsLimit,
+      'document size exceeds limit',
+    );
+    const { client, doc } = await attachedToRejectingServer(err);
+    let pushes = 0;
+    (client as any).rpcClient.pushPullChanges = async () => {
+      pushes++;
+      throw err;
+    };
+    (client as any).rpcClient.watch = () => {
+      throw new Error('no watch stream in this test');
+    };
+    const rejected: Array<unknown> = [];
+    doc.subscribe('write-rejected', (event) => rejected.push(event.value));
+
+    // The loop pushes once, is refused, and parks the document.
+    await client.changeSyncMode(doc, SyncMode.Realtime);
+    (client as any).runSyncLoop();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const attachment = (client as any).attachmentMap.get(doc.getKey());
+    assert.strictEqual(pushes, 1);
+    assert.isTrue(attachment.isWriteRejected());
+
+    // ProseMirror's IME guard switches the mode on every composition, without
+    // the app asking for anything. None of that may resend the refused pack.
+    for (let i = 0; i < 3; i++) {
+      await client.changeSyncMode(doc, SyncMode.RealtimePushOnly);
+      await client.changeSyncMode(doc, SyncMode.Realtime);
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    }
+    assert.isTrue(
+      attachment.isWriteRejected(),
+      'the park survives the switches',
+    );
+    assert.isTrue(attachment.isPushRefused());
+    assert.strictEqual(pushes, 1, 'the refused pack is not resent');
+    assert.lengthOf(rejected, 1, 'and the app is not told again');
 
     (client as any).deactivating = true;
     await new Promise((resolve) => setTimeout(resolve, 10));
@@ -283,7 +330,7 @@ describe('Server rejections that resending cannot fix', () => {
       ) {
         markedWhenNotified = (client as any).attachmentMap
           .get(doc.getKey())
-          .isWriteRejected();
+          .isPushRefused();
         void client.deactivate({ keepalive: true });
       }
     });

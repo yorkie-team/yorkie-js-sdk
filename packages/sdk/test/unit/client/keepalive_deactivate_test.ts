@@ -144,6 +144,7 @@ function attachLocally(client: any, doc: Document<any>) {
     isDetaching: () => false,
     resetDetaching: () => undefined,
     isWriteRejected: () => false,
+    isPushRefused: () => false,
     cancelWatchStream: () => undefined,
   });
 }

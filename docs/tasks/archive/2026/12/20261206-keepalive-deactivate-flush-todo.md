@@ -41,12 +41,15 @@ one when the detach arrived 5ms late.
       the resend that answers that refusal would come after teardown.
 - [x] A document whose writes the server refuses is left to
       `DeactivateClient`, whose server-side detach also clears its presence.
-- [x] `syncInternal` parks the attachment on a refused push, next to the
-      `write-rejected` it already publishes, so an explicit `client.sync()`
-      and a Manual-mode document — neither of which the sync loop reaches —
-      are left out of the keepalive detaches too. `changeSyncMode` unparks
-      the attachment: a push refused off the loop would otherwise never get
-      the accepted push that is its only other way back in.
+- [x] `syncInternal` records a refused push on the attachment
+      (`markPushRefused`), next to the `write-rejected` it already publishes,
+      so an explicit `client.sync()` and a Manual-mode document — neither of
+      which the sync loop reaches — are left out of the keepalive detaches
+      too. The record is separate from the sync loop's park
+      (`markWriteRejected`), which only the loop sets, as on `main`: moving
+      the park into `syncInternal` parked documents the loop had never
+      refused, and unparking on `changeSyncMode` to undo that re-armed a
+      refused document on every ProseMirror IME composition.
 - [x] The wait on the detaches is bounded (`KeepaliveFlushTimeoutMs`, 10s):
       a detach that never answers must not hold `DeactivateClient` back for
       good on a caller that is still running.

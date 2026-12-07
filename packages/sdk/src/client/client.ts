@@ -1226,7 +1226,7 @@ export class Client {
     const docs = [...this.attachmentMap.values()].filter(
       (a): a is Attachment<Document<unknown, any>> =>
         a.resource instanceof Document &&
-        !a.isWriteRejected() &&
+        !a.isPushRefused() &&
         !isPersisted(a.resource),
     );
     const dirty = (a: Attachment<Document<unknown, any>>) =>
@@ -2843,15 +2843,6 @@ export class Client {
 
     attachment.changeSyncMode(syncMode);
 
-    // Let a parked document back into the sync loop. A refused push now marks
-    // the attachment on every path, so an explicit `sync(doc)` or a push made
-    // while the document was Manual parks it too — and for those the loop
-    // never ran, so the accepted push that is the only other way out would
-    // never be attempted. Asking for a different mode is the app saying it
-    // wants this document driven again; a document the server still refuses
-    // is parked once more by the first rejection that follows.
-    attachment.clearWriteRejected();
-
     // NOTE(hackerwins): In non-pushpull mode, the client does not receive
     // change events from the server. Therefore, we need to set
     // `changeEventReceived` to true to sync the local and remote changes.
@@ -3876,8 +3867,7 @@ export class Client {
             // resending the same pack cannot change its verdict. Only this
             // attachment is parked; the loop keeps syncing the rest and keeps
             // the channel heartbeats going. An explicit `client.sync(doc)`
-            // after the document is shrunk clears it, and so does asking for
-            // a different sync mode.
+            // after the document is shrunk clears it.
             if (attachment.isWriteRejected()) {
               continue;
             }
@@ -3936,17 +3926,17 @@ export class Client {
                 }
 
                 // A rejected write is this document's problem, not the
-                // client's: swallow the error here, so it never reaches
-                // `Promise.all` below. Letting it through would take
-                // `handleConnectError` down the non-retry path and stop the
-                // loop for every other attached document and for the channel
-                // heartbeats that keep their sessions alive. `syncInternal`
-                // has already parked the attachment and published
-                // `write-rejected` on the document, so the loop skips it from
-                // here on and the app learns why this one stopped.
+                // client's: park the attachment and swallow the error here,
+                // so it never reaches `Promise.all` below. Letting it through
+                // would take `handleConnectError` down the non-retry path and
+                // stop the loop for every other attached document and for the
+                // channel heartbeats that keep their sessions alive.
+                // `syncInternal` has already published `write-rejected` on the
+                // document, so the app still learns why this one stopped.
                 if (
                   unretryableWriteCodes.some((code) => isErrorCode(e, code))
                 ) {
+                  attachment.markWriteRejected();
                   return;
                 }
 
@@ -4866,17 +4856,21 @@ export class Client {
         }
       }
 
+      // The push the server rejected is behind us, so let the sync loop take
+      // this document again. Reaching here from an explicit `client.sync(doc)`
+      // is the way back for a document parked by a size rejection. Cleared
+      // before `synced` is published, as the refusal is recorded before
+      // `sync-failed`: a subscriber that deactivates from the event must see
+      // the document as one a keepalive deactivate may detach.
+      attachment.clearWriteRejected();
+      attachment.clearPushRefused();
+
       attachment.resource.publish([
         {
           type: DocEventType.SyncStatusChanged,
           value: DocSyncStatus.Synced,
         },
       ]);
-
-      // The push the server rejected is behind us, so let the sync loop take
-      // this document again. Reaching here from an explicit `client.sync(doc)`
-      // is the way back for a document parked by a size rejection.
-      attachment.clearWriteRejected();
 
       // NOTE(chacha912): If a document has been removed, watchStream should
       // be disconnected to not receive an event for that document.
@@ -4908,20 +4902,23 @@ export class Client {
       }
 
       // The server refused to store what was pushed, and will refuse it again:
-      // the push is not retried for these codes, and the attachment is parked
-      // so the sync loop skips it. `sync-failed` alone cannot be told apart
-      // from a network blip, so report the reason too. Both happen here, next
-      // to the status the app already gets, so they cover the sync loop, an
-      // explicit `sync(doc)` and a Manual-mode document alike — the loop never
-      // reaches the last two, and a keepalive deactivate reads the mark to
-      // decide which documents it may detach. The mark goes first, before any
-      // event: a subscriber that deactivates from `sync-failed` must already
-      // see it.
+      // the push is not retried for these codes, and the sync loop parks this
+      // document. `sync-failed` alone cannot be told apart from a network
+      // blip, so report the reason too. Both happen here, next to the status
+      // the app already gets, so they cover the sync loop, an explicit
+      // `sync(doc)` and a Manual-mode document alike.
+      //
+      // The refusal is recorded for a keepalive deactivate, which leaves the
+      // document out of its detaches. It is not the loop's park: only the loop
+      // parks, as before, so a push refused off the loop does not change what
+      // the loop does with the document later. The record goes first, before
+      // any event: a subscriber that deactivates from `sync-failed` must
+      // already see it.
       const rejection = unretryableWriteCodes.find((code) =>
         isErrorCode(err, code),
       );
       if (rejection) {
-        attachment.markWriteRejected();
+        attachment.markPushRefused();
       }
       doc.publish([
         {

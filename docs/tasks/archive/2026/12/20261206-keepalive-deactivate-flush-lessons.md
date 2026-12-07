@@ -190,3 +190,22 @@ reviewed).
   when it is held. The probe is released before the removal rather than held
   across it: holding it would fail a concurrent attach with
   `ErrDocumentOpenElsewhere`, which is worse than the stale envelope it guards.
+
+### Rounds 10–11
+
+- Moving the sync loop's park into `syncInternal` (so a keepalive deactivate
+  could leave out a document refused off the loop) changed the loop too: a
+  Manual-mode document refused on an explicit sync stayed parked after the app
+  switched it to Realtime. Unparking on `changeSyncMode` to undo that re-armed
+  a refused document on every ProseMirror IME composition, which switches the
+  mode itself (`binding.ts` `applySyncMode`), so the park stopped holding for
+  CJK input.
+- One flag was doing two jobs. The refusal a keepalive deactivate reads is now
+  its own record (`markPushRefused`, set on every push path); the loop's park
+  (`markWriteRejected`) is set by the loop alone, as on `main`, and nothing
+  clears it on a mode switch. Both clear on an accepted push, before `synced`
+  is published.
+- Left as on `main`: a Realtime document refused on an explicit `sync(doc)`
+  is pushed once more by the loop before the loop parks it, so the app hears
+  the rejection twice. Skipping it from the record would bring back the
+  Manual-to-Realtime case above.

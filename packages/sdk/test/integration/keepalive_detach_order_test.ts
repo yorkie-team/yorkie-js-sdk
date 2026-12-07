@@ -627,7 +627,7 @@ describe('with a second, clean document attached', () => {
     });
     const actor = refused.getChangeID().getActorID();
     refused.update((r) => (r.input = 'refused-by-the-server'));
-    (c1 as any).attachmentMap.get(refused.getKey()).markWriteRejected();
+    (c1 as any).attachmentMap.get(refused.getKey()).markPushRefused();
     const ids = [idOf(dirty), idOf(clean)];
     // Control: the presence is stored before leaving.
     expect(await storedPresenceOf(`${key}-refused`, actor)).toEqual({
@@ -656,7 +656,7 @@ describe('with a second, clean document attached', () => {
   }) => {
     const key = toDocKey(`${Date.now()}-${task.name}`);
     const { c1, dirty, calls } = await setupTwo(key);
-    (c1 as any).attachmentMap.get(dirty.getKey()).markWriteRejected();
+    (c1 as any).attachmentMap.get(dirty.getKey()).markPushRefused();
 
     await c1.deactivate({ keepalive: true });
     expect(calls).toEqual(['deactivateClient']);
