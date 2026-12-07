@@ -121,6 +121,11 @@ export enum Code {
   // than the heartbeat interval the server advertised allows, which is how a
   // half-open connection is told from a quiet document.
   ErrWatchStreamIdle = 'ErrWatchStreamIdle',
+
+  // ErrBrokenRestore is returned when an identity-preserving restore fails
+  // after its spans were checked, which only a broken invariant can make. It
+  // comes with what the restore did before it, which the caller accounts.
+  ErrBrokenRestore = 'ErrBrokenRestore',
 }
 
 /**
@@ -129,12 +134,19 @@ export enum Code {
 export class YorkieError extends Error {
   name = 'YorkieError';
   stack?: string;
+  // Declared here as well as by ES2022's Error, so a package that type-checks
+  // these sources against an older lib (the React package) still sees it.
+  declare cause?: unknown;
 
   constructor(
     readonly code: Code,
     readonly message: string,
+    cause?: unknown,
   ) {
     super(message);
+    if (cause !== undefined) {
+      this.cause = cause;
+    }
     this.toString = (): string => `[code=${this.code}]: ${this.message}`;
   }
 }

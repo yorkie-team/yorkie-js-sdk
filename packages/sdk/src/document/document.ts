@@ -76,6 +76,7 @@ import { JSONObject } from '@yorkie-js/sdk/src/document/json/object';
 import { Counter } from '@yorkie-js/sdk/src/document/json/counter';
 import { Text } from '@yorkie-js/sdk/src/document/json/text';
 import { Tree } from '@yorkie-js/sdk/src/document/json/tree';
+import { FlatTree } from '@yorkie-js/sdk/src/document/json/flat_tree';
 import { CRDTRoot, RootStats } from '@yorkie-js/sdk/src/document/crdt/root';
 import { CRDTObject } from '@yorkie-js/sdk/src/document/crdt/object';
 import { Channel } from '@yorkie-js/sdk/src/document/presence/presence';
@@ -102,6 +103,7 @@ import * as Devtools from '@yorkie-js/sdk/src/devtools/types';
 import { EditOperation } from './operation/edit_operation';
 import { TreeEditOperation } from './operation/tree_edit_operation';
 import { TreeStyleOperation } from './operation/tree_style_operation';
+import { FlatTreeStyleOperation } from './operation/flat_tree_style_operation';
 import { CRDTTreeNodeID } from './crdt/tree';
 
 /**
@@ -583,7 +585,13 @@ type JsonObject = { [key: string]: Json | undefined };
  */
 export type Indexable = Record<string, Json>;
 
-export type LeafElement = PrimitiveValue | Primitive | Text | Counter | Tree;
+export type LeafElement =
+  | PrimitiveValue
+  | Primitive
+  | Text
+  | Counter
+  | Tree
+  | FlatTree;
 export type BaseArray<T> = JSONArray<T> | Array<T>;
 export type BaseObject<T> = JSONObject<T> | T;
 
@@ -594,7 +602,7 @@ type OpInfoOfElement<TElem> = TElem extends Text
   ? TextOpInfo
   : TElem extends Counter
     ? CounterOpInfo
-    : TElem extends Tree
+    : TElem extends Tree | FlatTree
       ? TreeOpInfo
       : TElem extends BaseArray<any>
         ? ArrayOpInfo
@@ -784,7 +792,9 @@ function unpackBlobs(bytes: Uint8Array): Array<Uint8Array> {
  * `Local` runs an operation that never ran -- the rebuilt root then differs
  * from the one the user is looking at, and `ElementRHT.delete` can throw out
  * of the replay. Every path that replays the queue (`applySnapshot`,
- * `reissueActor`, `restoreAppendedChanges`) goes through this.
+ * `reissueActor`, `restoreAppendedChanges`) goes through this, and executes
+ * the change with `replay`, so a refusal only a user's own undo reports is
+ * skipped there (see `Operation.execute`).
  */
 function replaySourceOf<P extends Indexable>(
   change: Change<P>,
@@ -1653,6 +1663,7 @@ export class Document<
           pack.getVersionVector()!,
           pack.getSnapshot()!,
           pack.getCheckpoint().getClientSeq(),
+          pack.getFlatGhosts(),
         );
       } else {
         this.applyChanges(pack.getChanges(), OpSource.Remote);
@@ -2557,7 +2568,7 @@ export class Document<
     const root = CRDTRoot.create();
     const presences = new Map<ActorID, P>();
     for (const change of changes) {
-      change.execute(root, presences, replaySourceOf(change));
+      change.execute(root, presences, replaySourceOf(change), true);
     }
 
     const onlineClients = new Set(this.onlineClients);
@@ -2851,14 +2862,21 @@ export class Document<
 
   /**
    * `applySnapshot` applies the given snapshot into this document.
+   * `flatGhosts` is how many FlatTree ghost characters the changes of the
+   * pack that carried it decoded into, which its decode leaves out of the
+   * pack's budget.
    */
   public applySnapshot(
     serverSeq: bigint,
     snapshotVector: VersionVector,
     snapshot?: Uint8Array,
     clientSeq: number = -1,
+    flatGhosts = 0,
   ) {
-    const { root, presences } = converter.bytesToSnapshot<P>(snapshot);
+    const { root, presences } = converter.bytesToSnapshot<P>(
+      snapshot,
+      flatGhosts,
+    );
     this.root = new CRDTRoot(root);
     this.presences = presences;
     this.absorbedRemote = true;
@@ -2949,16 +2967,16 @@ export class Document<
    */
   private replayLocalChanges(changes: Array<Change<P>>): void {
     for (const change of changes) {
-      this.applyChange(change, replaySourceOf(change));
+      this.applyChange(change, replaySourceOf(change), true);
     }
   }
 
   /**
    * `applyChange` applies the given change into this document.
    */
-  public applyChange(change: Change<P>, source: OpSource) {
+  public applyChange(change: Change<P>, source: OpSource, replay = false) {
     try {
-      this.applyChangeInternal(change, source);
+      this.applyChangeInternal(change, source, replay);
     } catch (err) {
       // NOTE: `Change.execute` does not roll back, so a change that fails
       // partway leaves the clone and the root holding different prefixes of
@@ -2990,12 +3008,16 @@ export class Document<
   /**
    * `applyChangeInternal` applies the given change into the clone and the root.
    */
-  private applyChangeInternal(change: Change<P>, source: OpSource) {
+  private applyChangeInternal(
+    change: Change<P>,
+    source: OpSource,
+    replay: boolean,
+  ) {
     if (source === OpSource.Remote) {
       this.absorbedRemote = true;
     }
     this.ensureClone();
-    change.execute(this.clone!.root, this.clone!.presences, source);
+    change.execute(this.clone!.root, this.clone!.presences, source, replay);
 
     const events: DocEvents<P> = [];
     const actorID = change.getID().getActorID();
@@ -3015,6 +3037,7 @@ export class Document<
       this.root,
       this.presences,
       source,
+      replay,
     );
     for (const op of operations) {
       if (op instanceof EditOperation) {
@@ -3629,15 +3652,25 @@ export class Document<
    * clone and the root.
    */
   private executeUndoRedoInternal(isUndo: boolean): void {
-    const ops = isUndo
+    const entry = isUndo
       ? this.internalHistory.popUndo()
       : this.internalHistory.popRedo();
 
-    if (!ops) {
+    if (!entry) {
       return;
     }
 
     this.ensureClone();
+    // The reverse of a range style is sent as one range write per piece of
+    // the range, each writing back that piece's own previous value up to the
+    // next piece, as the markers of the range may have held different
+    // values. Which pieces is read from the clone now, so a piece split off
+    // since is undone too. Mirrors yorkie's `expandFlatStyleUndos`.
+    const ops = entry.flatMap((op) =>
+      op instanceof FlatTreeStyleOperation && op.hasUndo()
+        ? op.expandUndo(this.clone!.root)
+        : [op],
+    );
     // TODO(chacha912): After resolving the presence initialization issue,
     // remove default presence.(#608)
     const ctx = ChangeContext.create<P>(

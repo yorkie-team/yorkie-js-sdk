@@ -15,6 +15,7 @@
  */
 
 import { TimeTicket } from '@yorkie-js/sdk/src/document/time/ticket';
+import { YorkieError } from '@yorkie-js/sdk/src/util/error';
 import { VersionVector } from '@yorkie-js/sdk/src/document/time/version_vector';
 import { Indexable } from '@yorkie-js/sdk/src/document/document';
 import { RHT, RHTNode, RHTWrite } from '@yorkie-js/sdk/src/document/crdt/rht';
@@ -358,6 +359,18 @@ export class CRDTText<A extends Indexable = Indexable> extends CRDTElement {
   }
 
   /**
+   * `validateRestore` checks that `restore` can revive every span, so an
+   * undo that re-removes some characters and revives others can be refused
+   * before it changes anything (see `RGATreeSplit.validateRestore`). It
+   * returns the refusal, if any.
+   */
+  public validateRestore(
+    spans: Array<RestoreSpan<CRDTTextValue>>,
+  ): YorkieError | undefined {
+    return this.rgaTreeSplit.validateRestore(spans);
+  }
+
+  /**
    * `restore` re-establishes removed characters under their original
    * identities (identity-preserving undo of a deletion).
    */
@@ -371,15 +384,25 @@ export class CRDTText<A extends Indexable = Indexable> extends CRDTElement {
     Array<TextChange<A>>,
     DataSize,
     Array<GCPair>,
+    YorkieError | undefined,
   ] {
-    const [untombstoned, recreated, valueChanges, liveDiff, pendingGCPairs] =
-      this.rgaTreeSplit.restore(spans, executedAt, fallbackAnchor);
+    // A failure past the check comes back as `broken`, with what was done,
+    // which the caller accounts before it throws.
+    const [
+      untombstoned,
+      recreated,
+      valueChanges,
+      liveDiff,
+      pendingGCPairs,
+      broken,
+    ] = this.rgaTreeSplit.restore(spans, executedAt, fallbackAnchor);
     return [
       untombstoned,
       recreated,
       this.toTextChanges(valueChanges),
       liveDiff,
       pendingGCPairs,
+      broken,
     ];
   }
 

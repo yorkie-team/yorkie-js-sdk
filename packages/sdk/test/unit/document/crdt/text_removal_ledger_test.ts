@@ -18,7 +18,7 @@
 // rga_tree_split_test.go, text_restore_test.go and edit_reconcile_test.go
 // (yorkie-team/yorkie#2310).
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { Document } from '@yorkie-js/sdk/src/document/document';
 import { Text } from '@yorkie-js/sdk/src/yorkie';
 import { CRDTRoot } from '@yorkie-js/sdk/src/document/crdt/root';
@@ -251,5 +251,81 @@ describe('EditOperation empty undo', () => {
     const reverse = result.reverseOp as EditOperation;
     expect(reverse).toBeInstanceOf(EditOperation);
     expect(reverse.getFromPos().getRelativeOffset()).toBe(0);
+  });
+});
+
+describe('Text restore failing past its check', () => {
+  // A failure past the check, which only a broken invariant can make, comes
+  // back with what was done, which EditOperation accounts before it throws.
+  it('returns what it did with the error', () => {
+    const text = seededText(a(1));
+    const [, , , , , spans] = deleteRange(text, 2, 6, a(2));
+    const middle = [
+      { ...spans[0], start: 3, end: 5, value: CRDTTextValue.create('34') },
+    ];
+    const spy = vi
+      .spyOn(RGATreeSplit.prototype, 'findIndexesFromRange')
+      .mockImplementation(() => {
+        throw new Error('no index');
+      });
+    try {
+      const result = text.restore(middle, a(3));
+      expect(result[5]).toBeInstanceOf(Error);
+      expect(result[0].length).toBe(1);
+      expect(result[4].length).toBeGreaterThan(0);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(text.toString()).toBe('01346789');
+  });
+});
+
+describe('EditOperation restore refused', () => {
+  // The restore spans are checked before the spans it re-removes are
+  // removed, so a refused identity op changes nothing.
+  it('leaves the text as it was', () => {
+    const doc = new Document<{ t: Text }>('refused-restore');
+    doc.update((root) => {
+      root.t = new Text();
+      root.t.edit(0, 0, '0123456789');
+    });
+    const root = (doc as unknown as { root: CRDTRoot }).root;
+    const text = doc.getRootObject().get('t') as unknown as CRDTText;
+    const head = text.getRGATreeSplit().getHead();
+    const inserted = head.getNext()!.getID().getCreatedAt();
+    const at = RGATreeSplitPos.of(head.getID(), 0);
+    const undo = EditOperation.create(
+      text.getCreatedAt(),
+      at,
+      at,
+      '',
+      new Map(),
+      TimeTicket.of(100n, 0, actorA),
+      false,
+      [
+        {
+          createdAt: inserted,
+          start: 0,
+          end: 2,
+          value: CRDTTextValue.create('x'),
+        },
+      ],
+      'restore',
+      [
+        {
+          createdAt: inserted,
+          start: 4,
+          end: 6,
+          value: CRDTTextValue.create('45'),
+        },
+      ],
+    );
+    const before = root.getDocSize();
+
+    expect(() => undo.execute(root, OpSource.Remote)).toThrow(
+      'invalid restore span value',
+    );
+    expect(text.toString()).toBe('0123456789');
+    expect(root.getDocSize()).toEqual(before);
   });
 });

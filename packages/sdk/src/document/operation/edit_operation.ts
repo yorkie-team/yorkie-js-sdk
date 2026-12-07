@@ -180,55 +180,72 @@ export class EditOperation extends Operation {
           ? text.getRGATreeSplit().refreshSpans(toRetombstone)
           : undefined;
 
+      // Refused before the re-removal, so a restore that cannot be done
+      // leaves the text as it was.
+      if (toRestore.length) {
+        const refused = text.validateRestore(toRestore);
+        if (refused) {
+          throw refused;
+        }
+      }
+
       // 1. Remove the content the reversed edit inserted (by identity). The
       // reverse names only the pieces the removal was recorded on: naming it
       // on a piece someone else removed would cancel a removal that piece
       // never had, and a replica that purged the piece could not tell.
       let recorded: Array<RestoreSpan<CRDTTextValue>> | undefined;
-      if (toRetombstone.length) {
-        const [pairs, changes, diff, spans] = text.retombstone(
-          refreshed ?? toRetombstone,
-          this.getExecutedAt(),
-          versionVector,
-        );
-        recorded = spans;
-        addDataSizes(totalDiff, diff);
-        for (const pair of pairs) {
-          root.registerGCPair(pair);
+      // What ran is accounted for even if something throws.
+      try {
+        if (toRetombstone.length) {
+          const [pairs, changes, diff, spans] = text.retombstone(
+            refreshed ?? toRetombstone,
+            this.getExecutedAt(),
+            versionVector,
+          );
+          recorded = spans;
+          addDataSizes(totalDiff, diff);
+          for (const pair of pairs) {
+            root.registerGCPair(pair);
+          }
+          for (const c of changes) {
+            opInfos.push(toOpInfo(c));
+          }
         }
-        for (const c of changes) {
-          opInfos.push(toOpInfo(c));
+
+        // 2. Revive the content the reversed edit removed (by identity).
+        if (toRestore.length) {
+          const [untombstoned, , changes, liveDiff, pendingGCPairs, broken] =
+            text.restore(toRestore, this.getExecutedAt(), this.fromPos);
+          if (text.hasCancelledRemovals()) {
+            root.registerLedgerHolder(text);
+          }
+          // Register first: a `pendingGCPairs` entry whose child ended up in
+          // `untombstoned` was never registered under its own id (it was born
+          // by splitting a larger tombstone), so the unregister loop below can
+          // only walk its size from gc back to live if it's registered here
+          // first.
+          for (const pair of pendingGCPairs) {
+            root.registerGCPair(pair);
+          }
+          for (const node of untombstoned) {
+            root.unregisterGCPair({
+              parent: text.getRGATreeSplit(),
+              child: node,
+            });
+          }
+          addDataSizes(totalDiff, liveDiff);
+          if (broken) {
+            // accounted below, as far as the restore went
+            throw broken;
+          }
+          for (const c of changes) {
+            opInfos.push(toOpInfo(c));
+          }
         }
+      } finally {
+        root.acc(totalDiff);
       }
 
-      // 2. Revive the content the reversed edit removed (by identity).
-      if (toRestore.length) {
-        const [untombstoned, , changes, liveDiff, pendingGCPairs] =
-          text.restore(toRestore, this.getExecutedAt(), this.fromPos);
-        if (text.hasCancelledRemovals()) {
-          root.registerLedgerHolder(text);
-        }
-        // Register first: a `pendingGCPairs` entry whose child ended up in
-        // `untombstoned` was never registered under its own id (it was born
-        // by splitting a larger tombstone), so the unregister loop below can
-        // only walk its size from gc back to live if it's registered here
-        // first.
-        for (const pair of pendingGCPairs) {
-          root.registerGCPair(pair);
-        }
-        for (const node of untombstoned) {
-          root.unregisterGCPair({
-            parent: text.getRGATreeSplit(),
-            child: node,
-          });
-        }
-        addDataSizes(totalDiff, liveDiff);
-        for (const c of changes) {
-          opInfos.push(toOpInfo(c));
-        }
-      }
-
-      root.acc(totalDiff);
       return {
         opInfos,
         // Reverse keeps the same span sets and flips the direction.

@@ -21,7 +21,16 @@
 
 import { createHash } from 'crypto';
 import { Document, Indexable } from '@yorkie-js/sdk/src/document/document';
-import { Tree } from '@yorkie-js/sdk/src/yorkie';
+import { FlatTree, Tree } from '@yorkie-js/sdk/src/yorkie';
+import {
+  CRDTFlatTree,
+  FlatMarker,
+} from '@yorkie-js/sdk/src/document/crdt/flat_tree';
+import {
+  EvNode,
+  flatTreeOf,
+} from '@yorkie-js/sdk/src/document/crdt/flat_events';
+import type { FlatTreeRule } from '@yorkie-js/sdk/src/document/crdt/flat_rules';
 import {
   CRDTTree,
   CRDTTreeNode,
@@ -29,6 +38,8 @@ import {
   TreeNode,
 } from '@yorkie-js/sdk/src/document/crdt/tree';
 import { converter } from '@yorkie-js/sdk/src/api/converter';
+import { NearDos, nearStep } from './near';
+import { pickStep } from './pick';
 import { Change } from '@yorkie-js/sdk/src/document/change/change';
 import { ChangePack } from '@yorkie-js/sdk/src/document/change/change_pack';
 import { Checkpoint } from '@yorkie-js/sdk/src/document/change/checkpoint';
@@ -37,7 +48,62 @@ import {
   VersionVector,
 } from '@yorkie-js/sdk/src/document/time/version_vector';
 
-export type GenKind = 'ins' | 'split' | 'del' | 'merge' | 'style';
+export type GenKind = 'ins' | 'split' | 'del' | 'merge' | 'style' | SpanGenKind;
+
+/**
+ * `SpanGenKind` is a generator kind of the span families (Go's
+ * generator_span.go). It resolves on the text slots of spans,
+ * `<doc><p><span>…</span>…</p>…</doc>`, so a script that carries one starts
+ * from a tree init.
+ */
+export type SpanGenKind = 'sins' | 'ssplit' | 'senter' | 'senter11' | 'sdel';
+
+/**
+ * `RunEngine` is the tree a run builds: a Tree, or a FlatTree (Tree v3)
+ * with the given rules as its view schema (none: no schema). It mirrors
+ * the Go runner's flatEngine and flatRules.
+ */
+export type RunEngine = { flat: boolean; rules?: Array<FlatTreeRule> };
+
+let runEngine: RunEngine = { flat: false };
+
+/**
+ * `setRunEngine` sets the tree the following runs build (the tree space's
+ * SPACE_ENGINE=flat).
+ */
+export function setRunEngine(engine: RunEngine): void {
+  runEngine = engine;
+}
+
+/**
+ * `RunOptions` tune a run beyond the script, as the Go runner's Options.
+ * `snapEveryExchange` replaces every replica that holds no unexchanged
+ * change by its rebuild from its own snapshot after every exchange, pull
+ * and sync, so the rest of the script runs on documents loaded from
+ * snapshots.
+ */
+export type RunOptions = { snapEveryExchange?: boolean };
+
+/**
+ * `FlatEventHook` sees the FlatTree view, as a plain tree, before and after
+ * every remote pack and every undo or redo: what a binding would be told.
+ * `kind` is 'remote', 'undo' or 'redo'.
+ */
+export type FlatEventHook = (
+  kind: string,
+  before: EvNode,
+  after: EvNode,
+) => void;
+
+let flatEventHook: FlatEventHook | undefined;
+
+/**
+ * `setFlatEventHook` sets the hook every following replay calls (undefined:
+ * none), as the Go runner's flatEventHook.
+ */
+export function setFlatEventHook(hook: FlatEventHook | undefined): void {
+  flatEventHook = hook;
+}
 
 /**
  * `ScriptNode` is a tree node of a script: a text node or an element.
@@ -82,6 +148,17 @@ export type Step =
   | { r: number; op: 'undo' | 'redo' | 'pull' | 'sync' | 'snapshot' }
   | { op: 'exchange'; orders?: Array<Array<number>> }
   | { op: 'expect'; xml: Array<string>; label?: string }
+  // edits next to a marker found in the replica's view (Go's near.go)
+  | {
+      r: number;
+      op: 'near';
+      find: string;
+      do: string;
+      text?: string;
+      attrs?: Record<string, string>;
+    }
+  // one edit the view offers, taken by the seed (Go's pick.go)
+  | { r: number; op: 'pick'; seed: number }
   | {
       r: number;
       op: 'gen';
@@ -147,9 +224,11 @@ const OpFields: Record<string, Record<string, boolean>> = {
   snapshot: {},
   expect: { xml: true, label: false },
   gen: { k: true, f: true, g: true, h: true, v: true },
+  near: { find: true, do: true, text: false, attrs: false },
+  pick: { seed: true },
 };
 // The ops and fields format v1 does not have.
-const V2Ops = new Set(['update', 'exchange', 'expect']);
+const V2Ops = new Set(['update', 'exchange', 'expect', 'near', 'pick']);
 const V2Fields = new Set(['contents']);
 // Ops that take no `r`, and the ops an `update` may hold.
 const Replicaless = new Set(['exchange', 'expect']);
@@ -160,7 +239,15 @@ const DeliveryOps: Record<string, string> = {
   sync: 'log',
   exchange: 'exchange',
 };
-const GenKinds = new Set(['ins', 'split', 'del', 'merge', 'style']);
+const SpanGenKinds = new Set(['sins', 'ssplit', 'senter', 'senter11', 'sdel']);
+const GenKinds = new Set([
+  'ins',
+  'split',
+  'del',
+  'merge',
+  'style',
+  ...SpanGenKinds,
+]);
 const SDKs = new Set(['go', 'js']);
 
 /**
@@ -280,8 +367,13 @@ function checkStep(st: unknown, s: Script, nested = false): string | undefined {
   if (hasOwn(DeliveryOps, op) && DeliveryOps[op] !== s.delivery) {
     return `op "${op}" is not valid with delivery "${s.delivery}"`;
   }
-  if (op === 'gen' && isObject(s.init)) {
-    return `op "${op}" needs a string init`;
+  if (op === 'gen') {
+    const span = SpanGenKinds.has(st.k as string);
+    if (span && !isObject(s.init)) {
+      return `gen kind "${st.k}" needs a tree init`;
+    } else if (!span && isObject(s.init)) {
+      return `op "${op}" needs a string init`;
+    }
   }
   const allowed = OpFields[op];
   for (const k of Object.keys(st)) {
@@ -336,6 +428,31 @@ function checkStep(st: unknown, s: Script, nested = false): string | undefined {
     }
     for (let j = 0; j < xml.length; j++) {
       if (typeof xml[j] !== 'string') return `xml[${j}] is not a string`;
+    }
+  }
+  if (op === 'near') {
+    if (typeof st.do !== 'string' || !NearDos.has(st.do)) {
+      return `unknown near action "${st.do}"`;
+    }
+    if (typeof st.find !== 'string' || [...st.find].length !== 1) {
+      return 'find must be one rune';
+    }
+    if (hasOwn(st, 'attrs')) {
+      const attrs = st.attrs;
+      if (!isObject(attrs)) return 'attrs is not an object';
+      for (const k of Object.keys(attrs)) {
+        if (typeof attrs[k] !== 'string') return `attrs.${k} is not a string`;
+      }
+    }
+  }
+  if (op === 'pick') {
+    const seed = st.seed;
+    if (
+      !Number.isInteger(seed) ||
+      (seed as number) < 0 ||
+      (seed as number) > 0xffffffff
+    ) {
+      return `seed ${seed} is not a uint32`;
     }
   }
   if (op === 'style') {
@@ -478,7 +595,7 @@ function toTreeNode(n: ScriptNode): TreeNode {
 /**
  * `treeOp` runs one edit, style or removeStyle op on the tree.
  */
-function treeOp(t: Tree, op: TreeOp) {
+function treeOp(t: Tree | FlatTree, op: TreeOp) {
   if (op.op === 'edit') {
     if (op.contents) {
       t.editBulk(op.from, op.to, op.contents.map(toTreeNode), op.split ?? 0);
@@ -530,7 +647,7 @@ function describeEdit(
   return `edit(${from},${to})`;
 }
 
-type TestDoc = Document<{ t: Tree }>;
+type TestDoc = Document<{ t: Tree | FlatTree }>;
 export type Mode = 'off' | 'minvv';
 type Entry = { author: number; changes?: Array<Change<Indexable>> };
 
@@ -577,6 +694,10 @@ function minVV(rows: Array<VersionVector>): VersionVector {
  * node ids built from their fields.
  */
 export function shapeOf(doc: TestDoc): string {
+  const elem = doc.getRootObject().get('t');
+  if (elem instanceof CRDTFlatTree) {
+    return flatShapeOf(elem);
+  }
   const walk = (node: CRDTTreeNode): string => {
     const createdAt = node.id.getCreatedAt();
     const id = `${createdAt.getLamport()}:${createdAt.getActorID()}:${node.id.getOffset()}`;
@@ -585,6 +706,41 @@ export function shapeOf(doc: TestDoc): string {
     return `${node.type}#${id}${x}[${node.allChildren.map(walk).join(',')}]`;
   };
   return walk((doc.getRootObject().get('t') as unknown as CRDTTree).getRoot());
+}
+
+/**
+ * `flatShapeOf` is the shape of a FlatTree: its live tokens, with the
+ * attributes of a marker in key order (their order is not state).
+ */
+function flatShapeOf(tree: CRDTFlatTree): string {
+  const out: Array<string> = [];
+  for (const node of tree.getRGA()) {
+    const value = node.getValue();
+    if (!value || node.isRemoved()) continue;
+    for (const t of value.tokens) {
+      if (t instanceof FlatMarker) {
+        const attrs = t.attrs
+          .filter((a) => !a.removed)
+          .map((a) => `${a.key}=${a.value}`)
+          .sort();
+        out.push(`<${t.type}:${t.getLevel()}{${attrs.join(',')}}${t.colKey}>`);
+      } else if (typeof t === 'string') {
+        out.push(t);
+      }
+    }
+  }
+  return out.join('');
+}
+
+/**
+ * `flatSnap` is the FlatTree view of `doc`'s tree as a plain tree, copied so
+ * later edits cannot reach it (undefined: no hook, or not a FlatTree).
+ */
+function flatSnap(doc: TestDoc): EvNode | undefined {
+  if (!flatEventHook) return;
+  const elem = doc.getRootObject().get('t');
+  if (!(elem instanceof CRDTFlatTree)) return;
+  return JSON.parse(JSON.stringify(flatTreeOf(elem.view()))) as EvNode;
 }
 
 /**
@@ -670,9 +826,48 @@ export class Replay {
   constructor(
     private script: Script,
     private mode: Mode,
+    private opts: RunOptions = {},
   ) {
     this.cursor = new Array(script.replicas).fill(0);
     this.clientSeq = new Array(script.replicas).fill(0);
+  }
+
+  /**
+   * `apply` hands a pack to replica r and shows the hook the views before
+   * and after it, as the Go runner's apply.
+   */
+  apply(r: number, pack: ChangePack<Indexable>) {
+    const before = flatSnap(this.docs[r]);
+    this.docs[r].applyChangePack(pack);
+    if (flatEventHook && before) {
+      flatEventHook('remote', before, flatSnap(this.docs[r])!);
+    }
+  }
+
+  /**
+   * `history` runs an undo or redo on `doc` and shows the hook the views
+   * before and after it.
+   */
+  history(doc: TestDoc, op: 'undo' | 'redo') {
+    const before = flatSnap(doc);
+    if (op === 'undo') doc.history.undo();
+    else doc.history.redo();
+    if (flatEventHook && before) {
+      flatEventHook(op, before, flatSnap(doc)!);
+    }
+  }
+
+  /**
+   * `snapAll` is snapEveryExchange: it rebuilds every replica with nothing
+   * left to exchange from its own snapshot.
+   */
+  snapAll() {
+    if (!this.opts.snapEveryExchange) return;
+    for (let r = 0; r < this.docs.length; r++) {
+      if (!this.docs[r].hasLocalChanges()) {
+        this.docs[r] = rebuild(this.docs[r], actorOf(r), this.clientSeq[r]);
+      }
+    }
   }
 
   /**
@@ -717,7 +912,8 @@ export class Replay {
       : 0;
     this.clientSeq[r] = lastSeq;
     this.storeRow(r);
-    doc.applyChangePack(
+    this.apply(
+      r,
       hop(
         ChangePack.create(
           DocKey,
@@ -746,7 +942,8 @@ export class Replay {
     const idx = this.cursor[r]++;
     const e = this.log[idx];
     if (e.changes) {
-      this.docs[r].applyChangePack(
+      this.apply(
+        r,
         hop(
           ChangePack.create(
             DocKey,
@@ -832,7 +1029,8 @@ export class Replay {
       for (const j of order) {
         const changes = packs[j];
         if (!changes) continue;
-        this.docs[i].applyChangePack(
+        this.apply(
+          i,
           hop(
             ChangePack.create(
               DocKey,
@@ -850,7 +1048,8 @@ export class Replay {
     packs.forEach((changes, i) => {
       if (!changes) return;
       this.clientSeq[i] = changes[changes.length - 1].getID().getClientSeq();
-      this.docs[i].applyChangePack(
+      this.apply(
+        i,
         hop(
           ChangePack.create(
             DocKey,
@@ -865,8 +1064,9 @@ export class Replay {
     if (this.mode === 'minvv') {
       for (let i = 0; i < n; i++) this.storeRow(i);
       const vv = minVV(this.rows);
-      for (const doc of this.docs) {
-        doc.applyChangePack(
+      for (let i = 0; i < n; i++) {
+        this.apply(
+          i,
           hop(ChangePack.create(DocKey, Checkpoint.of(0n, 0), false, [], vv)),
         );
       }
@@ -899,6 +1099,7 @@ export class Replay {
   step(s: Step) {
     if (s.op === 'exchange') {
       this.lines.push(this.exchange(s.orders));
+      this.snapAll();
       return;
     }
     if (s.op === 'expect') {
@@ -924,25 +1125,41 @@ export class Replay {
         });
       case 'undo':
         return this.local(s.r, (doc) => {
-          doc.history.undo();
+          this.history(doc, 'undo');
           return 'undo';
         });
       case 'redo':
         return this.local(s.r, (doc) => {
-          doc.history.redo();
+          this.history(doc, 'redo');
           return 'redo';
         });
       case 'gen':
         return this.local(s.r, (doc) => resolveGen(doc, s));
+      case 'near':
+        return this.local(s.r, (doc) => {
+          const op = nearStep(xmlOf(doc), s);
+          if (!op) return '';
+          doc.update((root) => treeOp(root.t, op));
+          return `near(${s.find}).${describeOp(op)}`;
+        });
+      case 'pick':
+        return this.local(s.r, (doc) => {
+          const op = pickStep(xmlOf(doc), s);
+          if (!op) return '';
+          doc.update((root) => treeOp(root.t, op));
+          return `pick(${s.seed}).${describeOp(op)}`;
+        });
       case 'pull': {
         const idx = this.pull(s.r);
         this.lines.push(idx < 0 ? `pull ${d} -` : `pull ${d} <- #${idx}`);
+        this.snapAll();
         return;
       }
       case 'sync':
         for (let idx = this.pull(s.r); idx >= 0; idx = this.pull(s.r)) {
           this.lines.push(`pull ${d} <- #${idx}`);
         }
+        this.snapAll();
         return;
       case 'snapshot': {
         // The rebuild would drop changes not yet exchanged.
@@ -990,7 +1207,9 @@ export class Replay {
     const rootNode = toTreeNode(node) as ElementNode;
     rootNode.children = rootNode.children ?? [];
     this.docs[0].update((root) => {
-      root.t = new Tree(rootNode);
+      root.t = runEngine.flat
+        ? new FlatTree(rootNode, { rules: runEngine.rules })
+        : new Tree(rootNode);
     });
     const initChanges = hop(this.docs[0].createChangePack()).getChanges();
     const ack = (seq: number, changes: Array<Change<Indexable>>) =>
@@ -1006,9 +1225,9 @@ export class Replay {
     this.clientSeq[0] = initChanges[initChanges.length - 1]
       .getID()
       .getClientSeq();
-    this.docs[0].applyChangePack(ack(this.clientSeq[0], []));
+    this.apply(0, ack(this.clientSeq[0], []));
     for (let i = 1; i < n; i++) {
-      this.docs[i].applyChangePack(ack(0, initChanges));
+      this.apply(i, ack(0, initChanges));
     }
     // The init change is not an edit of the script: an undo must not reach
     // it, or it would remove the tree.
@@ -1027,8 +1246,9 @@ export class Replay {
     for (let r = 0; r < n; r++) while (this.pull(r) >= 0);
     if (this.mode === 'minvv') {
       const vv = minVV(this.rows);
-      for (const doc of this.docs) {
-        doc.applyChangePack(
+      for (let i = 0; i < n; i++) {
+        this.apply(
+          i,
           hop(ChangePack.create(DocKey, Checkpoint.of(0n, 0), false, [], vv)),
         );
       }
@@ -1041,6 +1261,7 @@ export class Replay {
  * returns its description, or '' when there is no candidate.
  */
 function resolveGen(doc: TestDoc, s: Extract<Step, { op: 'gen' }>): string {
+  if (SpanGenKinds.has(s.k)) return resolveSpanGen(doc, s);
   const ps = paras(doc);
   if (s.k === 'ins' || s.k === 'split') {
     const slots: Array<number> = [];
@@ -1093,6 +1314,75 @@ function resolveGen(doc: TestDoc, s: Extract<Step, { op: 'gen' }>): string {
 }
 
 /**
+ * `spanSlots` lists every text slot of every live span of `doc` in document
+ * order, as `[index, offset in the span's text, length of that text]`, the
+ * Go runner's spanSlots. A span's text is the concatenation of its text
+ * children; lengths are UTF-16 code units.
+ */
+function spanSlots(doc: TestDoc): Array<[number, number, number]> {
+  type Node = { type: string; value?: string; children?: Array<Node> };
+  const root = JSON.parse(doc.getRoot().t.toJSON()) as Node;
+  const out: Array<[number, number, number]> = [];
+  let idx = 0;
+  for (const p of root.children ?? []) {
+    idx++; // <p>
+    for (const sp of p.children ?? []) {
+      if (sp.type === 'text') {
+        idx += sp.value!.length;
+        continue;
+      }
+      idx++; // <span>
+      let size = 0;
+      for (const c of sp.children ?? []) {
+        if (c.type === 'text') size += c.value!.length;
+      }
+      for (let k = 0; k <= size; k++) out.push([idx + k, k, size]);
+      idx += size + 1; // text, </span>
+    }
+    idx++; // </p>
+  }
+  return out;
+}
+
+/**
+ * `resolveSpanGen` resolves a span generator event on `doc` as the Go
+ * runner's genSpan does: `sins` inserts text, `ssplit` splits the span,
+ * `senter` splits the span and its paragraph in one edit (level 2),
+ * `senter11` does the same in two edits of one update (the span, then the
+ * paragraph between the two halves), `sdel` deletes inside the span. It
+ * returns '' when there is no candidate.
+ */
+function resolveSpanGen(doc: TestDoc, s: Extract<Step, { op: 'gen' }>): string {
+  const slots = spanSlots(doc);
+  if (!slots.length) return '';
+  const [idx, inner, size] = slots[Math.floor(s.f * slots.length)];
+  switch (s.k) {
+    case 'sins':
+      doc.update((r) => r.t.edit(idx, idx, { type: 'text', value: s.v }));
+      return describeEdit(idx, idx, s.v);
+    case 'ssplit':
+      doc.update((r) => r.t.edit(idx, idx, undefined, 1));
+      return describeEdit(idx, idx, '', 1);
+    case 'senter':
+      doc.update((r) => r.t.edit(idx, idx, undefined, 2));
+      return describeEdit(idx, idx, '', 2);
+    case 'senter11':
+      doc.update((r) => {
+        r.t.edit(idx, idx, undefined, 1);
+        r.t.edit(idx + 1, idx + 1, undefined, 1);
+      });
+      return `update[${describeEdit(idx, idx, '', 1)};${describeEdit(idx + 1, idx + 1, '', 1)}]`;
+    case 'sdel': {
+      if (inner >= size) return '';
+      const len = 1 + Math.floor(s.g * Math.min(2, size - inner));
+      doc.update((r) => r.t.edit(idx, idx + len));
+      return describeEdit(idx, idx + len);
+    }
+  }
+  throw new Error(`unknown span gen kind: ${s.k}`);
+}
+
+/**
  * `digest16` is the first 16 hex digits of the sha256 of `s`.
  */
 function digest16(s: string): string {
@@ -1119,8 +1409,9 @@ export function errMessage(e: unknown): string {
 export function replay(
   script: Script,
   mode: Mode,
+  opts: RunOptions = {},
 ): [Replay, string | undefined] {
-  const rn = new Replay(script, mode);
+  const rn = new Replay(script, mode, opts);
   try {
     rn.run();
   } catch (e) {
@@ -1131,15 +1422,16 @@ export function replay(
 
 /**
  * `runScript` replays the script in `off` and `minvv` modes, checks I1-I4
- * and E, and returns the record.
+ * and E, and returns the record. As the Go runner's RunWith, the options
+ * apply to the `minvv` replay only.
  */
-export function runScript(script: Script): RunRecord {
+export function runScript(script: Script, opts: RunOptions = {}): RunRecord {
   const [off, offErr] = replay(script, 'off');
 
   // If `off` mode throws, `minvv` mode is not run.
   const [on, onErr] = offErr
     ? [new Replay(script, 'minvv'), undefined]
-    : replay(script, 'minvv');
+    : replay(script, 'minvv', opts);
 
   const I2 = !offErr && !onErr;
   let I1 = false;

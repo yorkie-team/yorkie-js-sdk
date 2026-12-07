@@ -28,7 +28,12 @@ import {
   VersionVector,
   ticketKnown,
 } from '@yorkie-js/sdk/src/document/time/version_vector';
-import { GCChild, GCPair, GCParent } from '@yorkie-js/sdk/src/document/crdt/gc';
+import {
+  GCChild,
+  GCPair,
+  GCParent,
+  PurgeResult,
+} from '@yorkie-js/sdk/src/document/crdt/gc';
 import { Code, YorkieError } from '@yorkie-js/sdk/src/util/error';
 import {
   DataSize,
@@ -41,6 +46,33 @@ export interface ValueChange<T> {
   from: number;
   to: number;
   value?: T;
+}
+
+/**
+ * `GhostableValue` is a value that a ghost purge can strip of its immutable
+ * content, and that a restore can refill.
+ */
+export interface GhostableValue {
+  toGhost(): void;
+  /**
+   * `fits` tells whether a restore span value starting `offset` tokens
+   * before the value has, at every token of the value it covers, a token of
+   * the same kind, which no GC changes; `refill` puts back the ghost
+   * characters from one that fits, and throws when one is missing.
+   */
+  fits(from: unknown, offset: number): boolean;
+  refill(from: unknown, offset: number): void;
+  /**
+   * `isGhost` tells whether a ghost purge has stripped this value. A ghost is
+   * not garbage any more: what it keeps stays until an undo revives it.
+   */
+  isGhost(): boolean;
+  /**
+   * `canAbsorb` tells whether `next`, the ghost right after this one, can
+   * join it; `absorb` appends it.
+   */
+  canAbsorb(next: unknown): boolean;
+  absorb(next: unknown): void;
 }
 
 export interface RGATreeSplitValue {
@@ -58,6 +90,22 @@ export interface RGATreeSplitValue {
    * reason.
    */
   truncate(offset: number): void;
+
+  /**
+   * `splitOff`, for a value that has it, keeps [0, offset) IN PLACE (see
+   * `truncate`) and returns [offset, length) without copying what the tokens
+   * hold: each part keeps only its own, so nothing is shared. A split uses it
+   * instead of `substring` and `truncate`.
+   */
+  splitOff?(offset: number): RGATreeSplitValue;
+
+  /**
+   * `isSizeAdditive`, when it returns true, tells that the value's data size
+   * is the sum of its parts' sizes, so a split moves data and makes none:
+   * `splitNode` then books the new node's own metadata without measuring the
+   * parts, which for a long value would cost as much as the value is long.
+   */
+  isSizeAdditive?(): boolean;
 
   getDataSize(): DataSize;
 
@@ -527,6 +575,39 @@ export class RGATreeSplitNode<T extends RGATreeSplitValue>
     return node;
   }
 
+  /**
+   * `canJoinLedger` tells whether this ghost's ledger and `other`'s can be
+   * one: each was removed by a single deletion of the same actor, with no
+   * cancel. A purged removal is known to every replica, so no change can tell
+   * one such deletion from another; what an undo needs is whose it is
+   * (`uncancelledRemovalBy`).
+   */
+  public canJoinLedger(other: RGATreeSplitNode<T>): boolean {
+    const mine = this.removals();
+    const theirs = other.removals();
+    return (
+      !this.cancels?.length &&
+      !other.cancels?.length &&
+      mine.length === 1 &&
+      theirs.length === 1 &&
+      mine[0].getActorID() === theirs[0].getActorID()
+    );
+  }
+
+  /**
+   * `joinLedger` makes this ledger the one of both (see `canJoinLedger`):
+   * the later of the two deletions.
+   */
+  public joinLedger(other: RGATreeSplitNode<T>): void {
+    const mine = this.removals()[0];
+    const theirs = other.removals()[0];
+    this.ledgered = false;
+    this.dels = undefined;
+    this.cancels = undefined;
+    this.index = undefined;
+    this.removedAt = theirs.after(mine) ? theirs : mine;
+  }
+
   private copyLedger(other: RGATreeSplitNode<T>): void {
     this.ledgered = other.ledgered;
     this.dels = other.dels?.slice();
@@ -978,6 +1059,9 @@ export class RGATreeSplitNode<T extends RGATreeSplitValue>
   }
 
   private splitValue(offset: number): T {
+    if (this.value.splitOff) {
+      return this.value.splitOff(offset) as T;
+    }
     // Take the right part first -- `substring` deep-copies the attributes --
     // then shorten this value IN PLACE rather than replacing it, so the GC
     // pairs registered against it keep pointing at a live object.
@@ -1052,6 +1136,23 @@ export class RGATreeSplit<T extends RGATreeSplitValue> implements GCParent {
       this.scanCancelled();
     }
     return this.cancelled!.size > 0;
+  }
+
+  // `ghostPurge` makes purge keep the node in place as a ghost -- its
+  // identity, place, removal ledger and mutable parts stay, only the
+  // immutable content goes (see `GhostableValue`). An undo that comes after
+  // GC then revives it exactly where an unpurged replica has its tombstone,
+  // and a position anchored on it still resolves, so GC timing cannot change
+  // any outcome. Off by default: Text purges by unlinking, and its values are
+  // not ghostable.
+  private ghostPurge = false;
+
+  /**
+   * `setGhostPurge` turns ghost purging on or off (see `ghostPurge`). It
+   * takes effect only for values that implement `GhostableValue`.
+   */
+  public setGhostPurge(on: boolean): void {
+    this.ghostPurge = on;
   }
 
   /**
@@ -1194,6 +1295,70 @@ export class RGATreeSplit<T extends RGATreeSplitValue> implements GCParent {
   }
 
   /**
+   * `validateRestore` checks that `restore` can revive every span: the value
+   * of a span holds as many tokens as the span, and of the kinds of the
+   * tokens it names (see `GhostableValue.fits`), so it gives a character for
+   * every ghost character it covers. The kinds are checked on every piece,
+   * live, removed or a ghost: a piece is a ghost on one replica and a
+   * tombstone on another, and the answer has to be the same on both. Where
+   * purged pieces stay as ghosts no piece is ever unlinked, so a span must
+   * name only what pieces cover: what none covers was never there, and
+   * `restore` would make it up from the span. It returns the refusal, if
+   * any.
+   */
+  public validateRestore(
+    spans: Array<RestoreSpan<T>>,
+  ): YorkieError | undefined {
+    for (const span of spans) {
+      if (
+        span.start < 0 ||
+        span.end < span.start ||
+        span.value.length !== span.end - span.start
+      ) {
+        return new YorkieError(
+          Code.ErrInvalidArgument,
+          `invalid restore span value: [${span.start}, ${span.end}) holds ${span.value.length} tokens`,
+        );
+      }
+      // Text, whose values have no kinds and whose purged pieces are
+      // unlinked, has nothing more to check.
+      const ghostable =
+        typeof (span.value as unknown as Partial<GhostableValue>).fits ===
+        'function';
+      if (!ghostable && !this.ghostPurge) {
+        continue;
+      }
+      let cursor = span.start;
+      for (const piece of this.findPiecesOverlapping(
+        span.createdAt,
+        span.start,
+        span.end,
+      )) {
+        const offset = piece.getID().getOffset();
+        if (this.ghostPurge && offset > cursor) {
+          break;
+        }
+        const g = piece.getValue() as unknown as
+          | Partial<GhostableValue>
+          | undefined;
+        if (g?.fits && !g.fits(span.value, offset - span.start)) {
+          return new YorkieError(
+            Code.ErrInvalidArgument,
+            `invalid restore span value: [${span.start}, ${span.end}) differs in kind from what it names`,
+          );
+        }
+        cursor = Math.max(cursor, offset + piece.getContentLength());
+      }
+      if (this.ghostPurge && cursor < span.end) {
+        return new YorkieError(
+          Code.ErrInvalidArgument,
+          `invalid restore span value: [${span.start}, ${span.end}) names a range no piece covers`,
+        );
+      }
+    }
+  }
+
+  /**
    * `restore` re-establishes the characters described by `spans` under
    * their ORIGINAL identities. For each span, per overlapping region:
    *   - live piece exists       → skip (idempotent; another undo restored it)
@@ -1203,9 +1368,12 @@ export class RGATreeSplit<T extends RGATreeSplitValue> implements GCParent {
    *   - no piece exists (GC'd)  → recreate a node with the original ID
    *
    * Returns [untombstonedNodes, recreatedNodes, changes, liveDiff,
-   * pendingGCPairs]. `changes` describes the revived content as insertions
-   * (ascending index) so editor bindings and remote sync can be driven
-   * the same way as a normal edit.
+   * pendingGCPairs, broken]. `changes` describes the revived content as
+   * insertions (ascending index) so editor bindings and remote sync can be
+   * driven the same way as a normal edit. `broken` (`ErrBrokenRestore`) is
+   * set when the restore failed past the check, which only a broken
+   * invariant can make; the rest is then what was done before it, which the
+   * caller still accounts before it throws.
    *
    * The caller must, in order: (1) register every pair in `pendingGCPairs`
    * — fragments `splitNode` buffered while isolating a target range out of
@@ -1231,7 +1399,42 @@ export class RGATreeSplit<T extends RGATreeSplitValue> implements GCParent {
     Array<ValueChange<T>>,
     DataSize,
     Array<GCPair>,
+    YorkieError | undefined,
   ] {
+    // Checked before anything changes, so a span that cannot be restored
+    // leaves the tree as it was.
+    const refused = this.validateRestore(spans);
+    if (refused) {
+      throw refused;
+    }
+    return this.restoreValidated(spans, executedAt, fallbackAnchor);
+  }
+
+  /**
+   * `restoreValidated` is `restore` for spans `validateRestore` has passed,
+   * which it does not check again.
+   */
+  public restoreValidated(
+    spans: Array<RestoreSpan<T>>,
+    executedAt: TimeTicket,
+    fallbackAnchor?: RGATreeSplitPos,
+  ): [
+    Array<RGATreeSplitNode<T>>,
+    Array<RGATreeSplitNode<T>>,
+    Array<ValueChange<T>>,
+    DataSize,
+    Array<GCPair>,
+    YorkieError | undefined,
+  ] {
+    // A failure past the check breaks an invariant: the restore stops there
+    // and returns what it did with the error, for the caller to account.
+    let broken: YorkieError | undefined;
+    const brokenRestore = (reason: string, cause?: unknown) =>
+      new YorkieError(
+        Code.ErrBrokenRestore,
+        `restore failed after its spans were checked: ${reason}`,
+        cause,
+      );
     const untombstoned: Array<RGATreeSplitNode<T>> = [];
     const recreated: Array<RGATreeSplitNode<T>> = [];
     const liveDiff = { data: 0, meta: 0 };
@@ -1243,120 +1446,172 @@ export class RGATreeSplit<T extends RGATreeSplitValue> implements GCParent {
     // fallback anchor — which would rebuild the run reversed. Spans arrive in
     // document order, so this is always the recreated fragment's left neighbour.
     let chainAnchor: RGATreeSplitNode<T> | undefined;
-    for (const span of spans) {
-      const pieces = this.findPiecesOverlapping(
-        span.createdAt,
-        span.start,
-        span.end,
-      );
+    try {
+      spanLoop: for (const span of spans) {
+        const pieces = this.findPiecesOverlapping(
+          span.createdAt,
+          span.start,
+          span.end,
+        );
 
-      let cursor = span.start;
-      let pieceIdx = 0;
-      while (cursor < span.end) {
-        const piece = pieces[pieceIdx];
-        const pieceStart = piece ? piece.getID().getOffset() : Infinity;
-        const pieceEnd = piece
-          ? pieceStart + piece.getContentLength()
-          : Infinity;
+        let cursor = span.start;
+        let pieceIdx = 0;
+        while (cursor < span.end) {
+          const piece = pieces[pieceIdx];
+          const pieceStart = piece ? piece.getID().getOffset() : Infinity;
+          const pieceEnd = piece
+            ? pieceStart + piece.getContentLength()
+            : Infinity;
 
-        if (piece && pieceStart <= cursor) {
-          // Covered by an existing piece.
-          const overlapEnd = Math.min(pieceEnd, span.end);
-          if (piece.isRemoved()) {
-            const [target] = this.isolateRange(piece, cursor, overlapEnd);
-            // An undo reverses its own actor's change, so the removal it
-            // cancels is the one uncancelled removal by that actor: one actor
-            // cannot remove a piece already removed in its view. No other
-            // removal holds it if there is none.
-            let live = false;
-            const d = target.uncancelledRemovalBy(executedAt.getActorID());
-            if (d) {
-              live = target.cancelRemoval(d, executedAt);
-              this.trackCancelled(target);
+          if (piece && pieceStart <= cursor) {
+            // Covered by an existing piece.
+            const overlapEnd = Math.min(pieceEnd, span.end);
+            if (piece.isRemoved()) {
+              const [target] = this.isolateRange(
+                piece,
+                cursor,
+                overlapEnd,
+                liveDiff,
+              );
+              // A ghost is already counted in live (see `purgeToGhost`): its
+              // revival adds only what it gets back.
+              const ghostSize = (
+                target.getValue() as unknown as
+                  | Partial<GhostableValue>
+                  | undefined
+              )?.isGhost?.()
+                ? target.getDataSize()
+                : undefined;
+              // An undo reverses its own actor's change, so the removal it
+              // cancels is the one uncancelled removal by that actor: one actor
+              // cannot remove a piece already removed in its view. No other
+              // removal holds it if there is none.
+              // `validateRestore` has checked that the span refills every
+              // ghost it covers; checked again before the removal is
+              // cancelled, as a live ghost would stay so.
+              const offset = target.getID().getOffset() - span.start;
+              const ghost = ghostSize
+                ? (target.getValue() as unknown as GhostableValue)
+                : undefined;
+              if (ghost && !ghost.fits(span.value, offset)) {
+                broken = brokenRestore(
+                  `a ghost no longer fits span [${span.start}, ${span.end}), which validateRestore passed`,
+                );
+                break spanLoop;
+              }
+              let live = false;
+              const d = target.uncancelledRemovalBy(executedAt.getActorID());
+              if (d) {
+                live = target.cancelRemoval(d, executedAt);
+                this.trackCancelled(target);
+              }
+              if (live) {
+                // Reported as soon as it is live, so its GC pair is released
+                // whatever fails after.
+                untombstoned.push(target);
+                try {
+                  // A ghost gets its content back from the span (content
+                  // never changes, so the span's copy is the content).
+                  ghost?.refill(span.value, offset);
+                } catch (err) {
+                  broken = brokenRestore(`refill: ${err}`, err);
+                } finally {
+                  // A ghost is counted in live already: what it adds is what
+                  // it got back, nothing if the refill failed.
+                  if (ghostSize) {
+                    addDataSizes(liveDiff, target.getDataSize());
+                    subDataSize(liveDiff, ghostSize);
+                  }
+                  // Repair splay weights on the path to root (length 0 → len).
+                  this.treeByIndex.splayNode(target);
+                }
+                if (broken) {
+                  break spanLoop;
+                }
+              }
+              chainAnchor = target;
+            } else {
+              chainAnchor = piece;
             }
-            if (live) {
-              // Repair splay weights on the path to root (length 0 → len).
-              this.treeByIndex.splayNode(target);
-              untombstoned.push(target);
+            cursor = overlapEnd;
+            if (overlapEnd >= pieceEnd) {
+              pieceIdx++;
             }
-            chainAnchor = target;
           } else {
-            chainAnchor = piece;
-          }
-          cursor = overlapEnd;
-          if (overlapEnd >= pieceEnd) {
-            pieceIdx++;
-          }
-        } else {
-          // Gap: recreate [cursor, gapEnd) with its original ID. A purged
-          // piece had a single uncancelled removal, stable on every replica
-          // (see `heldFromPurge`), so this restore can only be cancelling that
-          // one.
-          const gapEnd = Math.min(pieceStart, span.end);
-          const value = span.value.substring(
-            cursor - span.start,
-            gapEnd - span.start,
-          ) as T;
-          const newNode = RGATreeSplitNode.create(
-            RGATreeSplitNodeID.of(span.createdAt, cursor),
-            value,
-          );
-          // The purged removal was known to every replica before the purge,
-          // so every change that can arrive later knows it. A stand-in removal
-          // by the same actor at lamport 0, which every such change's vector
-          // covers, keeps that answer for `isRemovedInView`, with this cancel.
-          // The pair is dropped once the cancel is known everywhere
-          // (`pruneStable`); until then snapshots carry it, as Go records the
-          // same.
-          const stable = TimeTicket.of(0n, 0, executedAt.getActorID());
-          newNode.recordRemoval(stable);
-          newNode.cancelRemoval(stable, executedAt);
-          this.trackCancelled(newNode);
-          // `substring` deep-copied the span's attributes, tombstones
-          // included, exactly as a split does. Book them here for the same
-          // reason `splitNode` does -- see `bookCopiedAttrTombstones`. The
-          // buffer is drained below into this call's returned pairs.
-          this.bookCopiedAttrTombstones(value);
-          addDataSizes(liveDiff, newNode.getDataSize());
-          const prev = this.findRestoreAnchor(
-            span.createdAt,
-            cursor,
-            gapEnd,
-            executedAt,
-            fallbackAnchor,
-            chainAnchor,
-          );
-          this.insertAfter(prev, newNode);
-          // `insertAfter` only maintains the physical prev/next chain. Relink
-          // the separate insertion chain (`insPrev`/`insNext`) too, the same
-          // way `splitNode` does, so a recreated interior fragment is not
-          // skipped by the surviving same-insertion neighbours. Otherwise a
-          // later edit whose boundary lands on this fragment resolves through
-          // a stale insertion pointer in `findFloorNodePreferToLeft` and
-          // miscomputes its offset (yorkie-team/yorkie-js-sdk#1327).
-          //
-          // The neighbours are the nearest surviving pieces, not just the
-          // ones covering the adjacent offsets: with the piece before the gap
-          // purged too, the one before that would keep pointing past the new
-          // fragment, and purging it later would hand the piece after the gap
-          // an `insPrev` that skips the fragment.
-          if (cursor > 0) {
-            const prevID = RGATreeSplitNodeID.of(span.createdAt, cursor - 1);
-            const insPrev = this.treeByID.floorEntry(prevID);
-            if (insPrev && insPrev.key.hasSameCreatedAt(prevID)) {
-              newNode.setInsPrev(insPrev.value);
+            // Gap: recreate [cursor, gapEnd) with its original ID. A purged
+            // piece had a single uncancelled removal, stable on every replica
+            // (see `heldFromPurge`), so this restore can only be cancelling that
+            // one.
+            const gapEnd = Math.min(pieceStart, span.end);
+            const value = span.value.substring(
+              cursor - span.start,
+              gapEnd - span.start,
+            ) as T;
+            const newNode = RGATreeSplitNode.create(
+              RGATreeSplitNodeID.of(span.createdAt, cursor),
+              value,
+            );
+            // The purged removal was known to every replica before the purge,
+            // so every change that can arrive later knows it. A stand-in removal
+            // by the same actor at lamport 0, which every such change's vector
+            // covers, keeps that answer for `isRemovedInView`, with this cancel.
+            // The pair is dropped once the cancel is known everywhere
+            // (`pruneStable`); until then snapshots carry it, as Go records the
+            // same.
+            const stable = TimeTicket.of(0n, 0, executedAt.getActorID());
+            newNode.recordRemoval(stable);
+            newNode.cancelRemoval(stable, executedAt);
+            this.trackCancelled(newNode);
+            const prev = this.findRestoreAnchor(
+              span.createdAt,
+              cursor,
+              gapEnd,
+              executedAt,
+              fallbackAnchor,
+              chainAnchor,
+            );
+            this.insertAfter(prev, newNode);
+            // Reported and counted as soon as it is in the tree, whatever
+            // fails after.
+            recreated.push(newNode);
+            addDataSizes(liveDiff, newNode.getDataSize());
+            // `substring` deep-copied the span's attributes, tombstones
+            // included, exactly as a split does. Book them here for the same
+            // reason `splitNode` does -- see `bookCopiedAttrTombstones`. The
+            // buffer is drained below into this call's returned pairs.
+            this.bookCopiedAttrTombstones(value);
+            // `insertAfter` only maintains the physical prev/next chain. Relink
+            // the separate insertion chain (`insPrev`/`insNext`) too, the same
+            // way `splitNode` does, so a recreated interior fragment is not
+            // skipped by the surviving same-insertion neighbours. Otherwise a
+            // later edit whose boundary lands on this fragment resolves through
+            // a stale insertion pointer in `findFloorNodePreferToLeft` and
+            // miscomputes its offset (yorkie-team/yorkie-js-sdk#1327).
+            //
+            // The neighbours are the nearest surviving pieces, not just the
+            // ones covering the adjacent offsets: with the piece before the gap
+            // purged too, the one before that would keep pointing past the new
+            // fragment, and purging it later would hand the piece after the gap
+            // an `insPrev` that skips the fragment.
+            if (cursor > 0) {
+              const prevID = RGATreeSplitNodeID.of(span.createdAt, cursor - 1);
+              const insPrev = this.treeByID.floorEntry(prevID);
+              if (insPrev && insPrev.key.hasSameCreatedAt(prevID)) {
+                newNode.setInsPrev(insPrev.value);
+              }
             }
+            const nextID = RGATreeSplitNodeID.of(span.createdAt, gapEnd);
+            const insNext = this.treeByID.ceilingEntry(nextID);
+            if (insNext && insNext.key.hasSameCreatedAt(nextID)) {
+              newNode.setInsNext(insNext.value);
+            }
+            chainAnchor = newNode;
+            cursor = gapEnd;
           }
-          const nextID = RGATreeSplitNodeID.of(span.createdAt, gapEnd);
-          const insNext = this.treeByID.ceilingEntry(nextID);
-          if (insNext && insNext.key.hasSameCreatedAt(nextID)) {
-            newNode.setInsNext(insNext.value);
-          }
-          recreated.push(newNode);
-          chainAnchor = newNode;
-          cursor = gapEnd;
         }
       }
+    } catch (err) {
+      broken = brokenRestore(`${err}`, err);
     }
 
     const pendingGCPairs = this.drainPendingGCPairs();
@@ -1365,18 +1620,22 @@ export class RGATreeSplit<T extends RGATreeSplitValue> implements GCParent {
     // index. Ascending order keeps the indices valid when applied in
     // sequence (each earlier insertion is already present).
     const changes: Array<ValueChange<T>> = [];
-    for (const node of [...untombstoned, ...recreated]) {
-      const [from] = this.findIndexesFromRange(node.createPosRange());
-      changes.push({
-        actor: executedAt.getActorID(),
-        from,
-        to: from,
-        value: node.getValue(),
-      });
+    try {
+      for (const node of [...untombstoned, ...recreated]) {
+        const [from] = this.findIndexesFromRange(node.createPosRange());
+        changes.push({
+          actor: executedAt.getActorID(),
+          from,
+          to: from,
+          value: node.getValue(),
+        });
+      }
+    } catch (err) {
+      broken ??= brokenRestore(`locate what was revived: ${err}`, err);
     }
     changes.sort((a, b) => a.from - b.from);
 
-    return [untombstoned, recreated, changes, liveDiff, pendingGCPairs];
+    return [untombstoned, recreated, changes, liveDiff, pendingGCPairs, broken];
   }
 
   /**
@@ -1689,7 +1948,10 @@ export class RGATreeSplit<T extends RGATreeSplitValue> implements GCParent {
    * When `piece` is tombstoned, `splitNode` itself buffers the overhead of
    * any born-removed fragment via `pendingGCPairs` (see `drainPendingGCPairs`),
    * so the returned diff is zero in that case — the caller must still
-   * drain and register those pairs.
+   * drain and register those pairs. A ghost is the exception: what its split
+   * adds is live, and returned like a live split's. Each split adds to
+   * `diff` as it is made, so a caller that passes its own keeps what the
+   * first split added should the second throw.
    *
    * Requires: pieceStart <= from < to <= pieceEnd.
    */
@@ -1697,8 +1959,8 @@ export class RGATreeSplit<T extends RGATreeSplitValue> implements GCParent {
     piece: RGATreeSplitNode<T>,
     from: number,
     to: number,
+    diff: DataSize = { data: 0, meta: 0 },
   ): [RGATreeSplitNode<T>, DataSize] {
-    const diff = { data: 0, meta: 0 };
     let node = piece;
     const nodeStart = node.getID().getOffset();
     if (from > nodeStart) {
@@ -1816,6 +2078,7 @@ export class RGATreeSplit<T extends RGATreeSplitValue> implements GCParent {
    */
   public deepcopy(): RGATreeSplit<T> {
     const clone = new RGATreeSplit<T>();
+    clone.ghostPurge = this.ghostPurge;
 
     let node = this.head.getNext();
 
@@ -2070,7 +2333,10 @@ export class RGATreeSplit<T extends RGATreeSplitValue> implements GCParent {
       return [node.getNext(), diff];
     }
 
-    const prvSize = node.getDataSize();
+    // A value whose size is the sum of its parts' is not measured: the
+    // split adds only the new node's own metadata.
+    const additive = node.getValue().isSizeAdditive?.() === true;
+    const prvSize = additive ? { data: 0, meta: 0 } : node.getDataSize();
 
     const splitNode = node.split(offset);
     if (splitNode.hasCancels()) {
@@ -2089,8 +2355,15 @@ export class RGATreeSplit<T extends RGATreeSplitValue> implements GCParent {
     // Take the sum of the two split nodes(left and right) minus the size of
     // the original node. This calculates the net metadata overhead added by
     // the split operation.
-    addDataSizes(diff, node.getDataSize(), splitNode.getDataSize());
-    subDataSize(diff, prvSize);
+    if (additive) {
+      diff.meta += TimeTicketSize;
+      if (splitNode.isRemoved()) {
+        diff.meta += TimeTicketSize;
+      }
+    } else {
+      addDataSizes(diff, node.getDataSize(), splitNode.getDataSize());
+      subDataSize(diff, prvSize);
+    }
 
     // A split deep-copies the value's attributes, so every tombstone among
     // them is duplicated under the new node.
@@ -2103,7 +2376,12 @@ export class RGATreeSplit<T extends RGATreeSplitValue> implements GCParent {
     // was never live, so the net-new size created by the split goes
     // straight to docSize.gc when the pair is registered; report a zero
     // diff to the caller (which accounts diffs to docSize.live).
-    if (splitNode.isRemoved()) {
+    // A ghost is not garbage: what a split of it adds stays with the ghost,
+    // in live (see `purgeToGhost`).
+    const ghost = (
+      splitNode.getValue() as unknown as Partial<GhostableValue> | undefined
+    )?.isGhost?.();
+    if (splitNode.isRemoved() && !ghost) {
       this.pendingGCPairs.push({
         parent: this,
         child: splitNode,
@@ -2317,7 +2595,91 @@ export class RGATreeSplit<T extends RGATreeSplitValue> implements GCParent {
   /**
    * `purge` physically purges the given node from RGATreeSplit.
    */
-  public purge(node: RGATreeSplitNode<T>): void {
+  public purge(node: RGATreeSplitNode<T>): PurgeResult | void {
+    // A value that cannot be a ghost is unlinked as without ghost purging.
+    const value = node.getValue() as unknown as
+      | Partial<GhostableValue>
+      | undefined;
+    if (this.ghostPurge && typeof value?.toGhost === 'function') {
+      return { live: this.purgeToGhost(node) };
+    }
+    this.unlink(node);
+  }
+
+  /**
+   * `purgeToGhost` strips `node` to a ghost: it keeps its place and its
+   * ledger, only the content goes. A ghost next to another ghost of the same
+   * insertion, removed by the same actor, joins it. Returns the size the
+   * ghosts left behind add to the document (live, since GC never takes them).
+   */
+  private purgeToGhost(node: RGATreeSplitNode<T>): DataSize {
+    const kept = { data: 0, meta: 0 };
+    (node.getValue() as unknown as GhostableValue).toGhost();
+    addDataSizes(kept, node.getDataSize());
+
+    let ghost = node;
+    const prev = node.getPrev();
+    if (prev && this.canJoinGhosts(prev, node)) {
+      subDataSize(kept, prev.getDataSize());
+      subDataSize(kept, node.getDataSize());
+      this.joinGhosts(prev, node);
+      addDataSizes(kept, prev.getDataSize());
+      ghost = prev;
+    }
+    const next = ghost.getNext();
+    if (next && this.canJoinGhosts(ghost, next)) {
+      subDataSize(kept, ghost.getDataSize());
+      subDataSize(kept, next.getDataSize());
+      this.joinGhosts(ghost, next);
+      addDataSizes(kept, ghost.getDataSize());
+    }
+    return kept;
+  }
+
+  /**
+   * `canJoinGhosts` tells whether ghost `right`, right after ghost `left`,
+   * can join it: two pieces of one insertion, adjacent in it, each removed by
+   * one deletion of the same actor (see `canJoinLedger`). Nothing can tell
+   * the joined ghost from the two: a lookup by ID finds the left one covering
+   * both, and a restore isolates the part it names.
+   */
+  private canJoinGhosts(
+    left: RGATreeSplitNode<T>,
+    right: RGATreeSplitNode<T>,
+  ): boolean {
+    const lv = left.getValue() as unknown as
+      | Partial<GhostableValue>
+      | undefined;
+    if (!lv?.isGhost?.() || !lv.canAbsorb?.(right.getValue())) {
+      return false;
+    }
+    const lid = left.getID();
+    const rid = right.getID();
+    return (
+      left.getNext() === right &&
+      right.getInsPrev() === left &&
+      lid.getCreatedAt().equals(rid.getCreatedAt()) &&
+      lid.getOffset() + left.getContentLength() === rid.getOffset() &&
+      left.canJoinLedger(right)
+    );
+  }
+
+  /**
+   * `joinGhosts` appends ghost `right` to ghost `left` and unlinks it.
+   */
+  private joinGhosts(
+    left: RGATreeSplitNode<T>,
+    right: RGATreeSplitNode<T>,
+  ): void {
+    (left.getValue() as unknown as GhostableValue).absorb(right.getValue());
+    left.joinLedger(right);
+    this.unlink(right);
+  }
+
+  /**
+   * `unlink` takes `node` out of the list, the trees and both chains.
+   */
+  private unlink(node: RGATreeSplitNode<T>): void {
     this.cancelled?.delete(node);
     this.treeByIndex.delete(node);
     this.treeByID.remove(node.getID());

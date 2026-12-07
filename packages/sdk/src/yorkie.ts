@@ -32,6 +32,7 @@ import {
 import { Channel as Presence } from '@yorkie-js/sdk/src/document/presence/presence';
 import { Text } from '@yorkie-js/sdk/src/document/json/text';
 import { Tree } from '@yorkie-js/sdk/src/document/json/tree';
+import { FlatTree } from '@yorkie-js/sdk/src/document/json/flat_tree';
 import {
   Counter,
   DedupCounter,
@@ -180,6 +181,11 @@ export {
   type CRDTTreeNodeIDStruct,
   type TreePosStructRange,
 } from '@yorkie-js/sdk/src/document/json/tree';
+export {
+  FlatTree,
+  type FlatTreeOptions,
+} from '@yorkie-js/sdk/src/document/json/flat_tree';
+export type { FlatTreeRule } from '@yorkie-js/sdk/src/document/crdt/flat_rules';
 export { Change } from '@yorkie-js/sdk/src/document/change/change';
 export {
   Code,
@@ -242,6 +248,7 @@ export default {
   CounterType,
   Text,
   Tree,
+  FlatTree,
   Change,
   Code,
   YorkieError,
@@ -267,6 +274,7 @@ if (typeof globalThis !== 'undefined') {
     Counter,
     DedupCounter,
     Tree,
+    FlatTree,
     Channel,
     ChannelEventType,
     YSON,

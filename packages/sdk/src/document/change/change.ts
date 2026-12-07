@@ -199,11 +199,14 @@ export class Change<P extends Indexable> {
 
   /**
    * `execute` executes the operations of this change to the given root.
+   * `replay` tells that a queued local change is replayed into a rebuilt
+   * root (see `Operation.execute`).
    */
   public execute(
     root: CRDTRoot,
     presences: Map<ActorID, P>,
     source: OpSource,
+    replay = false,
   ): {
     operations: Array<Operation>;
     opInfos: Array<OpInfo>;
@@ -220,6 +223,7 @@ export class Change<P extends Indexable> {
           root,
           source,
           this.id.getVersionVector(),
+          replay,
         );
       } catch (cause) {
         // NOTE: only a remote change is named. The wedged-document problem is

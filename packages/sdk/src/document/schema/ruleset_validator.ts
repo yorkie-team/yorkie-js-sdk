@@ -19,6 +19,7 @@ import { CRDTObject } from '@yorkie-js/sdk/src/document/crdt/object';
 import { CRDTArray } from '@yorkie-js/sdk/src/document/crdt/array';
 import { CRDTText } from '@yorkie-js/sdk/src/document/crdt/text';
 import { CRDTTree } from '@yorkie-js/sdk/src/document/crdt/tree';
+import { CRDTFlatTree } from '@yorkie-js/sdk/src/document/crdt/flat_tree';
 import { CRDTCounter } from '@yorkie-js/sdk/src/document/crdt/counter';
 import { validateTreeAgainstSchema } from '@yorkie-js/sdk/src/document/schema/tree-validator';
 import {
@@ -136,6 +137,11 @@ function validateValue(value: any, rule: Rule): ValidationResult {
       }
       break;
     case 'yorkie.Tree': {
+      // A FlatTree passes as a yorkie.Tree by its type alone: its content is
+      // not validated against the tree node rules.
+      if (value instanceof CRDTFlatTree) {
+        break;
+      }
       if (!(value instanceof CRDTTree)) {
         return {
           valid: false,

@@ -45,6 +45,8 @@ import {
   isCounter,
 } from '@yorkie-js/sdk/src/document/json/counter';
 import { Tree } from '@yorkie-js/sdk/src/document/json/tree';
+import { FlatTree } from '@yorkie-js/sdk/src/document/json/flat_tree';
+import { CRDTFlatTree } from '@yorkie-js/sdk/src/document/crdt/flat_tree';
 import { Indexable } from '../document';
 
 /**
@@ -67,7 +69,8 @@ export type WrappedElement<T = unknown, A extends Indexable = Indexable> =
   | Text<A>
   | Counter
   | DedupCounter
-  | Tree;
+  | Tree
+  | FlatTree;
 
 /**
  * `JSONElement` is a wrapper for `CRDTElement` that provides users with an
@@ -80,7 +83,8 @@ export type JSONElement<T = unknown, A extends Indexable = Indexable> =
   | Text<A>
   | Counter
   | DedupCounter
-  | Tree;
+  | Tree
+  | FlatTree;
 
 /**
  * `toWrappedElement` converts the CRDT type to `WrappedElement`.
@@ -110,6 +114,10 @@ export function toWrappedElement(
     return counter;
   } else if (elem instanceof CRDTTree) {
     const tree = new Tree();
+    tree.initialize(context, elem);
+    return tree;
+  } else if (elem instanceof CRDTFlatTree) {
+    const tree = new FlatTree();
     tree.initialize(context, elem);
     return tree;
   }
@@ -162,6 +170,9 @@ export function buildCRDTElement(
     } else if (value instanceof Tree) {
       element = CRDTTree.create(value.buildRoot(context), createdAt);
       value.initialize(context, element as CRDTTree);
+    } else if (value instanceof FlatTree) {
+      element = value.buildElement(createdAt);
+      value.initialize(context, element as CRDTFlatTree);
     } else {
       element = CRDTObject.create(
         createdAt,

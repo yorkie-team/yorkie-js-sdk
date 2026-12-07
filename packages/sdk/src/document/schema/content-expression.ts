@@ -38,6 +38,48 @@ type Token = {
 };
 
 /**
+ * `MaxContentExprDepth` is how deep parentheses may nest in an expression,
+ * and `MaxContentExprLength` how long, in UTF-8 bytes, it may be, as Go's
+ * contentexpr.MaxDepth and MaxLength. The parser and the walks over what it
+ * builds recurse once per nesting, so an expression past these is refused
+ * rather than parsed.
+ */
+export const MaxContentExprDepth = 64;
+export const MaxContentExprLength = 4096;
+
+/**
+ * `utf8LengthOver` tells whether `s` takes more than `max` bytes in UTF-8,
+ * the length Go measures.
+ */
+function utf8LengthOver(s: string, max: number): boolean {
+  // a UTF-16 unit takes at least one byte
+  if (s.length > max) {
+    return true;
+  }
+  let bytes = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c < 0x80) {
+      bytes += 1;
+    } else if (c < 0x800) {
+      bytes += 2;
+    } else if (
+      c >= 0xd800 &&
+      c <= 0xdbff &&
+      i + 1 < s.length &&
+      s.charCodeAt(i + 1) >= 0xdc00 &&
+      s.charCodeAt(i + 1) <= 0xdfff
+    ) {
+      bytes += 4;
+      i++;
+    } else {
+      bytes += 3;
+    }
+  }
+  return bytes > max;
+}
+
+/**
  * `tokenize` splits a content expression string into tokens.
  */
 function tokenize(expr: string): Array<Token> {
@@ -68,7 +110,8 @@ function tokenize(expr: string): Array<Token> {
       i++;
     } else {
       let name = '';
-      while (i < expr.length && /[a-zA-Z0-9_]/.test(expr[i])) {
+      // A name may hold '-' ("inline-text"), as Go's contentexpr takes it.
+      while (i < expr.length && /[a-zA-Z0-9_-]/.test(expr[i])) {
         name += expr[i];
         i++;
       }
@@ -90,12 +133,13 @@ function tokenize(expr: string): Array<Token> {
 function parseAlternatives(
   tokens: Array<Token>,
   pos: number,
+  depth: number,
 ): { expr: ContentExpr; pos: number } {
   const seqs: Array<ContentExpr> = [];
-  let result = parseSequence(tokens, pos);
+  let result = parseSequence(tokens, pos, depth);
   seqs.push(result.expr);
   while (result.pos < tokens.length && tokens[result.pos]?.type === 'pipe') {
-    result = parseSequence(tokens, result.pos + 1);
+    result = parseSequence(tokens, result.pos + 1, depth);
     seqs.push(result.expr);
   }
   if (seqs.length === 1) {
@@ -110,6 +154,7 @@ function parseAlternatives(
 function parseSequence(
   tokens: Array<Token>,
   pos: number,
+  depth: number,
 ): { expr: ContentExpr; pos: number } {
   const elements: Array<ContentExpr> = [];
   while (
@@ -117,7 +162,7 @@ function parseSequence(
     tokens[pos].type !== 'pipe' &&
     tokens[pos].type !== 'rparen'
   ) {
-    const result = parseElement(tokens, pos);
+    const result = parseElement(tokens, pos, depth);
     elements.push(result.expr);
     pos = result.pos;
   }
@@ -133,8 +178,9 @@ function parseSequence(
 function parseElement(
   tokens: Array<Token>,
   pos: number,
+  depth: number,
 ): { expr: ContentExpr; pos: number } {
-  const result = parseAtom(tokens, pos);
+  const result = parseAtom(tokens, pos, depth);
   let expr = result.expr;
   pos = result.pos;
   if (pos < tokens.length) {
@@ -153,17 +199,24 @@ function parseElement(
 }
 
 /**
- * `parseAtom` parses a name or a parenthesized sub-expression.
+ * `parseAtom` parses a name or a parenthesized sub-expression, `depth` being
+ * how many parentheses are open around it.
  */
 function parseAtom(
   tokens: Array<Token>,
   pos: number,
+  depth: number,
 ): { expr: ContentExpr; pos: number } {
   if (pos >= tokens.length) {
     throw new Error('Unexpected end of content expression');
   }
   if (tokens[pos].type === 'lparen') {
-    const result = parseAlternatives(tokens, pos + 1);
+    if (depth >= MaxContentExprDepth) {
+      throw new Error(
+        `Parentheses nest deeper than ${MaxContentExprDepth} in content expression`,
+      );
+    }
+    const result = parseAlternatives(tokens, pos + 1, depth + 1);
     if (result.pos >= tokens.length || tokens[result.pos]?.type !== 'rparen') {
       throw new Error('Unmatched parenthesis in content expression');
     }
@@ -188,14 +241,23 @@ function parseAtom(
  *   - `"paragraph | heading"` -> one paragraph or one heading
  *   - `"(paragraph | heading)+"` -> 1+ of paragraph or heading
  *   - `"block+"` -> 1+ nodes from "block" group (resolved via groupResolver)
+ *
+ * One longer than `MaxContentExprLength` bytes in UTF-8, or whose
+ * parentheses nest deeper than `MaxContentExprDepth`, is refused, as Go's
+ * contentexpr.Parse does.
  */
 export function parseContentExpression(expr: string): ContentExpr {
+  if (utf8LengthOver(expr, MaxContentExprLength)) {
+    throw new Error(
+      `Content expression longer than ${MaxContentExprLength} bytes`,
+    );
+  }
   const trimmed = expr.trim();
   if (trimmed.length === 0) {
     return { type: 'sequence', children: [] };
   }
   const tokens = tokenize(trimmed);
-  const result = parseAlternatives(tokens, 0);
+  const result = parseAlternatives(tokens, 0, 0);
   if (result.pos < tokens.length) {
     throw new Error(
       `Unexpected token '${tokens[result.pos].value}' at position ${result.pos} in content expression`,
@@ -300,4 +362,96 @@ export function matchContentExpression(
     valid: false,
     error: `Unexpected child at position ${Math.max(...positions)}`,
   };
+}
+
+/**
+ * `appendNew` appends the items not in `out` yet.
+ */
+function appendNew(out: Array<string>, items: Array<string>): Array<string> {
+  for (const s of items) {
+    if (!out.includes(s)) {
+      out.push(s);
+    }
+  }
+  return out;
+}
+
+/**
+ * `contentExprNames` returns the node types the expression names anywhere,
+ * groups resolved, in expression order and without repeats (Go's
+ * contentexpr `Expr.Names`).
+ */
+export function contentExprNames(
+  expr: ContentExpr,
+  resolver: (name: string) => Array<string>,
+): Array<string> {
+  const out: Array<string> = [];
+  const walk = (e: ContentExpr) => {
+    if (e.type === 'node') {
+      appendNew(out, resolver(e.nodeType!));
+      return;
+    }
+    for (const c of e.children ?? []) {
+      walk(c);
+    }
+  };
+  walk(expr);
+  return out;
+}
+
+/**
+ * `contentExprNullable` tells whether the expression matches no children:
+ * its start state is accepting (Go's contentexpr `Expr.Nullable`).
+ */
+export function contentExprNullable(expr: ContentExpr): boolean {
+  switch (expr.type) {
+    case 'node':
+      return false;
+    case 'sequence':
+      return (expr.children ?? []).every((c) => contentExprNullable(c));
+    case 'alternative':
+      return (expr.children ?? []).some((c) => contentExprNullable(c));
+    case 'repeat':
+      return (expr.min ?? 0) === 0 || contentExprNullable(expr.children![0]);
+  }
+  return false;
+}
+
+/**
+ * `contentExprFirst` returns the node types that can come first, groups
+ * resolved, in expression order and without repeats: the edges of the start
+ * state of ProseMirror's ContentMatch, in their order (Go's contentexpr
+ * `Expr.First`).
+ */
+export function contentExprFirst(
+  expr: ContentExpr,
+  resolver: (name: string) => Array<string>,
+): Array<string> {
+  switch (expr.type) {
+    case 'node':
+      return appendNew([], resolver(expr.nodeType!));
+    case 'sequence': {
+      const out: Array<string> = [];
+      for (const c of expr.children ?? []) {
+        appendNew(out, contentExprFirst(c, resolver));
+        if (!contentExprNullable(c)) {
+          break;
+        }
+      }
+      return out;
+    }
+    case 'alternative': {
+      const out: Array<string> = [];
+      for (const c of expr.children ?? []) {
+        appendNew(out, contentExprFirst(c, resolver));
+      }
+      return out;
+    }
+    case 'repeat':
+      if (expr.max === 0) {
+        return [];
+      }
+      return contentExprFirst(expr.children![0], resolver);
+  }
+  return [];
 }

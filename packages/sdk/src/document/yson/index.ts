@@ -27,6 +27,8 @@ export type {
   YSONValue,
   YSONText as Text,
   YSONTree as Tree,
+  YSONFlatTree as FlatTree,
+  YSONFlatTreeRule as FlatTreeRule,
   YSONTextNode as TextNode,
   YSONTreeNode as TreeNode,
   YSONInt as Int,
@@ -40,6 +42,7 @@ export type {
 export {
   isText,
   isTree,
+  isFlatTree,
   isInt,
   isLong,
   isDate,
@@ -49,4 +52,4 @@ export {
   isObject,
 } from './types';
 
-export { parse, textToString, treeToXML } from './parser';
+export { parse, textToString, treeToXML, flatTreeRulesOf } from './parser';

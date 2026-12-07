@@ -103,6 +103,39 @@ export interface YSONTree {
 }
 
 /**
+ * `YSONFlatTreeRule` is a rule of a FlatTree's view schema, as YSON writes
+ * it: the fields of a project schema's tree node rule, with `table_role`
+ * and `scoped` when set.
+ */
+export interface YSONFlatTreeRule {
+  node_type: string;
+  content: string;
+  marks: string;
+  group: string;
+  table_role?: string;
+  scoped?: boolean;
+}
+
+/**
+ * `YSONFlatTree` represents a FlatTree (Tree v3): its root as a Tree's, and
+ * the rules of its view schema (left out when none).
+ *
+ * @example
+ * ```typescript
+ * {
+ *   type: 'FlatTree',
+ *   root: { type: 'doc', children: [{ type: 'p', children: [] }] },
+ *   rules: [{ node_type: 'doc', content: 'p*', marks: '', group: '' }],
+ * }
+ * ```
+ */
+export interface YSONFlatTree {
+  type: 'FlatTree';
+  root: YSONTreeNode;
+  rules?: Array<YSONFlatTreeRule>;
+}
+
+/**
  * `YSONInt` represents a 32-bit integer.
  *
  * @example
@@ -199,6 +232,7 @@ export type YSONValue =
   | null
   | YSONText
   | YSONTree
+  | YSONFlatTree
   | YSONInt
   | YSONLong
   | YSONDate
@@ -228,6 +262,18 @@ export function isTree(value: any): value is YSONTree {
     typeof value === 'object' &&
     value !== null &&
     value.type === 'Tree' &&
+    typeof value.root === 'object'
+  );
+}
+
+/**
+ * `isFlatTree` checks if a value is a YSONFlatTree object.
+ */
+export function isFlatTree(value: any): value is YSONFlatTree {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    value.type === 'FlatTree' &&
     typeof value.root === 'object'
   );
 }
@@ -315,6 +361,7 @@ export function isObject(value: any): value is { [key: string]: YSONValue } {
     !Array.isArray(value) &&
     !isText(value) &&
     !isTree(value) &&
+    !isFlatTree(value) &&
     !isInt(value) &&
     !isLong(value) &&
     !isDate(value) &&

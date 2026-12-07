@@ -18,10 +18,32 @@ import { describe, it, expect } from 'vitest';
 import {
   parseContentExpression,
   matchContentExpression,
+  MaxContentExprDepth,
+  MaxContentExprLength,
 } from '@yorkie-js/sdk/src/document/schema/content-expression';
 
 describe('Content Expression Parser', () => {
   const identity = (name: string) => [name];
+
+  it('bounds how deep and long an expression may be', () => {
+    const nest = (n: number) => '('.repeat(n) + 'p' + ')'.repeat(n);
+    expect(() =>
+      parseContentExpression(nest(MaxContentExprDepth) + '+'),
+    ).not.toThrow();
+    expect(() => parseContentExpression(nest(MaxContentExprDepth + 1))).toThrow(
+      'nest deeper',
+    );
+    // deep enough to overflow the stack of a parser without the bound
+    expect(() => parseContentExpression('('.repeat(8 << 20))).toThrow();
+
+    const at = 'p' + ' '.repeat(MaxContentExprLength - 1);
+    expect(() => parseContentExpression(at)).not.toThrow();
+    expect(() => parseContentExpression(at + ' ')).toThrow('longer than');
+    // the length is Go's, in UTF-8 bytes
+    expect(() =>
+      parseContentExpression('p' + '\u00a0'.repeat(MaxContentExprLength / 2)),
+    ).toThrow('longer than');
+  });
 
   it('should match simple type', () => {
     const expr = parseContentExpression('paragraph');

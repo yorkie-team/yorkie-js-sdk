@@ -357,7 +357,8 @@ export function ticketsOf(
       bytes.length > 0 &&
       (type === PbValueType.JSON_OBJECT ||
         type === PbValueType.JSON_ARRAY ||
-        type === PbValueType.TREE)
+        type === PbValueType.TREE ||
+        type === PbValueType.FLAT_TREE)
     ) {
       ticketsOf(fromBinary(PbJSONElementSchema, bytes), out);
     }
