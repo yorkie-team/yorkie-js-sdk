@@ -792,7 +792,9 @@ function unpackBlobs(bytes: Uint8Array): Array<Uint8Array> {
  * `Local` runs an operation that never ran -- the rebuilt root then differs
  * from the one the user is looking at, and `ElementRHT.delete` can throw out
  * of the replay. Every path that replays the queue (`applySnapshot`,
- * `reissueActor`, `restoreAppendedChanges`) goes through this.
+ * `reissueActor`, `restoreAppendedChanges`) goes through this, and executes
+ * the change with `replay`, so a refusal only a user's own undo reports is
+ * skipped there (see `Operation.execute`).
  */
 function replaySourceOf<P extends Indexable>(
   change: Change<P>,
@@ -2566,7 +2568,7 @@ export class Document<
     const root = CRDTRoot.create();
     const presences = new Map<ActorID, P>();
     for (const change of changes) {
-      change.execute(root, presences, replaySourceOf(change));
+      change.execute(root, presences, replaySourceOf(change), true);
     }
 
     const onlineClients = new Set(this.onlineClients);
@@ -2965,16 +2967,16 @@ export class Document<
    */
   private replayLocalChanges(changes: Array<Change<P>>): void {
     for (const change of changes) {
-      this.applyChange(change, replaySourceOf(change));
+      this.applyChange(change, replaySourceOf(change), true);
     }
   }
 
   /**
    * `applyChange` applies the given change into this document.
    */
-  public applyChange(change: Change<P>, source: OpSource) {
+  public applyChange(change: Change<P>, source: OpSource, replay = false) {
     try {
-      this.applyChangeInternal(change, source);
+      this.applyChangeInternal(change, source, replay);
     } catch (err) {
       // NOTE: `Change.execute` does not roll back, so a change that fails
       // partway leaves the clone and the root holding different prefixes of
@@ -3006,12 +3008,16 @@ export class Document<
   /**
    * `applyChangeInternal` applies the given change into the clone and the root.
    */
-  private applyChangeInternal(change: Change<P>, source: OpSource) {
+  private applyChangeInternal(
+    change: Change<P>,
+    source: OpSource,
+    replay: boolean,
+  ) {
     if (source === OpSource.Remote) {
       this.absorbedRemote = true;
     }
     this.ensureClone();
-    change.execute(this.clone!.root, this.clone!.presences, source);
+    change.execute(this.clone!.root, this.clone!.presences, source, replay);
 
     const events: DocEvents<P> = [];
     const actorID = change.getID().getActorID();
@@ -3031,6 +3037,7 @@ export class Document<
       this.root,
       this.presences,
       source,
+      replay,
     );
     for (const op of operations) {
       if (op instanceof EditOperation) {

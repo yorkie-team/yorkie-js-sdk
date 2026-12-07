@@ -256,11 +256,15 @@ export abstract class Operation {
   public abstract toTestString(): string;
 
   /**
-   * `execute` executes this operation on the given `CRDTRoot`.
+   * `execute` executes this operation on the given `CRDTRoot`. `replay` tells
+   * that a queued local change is replayed into a rebuilt root, under the
+   * source it first ran with: no user waits on it, so an operation that
+   * would report a refusal to one skips it, as a remote change does.
    */
   public abstract execute(
     root: CRDTRoot,
     source: OpSource,
     versionVector?: VersionVector,
+    replay?: boolean,
   ): ExecutionResult | undefined;
 }

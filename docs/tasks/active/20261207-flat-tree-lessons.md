@@ -79,3 +79,8 @@
   piece; a FlatTree never unlinks one, so the same path only made up the
   tokens a forged span named. Where a structure keeps everything, refuse
   what it does not hold.
+- A source that says how a change first ran is not one that says who waits
+  on it. Replaying a queued undo under `OpSource.UndoRedo` kept the skips
+  that source drives, but also the refusal meant for a user, which aborted
+  the whole replay. Pass the second fact on its own (`replay`) rather than
+  bending the first.

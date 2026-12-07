@@ -396,6 +396,7 @@ export class FlatTreeEditOperation extends Operation {
     root: CRDTRoot,
     source: OpSource,
     versionVector?: VersionVector,
+    replay = false,
   ): ExecutionResult {
     const tree = findFlatTree(root, this.getParentCreatedAt());
     const before = FlatView.of(tree);
@@ -406,7 +407,13 @@ export class FlatTreeEditOperation extends Operation {
         this.getExecutedAt(),
         versionVector,
       );
-      reverseOp = this.executeRestore(root, tree, source, versionVector);
+      reverseOp = this.executeRestore(
+        root,
+        tree,
+        source,
+        versionVector,
+        replay,
+      );
     } else {
       const content = this.content ? this.content.deepcopy() : undefined;
       const [pairs, diff, removedSpans] = tree.edit(
@@ -474,7 +481,8 @@ export class FlatTreeEditOperation extends Operation {
     root: CRDTRoot,
     tree: CRDTFlatTree,
     source: OpSource,
-    versionVector?: VersionVector,
+    versionVector: VersionVector | undefined,
+    replay: boolean,
   ): Operation | undefined {
     const isRetombstone = this.restoreMode === 'retombstone';
     const toRestore =
@@ -489,11 +497,12 @@ export class FlatTreeEditOperation extends Operation {
     // `RGATreeSplit.validateRestore`). A replayed edit is then a no-op
     // rather than an error: yorkie's push path cannot check it without the
     // document, so a change carrying one may be stored, and its replay must
-    // not stop the document from loading. A local undo or redo reports it.
+    // not stop the document from loading. Only the user's own undo or redo
+    // reports it: a queued one replayed into a rebuilt root skips it too.
     if (toRestore.length) {
       const refused = tree.validateRestore(toRestore);
       if (refused) {
-        if (source === OpSource.Remote) {
+        if (source === OpSource.Remote || replay) {
           return;
         }
         throw refused;

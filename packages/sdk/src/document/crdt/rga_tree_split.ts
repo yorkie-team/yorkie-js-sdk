@@ -1495,7 +1495,7 @@ export class RGATreeSplit<T extends RGATreeSplitValue> implements GCParent {
                 : undefined;
               if (ghost && !ghost.fits(span.value, offset)) {
                 broken = brokenRestore(
-                  `span [${span.start}, ${span.end}) differs in kind from what it names`,
+                  `a ghost no longer fits span [${span.start}, ${span.end}), which validateRestore passed`,
                 );
                 break spanLoop;
               }

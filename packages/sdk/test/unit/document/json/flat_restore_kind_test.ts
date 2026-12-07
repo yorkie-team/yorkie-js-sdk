@@ -174,3 +174,37 @@ describe('FlatTree forged restore', () => {
     expect(snapshot(d2)).toEqual(snapshot(d3));
   });
 });
+
+describe('FlatTree forged restore in a queued undo', () => {
+  // Only a user's own undo or redo reports a refused restore; a queued undo
+  // replayed into a rebuilt root (here after a reload, as the offline log
+  // replays it) skips it as a remote change does, rather than aborting the
+  // whole replay.
+  it('is a no-op when the queue is replayed', () => {
+    const live = new Document<Doc>('queued-restore');
+    live.update((r) => {
+      r.f = new FlatTree(paras('abcd'));
+    });
+    live.update((r) => r.f.edit(2, 4, undefined, 0), 'remove bc');
+    const snapshot = live.toBytes();
+    const before = live.getPendingChangeStructs().length;
+
+    live.history.undo();
+    const changes = live.createChangePack().getChanges();
+    expect(
+      forgeRestoreSpans(
+        changes.slice(before),
+        restoreForgeries['a marker where a character was'],
+      ),
+    ).toBe(1);
+    const appended = live.getPendingChangeStructs().slice(before);
+    expect(appended.length).toBe(1);
+
+    const restored = Document.fromBytes<Doc>('queued-restore', snapshot);
+    restored.restoreAppendedChanges(appended);
+    expect(flatXML(restored)).toBe('<root><p>ad</p></root>');
+    expect(restored.getPendingChangeStructs().length).toBe(
+      live.getPendingChangeStructs().length,
+    );
+  });
+});

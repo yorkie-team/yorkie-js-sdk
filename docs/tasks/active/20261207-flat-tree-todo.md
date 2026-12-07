@@ -106,6 +106,14 @@ not change. Design: [flat-tree.md](../../design/flat-tree.md).
       changes, equal to yorkie's `cr6` in XML and views; events equal to
       `FlatTreeChanges` (1,144,786 events, 0 mismatches);
       `flat_tree_test.ts` (11) against yorkie's branch server
+- [x] Round 7: no blocking finding, the review loop ends; nits fixed: a
+      queued undo replayed into a rebuilt root (`applySnapshot`,
+      `reissueActor`, `restoreAppendedChanges`) skips a refused restore, as
+      yorkie's replay does, instead of aborting the replay; only the user's
+      own undo or redo throws it; the broken-restore message no longer reads
+      like the client's refusal. Verified: the gate; sets `cr7` against
+      `cr6` no cell changes, equal to yorkie's `cr7`; `flat_tree_test.ts`
+      (11) against yorkie's branch server
 - [ ] Table merged cells (deferred; see the design's Known Limitations)
 - [ ] Archive this pair before the pull request merges
 
