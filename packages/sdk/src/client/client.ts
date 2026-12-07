@@ -598,6 +598,18 @@ const AuthRetryMaxWaitMs = DefaultChannelHeartbeatMs;
 const DefaultWatchHeartbeatMs = 20000;
 
 /**
+ * `KeepaliveFlushTimeoutMs` bounds how long a keepalive `DeactivateClient`
+ * waits on the detaches that carry the last local changes. The wait is what
+ * orders the two on the server, so it is generous: by the time a detach is
+ * this late, the server has long since applied it and only its response is
+ * outstanding. Past that, sending `DeactivateClient` is worth the remaining
+ * risk of racing a detach, because a caller that is still running — an SPA
+ * unmount, a page that resumes from the back/forward cache — would otherwise
+ * leave the client activated on the server until its deactivate threshold.
+ */
+const KeepaliveFlushTimeoutMs = 10000;
+
+/**
  * `DefaultClientOptions` is the default options for Client.
  */
 const DefaultClientOptions = {
@@ -1060,10 +1072,10 @@ export class Client {
   /**
    * `deactivate` deactivates this client.
    *
-   * @param options - If keepalive is true, the client will request deactivation
-   * immediately using `fetch` with the `keepalive` option enabled. This is
-   * useful for ensuring the deactivation request completes even if the page is
-   * being unloaded, such as in `beforeunload` or `unload` event listeners.
+   * @param options - If keepalive is true, the client sends its requests
+   * using `fetch` with the `keepalive` option enabled, so they can complete
+   * even if the page is being unloaded, such as in `beforeunload` or
+   * `pagehide` event listeners. See below for what is sent and when.
    * If synchronous is true, the server will wait for all pending operations to
    * complete before deactivating.
    *
@@ -1071,11 +1083,18 @@ export class Client {
    * `authTokenInjector` rejects, the client is deactivated locally anyway
    * and the injector's error is thrown.
    *
-   * With `keepalive`, the response is not waited for at all: the client tears
-   * down locally as soon as the request is sent and the returned Promise
-   * resolves, and a late response or error is dropped. A page that freezes in
-   * the back/forward cache never processes that response, so waiting for it
-   * leaves the Promise pending forever in Safari.
+   * With `keepalive`, no response is waited for: the client tears down
+   * locally right away, the returned Promise resolves, and late responses and
+   * errors are dropped. A page that freezes in the back/forward cache never
+   * processes a response, so waiting for one leaves the Promise pending
+   * forever in Safari. If a document holds local operations the server has
+   * not acknowledged, every document whose writes the server has not refused
+   * is first detached with `keepalive`, carrying them, and `DeactivateClient`
+   * is sent once those detaches are answered, or ten seconds later, whichever
+   * comes first. A document whose last push was refused is left to
+   * `DeactivateClient`, which detaches it server-side. A page that is gone by
+   * then — it processes no response and runs no timer — never sends it, and
+   * the server deactivates the client after its deactivate threshold.
    */
   public deactivate(
     options: DeactivateOptions = { keepalive: false, synchronous: false },
@@ -1136,23 +1155,173 @@ export class Client {
   }
 
   /**
-   * `deactivateKeepalive` sends `DeactivateClient` with `keepalive` and tears
-   * the client down locally without waiting for the response.
+   * `deactivateKeepalive` sends the requests that take this client off the
+   * server with `keepalive` and tears the client down locally without waiting
+   * for any response.
    *
-   * The caller is on its way out — that is what `keepalive` is for — so the
+   * The caller is on its way out — that is what `keepalive` is for — so a
    * response may never be processed: a page frozen in the back/forward cache
-   * resumes long after, if ever. Teardown and the returned Promise therefore
-   * hang off sending the request rather than off the response, and the
-   * response itself is dropped. By the time it could land, the app may have
+   * resumes long after, if ever, and a page that closes never does. Teardown
+   * and the returned Promise therefore hang off sending, not off responses,
+   * and responses are dropped. By the time one could land, the app may have
    * activated this client again, and deactivating that session or running
    * `handleConnectError`'s recovery against it would be wrong.
    */
   private deactivateKeepalive(options: DeactivateOptions): Promise<void> {
+    // `DeactivateClient` carries no changes, and once the server has
+    // processed it, a `DetachDocument` that lands later is refused. So when a
+    // document holds operations the server has not acknowledged, every
+    // document leaves first with a keepalive `DetachDocument`, and
+    // `DeactivateClient` follows once those settle.
+    //
+    // Presence-only changes do not count: the server clears this client's
+    // presence when it deactivates, so `DeactivateClient` alone, sent at once,
+    // covers them.
+    //
+    // A document whose writes the server refuses is left to
+    // `DeactivateClient`: its detach would carry the refused operations and be
+    // refused too, and a detach without them could not clear its presence,
+    // which only the server-side detach of a deactivation does. If the page is
+    // gone before `DeactivateClient` is sent, it stays attached until
+    // housekeeping deactivates the client. `syncInternal` sets the mark on
+    // every push path, so a document refused through an explicit
+    // `client.sync()` or in Manual mode — neither of which the sync loop
+    // touches — is left out here too, rather than spending the shared
+    // keepalive quota on a detach the server will refuse.
+    //
+    // All requests go out on the page's last turn; only `DeactivateClient`
+    // waits, and that wait is bounded by `KeepaliveFlushTimeoutMs` so a
+    // detach that never answers cannot hold it back for good. A page that
+    // closes outright processes no response and runs no timer, so neither
+    // path reaches it there; carrying the changes and the deactivation in one
+    // request is the only way to close that gap, and the server has no such
+    // request. Detaching every document, not only the dirty ones, keeps the
+    // cost of that small: the server is left holding a client with nothing
+    // attached, which its housekeeping deactivates later.
+    //
+    // A keepalive detach the app sent earlier is not relied on: if it fails,
+    // the changes it carried would be lost. Each document gets a detach of its
+    // own; the server skips changes it already took and refuses a second
+    // detach of a document already detached.
+    //
+    // A document an offline store holds durably is left to the store: it keeps
+    // the unpushed changes and the next attach resumes them, so pushing them
+    // here as well would land them twice, and removing the envelope afterwards
+    // would defeat the persistence the store exists for.
+    //
+    // Durable means a live persist entry that is not poisoned. A store being
+    // configured is not enough: a first snapshot over `maxPersistBytes` /
+    // `maxPersistMillis` latches persistence off for that document and installs
+    // no subscription, so the store holds nothing newer than whatever an
+    // earlier session left; a poisoned log has a hole an append failed to fill
+    // and cannot be replayed past. Neither document has anything else to carry
+    // its changes, so both flush like a document of a client with no store.
+    const isPersisted = (doc: Document<unknown, any>) => {
+      if (!this.store) {
+        return false;
+      }
+      const state = this.persistStates.get(this.storeKey(doc.getKey()));
+      return state !== undefined && !state.poisoned;
+    };
+    const docs = [...this.attachmentMap.values()].filter(
+      (a): a is Attachment<Document<unknown, any>> =>
+        a.resource instanceof Document &&
+        !a.isPushRefused() &&
+        !isPersisted(a.resource),
+    );
+    const dirty = (a: Attachment<Document<unknown, any>>) =>
+      a.resource.hasLocalOperations();
+    // Dirty documents go first: in-flight keepalive bodies share one small
+    // browser quota, and theirs are the requests that must not be refused.
+    const ordered = docs.some(dirty)
+      ? [...docs.filter(dirty), ...docs.filter((a) => !dirty(a))]
+      : [];
+    const detaches: Array<Promise<unknown>> = [];
+    for (const a of ordered) {
+      try {
+        const docKey = a.resource.getKey();
+        detaches.push(
+          this.detachDocument(a.resource, {
+            keepalive: true,
+            leaving: true,
+            // A detach already under way may have minted the clear; a second
+            // one is noise. Only a clear that is the last queued presence
+            // change counts: `resync` marks the attachment detaching without
+            // minting one, and a client's own detach does not clear presence
+            // on the server.
+            skipPresenceClear: a.resource.hasLocalPresenceClear(),
+            // Once — and only once — the server has answered that detach,
+            // what the store still holds for the document must go: the stale
+            // envelope of a document persistence was latched off for, a
+            // snapshot over a holed log. Both are behind the pack the detach
+            // just landed, and a later attach resuming from one would re-push
+            // the changes it still has queued under a checkpoint the server
+            // seeds from that same envelope, landing them a second time.
+            //
+            // Strictly on the answer. A detach that is refused, or that never
+            // answers, has taken nothing: the envelope is then the only
+            // durable copy of the session, stale or holed as it may be, and
+            // the next attach resuming from it is the one thing that can
+            // still carry those edits. Dropping it in the turn the request
+            // went out would destroy them on every offline tab close.
+            onFlushed: this.store
+              ? () => void this.removeFlushedEnvelope(docKey)
+              : undefined,
+          }),
+        );
+      } catch (err) {
+        // Teardown below must run regardless. The document stays attached on
+        // the server until `DeactivateClient` lands, or, if the page is gone
+        // before it can be sent, until housekeeping deactivates the client.
+        logger.debug(`[DC] c:"${this.getKey()}" keepalive detach err :`, err);
+      }
+    }
+
+    const clientId = this.id!;
+    let sent = false;
+    const send = () => {
+      if (sent) {
+        return;
+      }
+      sent = true;
+      this.sendDeactivateKeepalive(clientId, options);
+    };
+    if (detaches.length) {
+      // A detach that never answers must not hold `DeactivateClient` back for
+      // good. The wait orders the two requests on the server; it is not a
+      // condition for sending. Whichever caller is still running when the
+      // timer fires — an SPA unmount, a page that resumes from the
+      // back/forward cache — gets its client deactivated rather than left
+      // activated until the server's deactivate threshold.
+      const timer = setTimeout(send, KeepaliveFlushTimeoutMs);
+      // In Node (SSR, tests) the timer must not keep the process alive.
+      (timer as { unref?: () => void }).unref?.();
+      void Promise.allSettled(detaches).then(() => {
+        clearTimeout(timer);
+        send();
+      });
+    } else {
+      send();
+    }
+
+    this.deactivateInternal();
+    logger.info(`[DC] c"${this.getKey()}" deactivated`);
+    return Promise.resolve();
+  }
+
+  /**
+   * `sendDeactivateKeepalive` sends `DeactivateClient` with `keepalive` and
+   * drops the response.
+   */
+  private sendDeactivateKeepalive(
+    clientId: string,
+    options: DeactivateOptions,
+  ): void {
     try {
       this.rpcClient
         .deactivateClient(
           {
-            clientId: this.id!,
+            clientId,
             synchronous: options.synchronous,
           },
           {
@@ -1169,15 +1338,11 @@ export class Client {
           logger.debug(`[DC] c:"${this.getKey()}" keepalive err :`, err);
         });
     } catch (err) {
-      // The request never left, e.g. the page froze first. Tear down anyway:
-      // otherwise the Watch stream stays open and peers keep seeing a client
-      // that is gone.
+      // The request never left, e.g. the page froze first. The caller tears
+      // down anyway: otherwise the Watch stream stays open and peers keep
+      // seeing a client that is gone.
       logger.debug(`[DC] c:"${this.getKey()}" keepalive send err :`, err);
     }
-
-    this.deactivateInternal();
-    logger.info(`[DC] c"${this.getKey()}" deactivated`);
-    return Promise.resolve();
   }
 
   /**
@@ -2070,13 +2235,29 @@ export class Client {
    * normally mints. It exists for `resync`, whose whole premise is that this
    * client may mint no further change: the server is refusing its writes, and
    * the discarded queue has left a `clientSeq` hole that any new change would
-   * present. The server drops the client's presence on detach regardless.
+   * present. The server does not clear presence on a client's own detach
+   * (only the server-side detach of a deactivation does), so the presence
+   * stays stored in the document until this client puts a new one on its
+   * next attach.
    */
   private detachDocument<R, P extends Indexable>(
     doc: Document<R, P>,
     opts: {
       keepalive?: boolean;
       skipPresenceClear?: boolean;
+      /**
+       * Set by `deactivateKeepalive`, which tears the session down right
+       * after this call returns: the request has to leave in this turn, and
+       * nothing but the push ack is taken from its response.
+       */
+      leaving?: boolean;
+      /**
+       * Called when a `leaving` detach has been answered, which is the only
+       * place that is known: the returned Promise resolves either way, since
+       * the session is gone by the time an error arrives and the catch below
+       * cannot tell the caller anything it still owns.
+       */
+      onFlushed?: () => void;
     } = { keepalive: false },
   ): Promise<Document<R, P>> {
     if (!this.isActive()) {
@@ -2097,9 +2278,9 @@ export class Client {
     // `ErrRefused`, and that would come straight back out of `detach` — before
     // any task is enqueued, so synchronously, at call sites that have nowhere
     // to put it (React's unmount cleanup calls `client.detach` unguarded). The
-    // clear is a courtesy to the other peers, not part of the detach contract:
-    // the server drops this client's presence on detach regardless. So skip it
-    // when it cannot be minted rather than failing the detach over it.
+    // server does not clear presence on a client's own detach, so a skipped
+    // clear leaves the presence stored in the document; that is still better
+    // than failing the detach over it. So skip it when it cannot be minted.
     if (!opts.skipPresenceClear && doc.isMintable()) {
       doc.update((_, p) => p.clear());
     }
@@ -2113,20 +2294,42 @@ export class Client {
       const ownsSession = this.captureSession();
       const ownsAttachment = () =>
         ownsSession() && this.attachmentMap.get(doc.getKey()) === attachment;
+      const clientId = this.id!;
       try {
-        // Wait for any in-progress sync to finish before detaching.
-        await attachment.waitForSyncComplete();
-        if (!ownsAttachment()) {
-          return doc;
+        // Wait for any in-progress sync to finish before detaching. A leaving
+        // detach does not: it must put its request out in this same turn,
+        // before `deactivateKeepalive` tears the session down, and an
+        // in-flight PushPull may never answer on a page that is going away.
+        // Its pack carries every unacked change and the server skips the ones
+        // it has already taken: PushPull and DetachDocument take the same
+        // per-client document lock there, so the two are never applied at
+        // once. Of its response, which could pull the same remote changes
+        // again, nothing but the push ack is taken.
+        if (!opts.leaving) {
+          await attachment.waitForSyncComplete();
+          if (!ownsAttachment()) {
+            return doc;
+          }
         }
 
+        // What a leaving detach's ack may apply to: the checkpoint the pack
+        // was built on. See the reconciliation below.
+        const sentFrom = doc.getCheckpoint();
         const res = await this.pushWithPresenceBase(
           doc,
-          () => converter.toChangePack(doc.createChangePack()),
+          () => {
+            // A keepalive detach carries its presence in full, so the server
+            // cannot refuse it for want of a presence base: the resend that
+            // answers that refusal would come after teardown, if at all.
+            if (opts.keepalive) {
+              doc.restorePresencePatches();
+            }
+            return converter.toChangePack(doc.createChangePack());
+          },
           (changePack) =>
             this.rpcClient.detachDocument(
               {
-                clientId: this.id!,
+                clientId,
                 documentId: attachment.resourceID,
                 changePack,
               },
@@ -2138,6 +2341,37 @@ export class Client {
               },
             ),
         );
+
+        if (opts.leaving) {
+          // `deactivateKeepalive` tore the session down in the turn that
+          // issued this request, so `ownsAttachment` is false and the
+          // reconciliation below is skipped. The push itself did land,
+          // though, and changes left queued would be pushed again by a
+          // re-attach of this very document — under a different client, so
+          // the server takes them as new content rather than skipping them by
+          // `clientSeq`: the same edits land twice. Take the push ack, and drop
+          // the pack's remote state, as documented above.
+          //
+          // The ack is guarded on nothing having taken the document over
+          // since: it needs the checkpoint the pack was built on. An attach or
+          // a re-anchor moves it, and a re-anchor restarts `clientSeq`, so the
+          // ack would drop changes this request never carried. (A store-backed
+          // client sends one only for a document its store does not hold
+          // durably, whose envelope `deactivateKeepalive` drops once this
+          // answer says the push landed.)
+          const pack = converter.fromChangePack<P>(res.changePack!);
+          if (
+            doc.getStatus() !== DocStatus.Attached &&
+            doc.getCheckpoint().equals(sentFrom)
+          ) {
+            doc.acknowledgePushedChanges(pack);
+          }
+          // The server has the changes this request carried. Only now may
+          // anything that was carrying them in its place be dropped.
+          opts.onFlushed?.();
+          logger.info(`[DD] c:"${this.getKey()}" left d:"${doc.getKey()}"`);
+          return doc;
+        }
 
         if (!ownsAttachment()) {
           return doc;
@@ -2318,8 +2552,10 @@ export class Client {
       // empty and `discardLocalChanges` leaves the counter past the acked
       // checkpoint, so any change minted here would present a `clientSeq` hole
       // and be rejected with `ErrInvalidClientSeq` — turning the recovery into
-      // a second dead end. The server drops this client's presence on detach
-      // anyway, and `resetForReanchor` clears it locally a moment later.
+      // a second dead end. The presence stays stored on the server — a
+      // client's own detach does not clear it — until the re-attach that
+      // follows puts this client's presence again; `resetForReanchor` clears
+      // it locally a moment later.
       await this.detachDocument(doc, { skipPresenceClear: true });
     } catch (err) {
       // The detach is the point of no return, and it did not happen: hand the
@@ -3153,6 +3389,50 @@ export class Client {
       }
     });
     await next;
+  }
+
+  /**
+   * `removeFlushedEnvelope` drops the persisted envelope of a document a
+   * keepalive deactivate flushed, once its detach has been answered.
+   *
+   * By then this client has torn its session down and released the document's
+   * session lock, so the envelope is no longer unambiguously ours: a page that
+   * resumes from the back/forward cache processes the answer long after
+   * another tab — or another `Client` of the same identity, which shares the
+   * `apiKey/clientKey/docKey` store scope — may have taken the document over
+   * and written an envelope of its own. So take the single-active-session lock
+   * as a probe first and skip the removal when it is held elsewhere.
+   *
+   * The probe is released before the removal rather than held across it:
+   * holding it would fail a concurrent attach with
+   * `ErrDocumentOpenElsewhere`, turning a stale envelope into a user-visible
+   * error on exactly the re-attach this is meant to protect. A session that
+   * takes the lock in that gap holds nothing the removal can lose — every byte
+   * of the envelope is behind the pack the detach landed, and its own edits
+   * are persisted after it.
+   */
+  private async removeFlushedEnvelope(docKey: string): Promise<void> {
+    if (!this.store) {
+      return;
+    }
+    const lockName =
+      'yorkie-session:' + namespaceOf(this.apiKey, this.key, docKey);
+    let handle: SessionLockHandle | undefined;
+    try {
+      handle = await this.sessionLock.acquire(lockName);
+    } catch (err) {
+      logger.warn(
+        `[PS] c:"${this.getKey()}" d:"${docKey}" session probe failed:`,
+        err,
+      );
+      return;
+    }
+    if (!handle) {
+      // Another session owns the document now; its envelope is not ours.
+      return;
+    }
+    handle.release();
+    await this.removeFromStore(docKey);
   }
 
   /**
@@ -4576,17 +4856,21 @@ export class Client {
         }
       }
 
+      // The push the server rejected is behind us, so let the sync loop take
+      // this document again. Reaching here from an explicit `client.sync(doc)`
+      // is the way back for a document parked by a size rejection. Cleared
+      // before `synced` is published, as the refusal is recorded before
+      // `sync-failed`: a subscriber that deactivates from the event must see
+      // the document as one a keepalive deactivate may detach.
+      attachment.clearWriteRejected();
+      attachment.clearPushRefused();
+
       attachment.resource.publish([
         {
           type: DocEventType.SyncStatusChanged,
           value: DocSyncStatus.Synced,
         },
       ]);
-
-      // The push the server rejected is behind us, so let the sync loop take
-      // this document again. Reaching here from an explicit `client.sync(doc)`
-      // is the way back for a document parked by a size rejection.
-      attachment.clearWriteRejected();
 
       // NOTE(chacha912): If a document has been removed, watchStream should
       // be disconnected to not receive an event for that document.
@@ -4616,22 +4900,32 @@ export class Client {
       if (!ownsAttachment()) {
         return doc;
       }
+
+      // The server refused to store what was pushed, and will refuse it again:
+      // the push is not retried for these codes, and the sync loop parks this
+      // document. `sync-failed` alone cannot be told apart from a network
+      // blip, so report the reason too. Both happen here, next to the status
+      // the app already gets, so they cover the sync loop, an explicit
+      // `sync(doc)` and a Manual-mode document alike.
+      //
+      // The refusal is recorded for a keepalive deactivate, which leaves the
+      // document out of its detaches. It is not the loop's park: only the loop
+      // parks, as before, so a push refused off the loop does not change what
+      // the loop does with the document later. The record goes first, before
+      // any event: a subscriber that deactivates from `sync-failed` must
+      // already see it.
+      const rejection = unretryableWriteCodes.find((code) =>
+        isErrorCode(err, code),
+      );
+      if (rejection) {
+        attachment.markPushRefused();
+      }
       doc.publish([
         {
           type: DocEventType.SyncStatusChanged,
           value: DocSyncStatus.SyncFailed,
         },
       ]);
-
-      // The server refused to store what was pushed, and will refuse it again:
-      // the push is not retried for these codes, and the sync loop parks this
-      // document. `sync-failed` alone cannot be told apart from a network
-      // blip, so report the reason too. Published here, next to the status the
-      // app already gets, so it covers the sync loop and an explicit
-      // `sync(doc)` alike.
-      const rejection = unretryableWriteCodes.find((code) =>
-        isErrorCode(err, code),
-      );
       if (rejection) {
         doc.publish([
           {

@@ -31,6 +31,9 @@ import {
 } from '@yorkie-js/sdk/src/api/yorkie/v1/resources_pb';
 import { AttachDocumentResponseSchema } from '@yorkie-js/sdk/src/api/yorkie/v1/yorkie_pb';
 import { Code, YorkieError } from '@yorkie-js/sdk/src/util/error';
+import { converter } from '@yorkie-js/sdk/src/api/converter';
+import { MemoryDocStore } from '@yorkie-js/sdk/src/client/doc-store';
+import { PresenceChangeType } from '@yorkie-js/sdk/src/document/presence/change';
 
 /**
  * `deferred` returns a promise whose settlement the test controls. It stands
@@ -53,12 +56,14 @@ const clientKey = 'keepalive-client';
 function makeClient(
   deactivateClient: () => Promise<unknown>,
   rpc: Record<string, unknown> = {},
+  opts: Record<string, unknown> = {},
 ) {
   const client = new yorkie.Client({
     rpcAddr: 'http://localhost',
     apiKey,
     key: clientKey,
     deactivateOnUnload: false,
+    ...opts,
   });
   let n = 0;
   (client as any).rpcClient = {
@@ -136,9 +141,48 @@ function attachLocally(client: any, doc: Document<any>) {
     needRealtimeSync: () => false,
     waitForSyncComplete: async () => undefined,
     markDetaching: () => undefined,
+    isDetaching: () => false,
     resetDetaching: () => undefined,
+    isWriteRejected: () => false,
+    isPushRefused: () => false,
     cancelWatchStream: () => undefined,
   });
+}
+
+/**
+ * `emptyPack` is the smallest pack `attachResponse` can acknowledge: no
+ * changes, and a checkpoint at zero.
+ */
+function emptyPack(): PbChangePack {
+  return create(ChangePackSchema, { checkpoint: create(CheckpointSchema) });
+}
+
+/**
+ * `waitFor` polls `cond` until it holds, failing after `timeout` ms. The
+ * deferred `DeactivateClient` is sent from a `then` on the detaches, so it
+ * lands a few microtasks after the response the test resolves.
+ */
+async function waitFor(cond: () => boolean, timeout = 1000): Promise<void> {
+  const deadline = Date.now() + timeout;
+  while (!cond()) {
+    if (Date.now() > deadline) throw new Error('waitFor: timed out');
+    await new Promise((r) => setTimeout(r, 5));
+  }
+}
+
+/**
+ * `waitUntil` is `waitFor` for a condition that has to be read asynchronously,
+ * such as a store removal that lands after the detach it is chained to.
+ */
+async function waitUntil(
+  cond: () => Promise<boolean>,
+  timeout = 1000,
+): Promise<void> {
+  const deadline = Date.now() + timeout;
+  while (!(await cond())) {
+    if (Date.now() > deadline) throw new Error('waitUntil: timed out');
+    await new Promise((r) => setTimeout(r, 5));
+  }
 }
 
 async function settles(p: Promise<unknown>, ms = 50): Promise<boolean> {
@@ -263,6 +307,481 @@ describe('deactivate({ keepalive: true }) without a response', () => {
 
     const rpc = (client as any).rpcClient.deactivateClient;
     expect(rpc.mock.calls[0][1].headers['x-yorkie-keepalive']).toBe('1');
+  });
+
+  it('waits for the flushing detach before sending DeactivateClient', async () => {
+    const sent = deferred<void>();
+    const response = deferred<any>();
+    const client: any = makeClient(async () => ({}), {
+      attachDocument: vi.fn(async (req: any) =>
+        attachResponse('mid-detach', req.changePack),
+      ),
+      detachDocument: vi.fn(() => {
+        sent.resolve();
+        return response.promise;
+      }),
+    });
+    await client.activate();
+    const doc = new Document<{ k: string }>('mid-detach');
+    await client.attach(doc, { syncMode: SyncMode.Manual });
+    doc.update((r) => {
+      r.k = 'typed';
+    });
+
+    await client.deactivate({ keepalive: true });
+    await sent.promise;
+
+    // `DeactivateClient` carries no changes and the server refuses a detach
+    // that lands after it, so it waits on the detach that carries them.
+    expect(await settles(response.promise, 20)).toBe(false);
+    expect(client.rpcClient.deactivateClient).not.toHaveBeenCalled();
+
+    response.resolve(attachResponse('mid-detach', emptyPack()));
+    await waitFor(
+      () => client.rpcClient.deactivateClient.mock.calls.length > 0,
+    );
+    expect(client.rpcClient.deactivateClient).toHaveBeenCalledTimes(1);
+  });
+
+  it('gives up on a detach that never answers and still deactivates', async () => {
+    const sent = deferred<void>();
+    const response = deferred<any>();
+    const client: any = makeClient(async () => ({}), {
+      attachDocument: vi.fn(async (req: any) =>
+        attachResponse('stalled-detach', req.changePack),
+      ),
+      detachDocument: vi.fn(() => {
+        sent.resolve();
+        return response.promise;
+      }),
+    });
+    await client.activate();
+    const doc = new Document<{ k: string }>('stalled-detach');
+    await client.attach(doc, { syncMode: SyncMode.Manual });
+    doc.update((r) => {
+      r.k = 'typed';
+    });
+
+    vi.useFakeTimers();
+    try {
+      await client.deactivate({ keepalive: true });
+      await sent.promise;
+
+      // The wait orders the two requests on the server; it is not a condition
+      // for sending. A caller still running when it runs out — an SPA
+      // unmount, a page back from the bfcache — must not be left activated on
+      // the server until its deactivate threshold.
+      expect(client.rpcClient.deactivateClient).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(9999);
+      expect(client.rpcClient.deactivateClient).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(client.rpcClient.deactivateClient).toHaveBeenCalledTimes(1);
+      expect(client.rpcClient.deactivateClient.mock.calls[0][0].clientId).toBe(
+        'id-1',
+      );
+
+      // The detach answers after all: `DeactivateClient` is not sent twice.
+      response.resolve(attachResponse('stalled-detach', emptyPack()));
+      await vi.advanceTimersByTimeAsync(10000);
+      expect(client.rpcClient.deactivateClient).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('sends DeactivateClient once when the detach answers before the timer', async () => {
+    const sent = deferred<void>();
+    const response = deferred<any>();
+    const client: any = makeClient(async () => ({}), {
+      attachDocument: vi.fn(async (req: any) =>
+        attachResponse('answered-detach', req.changePack),
+      ),
+      detachDocument: vi.fn(() => {
+        sent.resolve();
+        return response.promise;
+      }),
+    });
+    await client.activate();
+    const doc = new Document<{ k: string }>('answered-detach');
+    await client.attach(doc, { syncMode: SyncMode.Manual });
+    doc.update((r) => {
+      r.k = 'typed';
+    });
+
+    vi.useFakeTimers();
+    try {
+      await client.deactivate({ keepalive: true });
+      await sent.promise;
+      const timers = vi.getTimerCount();
+
+      response.resolve(attachResponse('answered-detach', emptyPack()));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(client.rpcClient.deactivateClient).toHaveBeenCalledTimes(1);
+      // The answer cleared the flush timer, so nothing is left to fire.
+      expect(vi.getTimerCount()).toBe(timers - 1);
+
+      await vi.advanceTimersByTimeAsync(10000);
+      expect(client.rpcClient.deactivateClient).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('mints the presence clear when the attachment is detaching without one queued', async () => {
+    const detachDocument = vi.fn(async (req: any) =>
+      attachResponse('no-clear-yet', req.changePack),
+    );
+    const client: any = makeClient(async () => ({}), {
+      attachDocument: vi.fn(async (req: any) =>
+        attachResponse('no-clear-yet', req.changePack),
+      ),
+      detachDocument,
+    });
+    await client.activate();
+    const doc = new Document<{ k: string }>('no-clear-yet');
+    await client.attach(doc, { syncMode: SyncMode.Manual });
+    doc.update((r) => {
+      r.k = 'typed';
+    });
+    // `resync` marks the attachment detaching before it mints anything, and
+    // a client's own detach does not clear presence on the server.
+    client.attachmentMap.get('no-clear-yet').markDetaching();
+    expect(doc.hasLocalPresenceClear()).toBe(false);
+
+    await client.deactivate({ keepalive: true });
+    await waitFor(() => detachDocument.mock.calls.length > 0);
+
+    const types = converter
+      .fromChangePack(detachDocument.mock.calls[0][0].changePack)
+      .getChanges()
+      .map((c) => c.getPresenceChange()?.type);
+    expect(types).toContain(PresenceChangeType.Clear);
+  });
+
+  it('sends the deferred DeactivateClient with the id of the session it closes', async () => {
+    const sent = deferred<void>();
+    const response = deferred<any>();
+    const client: any = makeClient(async () => ({}), {
+      attachDocument: vi.fn(async (req: any) =>
+        attachResponse('reactivated-mid-detach', req.changePack),
+      ),
+      detachDocument: vi.fn(() => {
+        sent.resolve();
+        return response.promise;
+      }),
+    });
+    await client.activate();
+    const firstID = client.getID();
+    const doc = new Document<{ k: string }>('reactivated-mid-detach');
+    await client.attach(doc, { syncMode: SyncMode.Manual });
+    doc.update((r) => {
+      r.k = 'typed';
+    });
+
+    await client.deactivate({ keepalive: true });
+    await sent.promise;
+
+    // The app brings the client back up while the flushing detach is still in
+    // flight — the window the deferred `DeactivateClient` opens. The request
+    // must close the session it was made for, not the one that replaced it.
+    await client.activate();
+    const secondID = client.getID();
+    expect(secondID).not.toBe(firstID);
+
+    response.resolve(attachResponse('reactivated-mid-detach', emptyPack()));
+    await waitFor(
+      () => client.rpcClient.deactivateClient.mock.calls.length > 0,
+    );
+
+    const rpc = client.rpcClient.deactivateClient;
+    expect(rpc).toHaveBeenCalledTimes(1);
+    expect(rpc.mock.calls[0][0].clientId).toBe(firstID);
+    expect(client.isActive()).toBe(true);
+    expect(client.getID()).toBe(secondID);
+  });
+
+  it('drops the local changes the flushing detach pushed', async () => {
+    const response = deferred<any>();
+    const sentPack = deferred<PbChangePack>();
+    const client: any = makeClient(async () => ({}), {
+      attachDocument: vi.fn(async (req: any) =>
+        attachResponse('flushed-doc', req.changePack),
+      ),
+      detachDocument: vi.fn((req: any) => {
+        sentPack.resolve(req.changePack);
+        return response.promise;
+      }),
+    });
+    await client.activate();
+    const doc = new Document<{ k: string }>('flushed-doc');
+    await client.attach(doc, { syncMode: SyncMode.Manual });
+    doc.update((r) => {
+      r.k = 'typed';
+    });
+    expect(doc.hasLocalOperations()).toBe(true);
+
+    await client.deactivate({ keepalive: true });
+    const pushed = await sentPack.promise;
+    response.resolve(attachResponse('flushed-doc', pushed));
+    await waitFor(() => !doc.hasLocalChanges());
+
+    // The server took these changes. Left queued, a re-attach — or a restore
+    // of the offline envelope — would push them again under a new client,
+    // which lands them a second time instead of skipping them.
+    expect(doc.hasLocalChanges()).toBe(false);
+  });
+
+  it('does not let a late answer ack changes made after a re-anchor', async () => {
+    const response = deferred<any>();
+    const sentPack = deferred<PbChangePack>();
+    const client: any = makeClient(async () => ({}), {
+      attachDocument: vi.fn(async (req: any) =>
+        attachResponse('reanchored-doc', req.changePack),
+      ),
+      detachDocument: vi.fn((req: any) => {
+        sentPack.resolve(req.changePack);
+        return response.promise;
+      }),
+    });
+    await client.activate();
+    const doc = new Document<{ k: string }>('reanchored-doc');
+    await client.attach(doc, { syncMode: SyncMode.Manual });
+    doc.update((r) => {
+      r.k = 'typed';
+    });
+
+    await client.deactivate({ keepalive: true });
+    const pushed = await sentPack.promise;
+
+    // Before the answer lands, the document is re-anchored — which restarts
+    // `clientSeq` — and edited again. The old answer's checkpoint now covers
+    // a change it never carried.
+    doc.resetForReanchor();
+    doc.update((r) => {
+      r.k = 'after';
+    });
+    response.resolve(attachResponse('reanchored-doc', pushed));
+    await new Promise((r) => setTimeout(r, 20));
+
+    expect(doc.hasLocalOperations()).toBe(true);
+  });
+
+  it('leaves a store-backed client to DeactivateClient, keeping its unpushed changes in the store', async () => {
+    const store = new MemoryDocStore();
+    const detachDocument = vi.fn();
+    const client: any = makeClient(
+      async () => ({}),
+      {
+        attachDocument: vi.fn(async (req: any) =>
+          attachResponse('stored-doc', req.changePack),
+        ),
+        detachDocument,
+      },
+      { store },
+    );
+    await client.activate();
+    const doc = new Document<{ k: string }>('stored-doc');
+    await client.attach(doc, { syncMode: SyncMode.Manual });
+    doc.update((r) => {
+      r.k = 'typed';
+    });
+    await client.persistQueues.get(client.storeKey('stored-doc'));
+
+    await client.deactivate({ keepalive: true });
+
+    // The store holds the unpushed changes and the next attach resumes them;
+    // a flush would push them now and again on that resume.
+    expect(detachDocument).not.toHaveBeenCalled();
+    expect(client.rpcClient.deactivateClient).toHaveBeenCalledTimes(1);
+    expect(doc.hasLocalOperations()).toBe(true);
+    expect(await store.load(client.storeKey('stored-doc'))).toBeDefined();
+  });
+
+  it('flushes a store-backed document persistence was latched off for', async () => {
+    const store = new MemoryDocStore();
+    const sentPack = deferred<PbChangePack>();
+    const client: any = makeClient(
+      async () => ({}),
+      {
+        attachDocument: vi.fn(async (req: any) =>
+          attachResponse('over-budget-doc', req.changePack),
+        ),
+        detachDocument: vi.fn(async (req: any) => {
+          sentPack.resolve(req.changePack);
+          return attachResponse('over-budget-doc', req.changePack);
+        }),
+      },
+      // The first snapshot is over budget, so no persist subscription is
+      // installed and the store never sees this document's changes.
+      { store, maxPersistBytes: 1 },
+    );
+    await client.activate();
+    const doc = new Document<{ k: string }>('over-budget-doc');
+    await client.attach(doc, { syncMode: SyncMode.Manual });
+    doc.update((r) => {
+      r.k = 'typed';
+    });
+    expect(client.persistStates.has(client.storeKey('over-budget-doc'))).toBe(
+      false,
+    );
+
+    await client.deactivate({ keepalive: true });
+
+    // Nothing else carries these changes: the store has no entry to resume.
+    const pushed = await sentPack.promise;
+    expect(pushed.changes.length).toBeGreaterThan(0);
+    await waitFor(
+      () => client.rpcClient.deactivateClient.mock.calls.length > 0,
+    );
+    expect(
+      await store.load(client.storeKey('over-budget-doc')),
+    ).toBeUndefined();
+  });
+
+  /**
+   * `poisonedClient` stands up a store-backed client holding one attached
+   * document whose append log has a hole — the case `deactivateKeepalive`
+   * flushes, because the store cannot be replayed past it. `answer` gates the
+   * detach's response so a test can look at the store before and after it.
+   */
+  async function poisonedClient(
+    detachAnswer: (req: any) => Promise<unknown>,
+    opts: Record<string, unknown> = {},
+  ) {
+    const store = new MemoryDocStore();
+    const sentPack = deferred<PbChangePack>();
+    const client: any = makeClient(
+      async () => ({}),
+      {
+        attachDocument: vi.fn(async (req: any) =>
+          attachResponse('poisoned-doc', req.changePack),
+        ),
+        detachDocument: vi.fn(async (req: any) => {
+          sentPack.resolve(req.changePack);
+          return detachAnswer(req);
+        }),
+      },
+      { store, ...opts },
+    );
+    await client.activate();
+    const doc = new Document<{ k: string }>('poisoned-doc');
+    await client.attach(doc, { syncMode: SyncMode.Manual });
+    // An append failed, so the log has a hole and cannot be replayed past it.
+    client.persistStates.get(client.storeKey('poisoned-doc')).poisoned = true;
+    // Snapshot repair is off too, so the hole stays.
+    client.persistDisabled.add(client.storeKey('poisoned-doc'));
+    doc.update((r) => {
+      r.k = 'typed';
+    });
+    const storeKey = client.storeKey('poisoned-doc');
+    await client.persistQueues.get(storeKey);
+    expect(await store.load(storeKey)).toBeDefined();
+    return { client, store, storeKey, sentPack };
+  }
+
+  it('flushes a store-backed document whose append log is poisoned', async () => {
+    const answered = deferred<void>();
+    const { client, store, storeKey, sentPack } = await poisonedClient(
+      async (req: any) => {
+        await answered.promise;
+        return attachResponse('poisoned-doc', req.changePack);
+      },
+    );
+
+    await client.deactivate({ keepalive: true });
+
+    const pushed = await sentPack.promise;
+    expect(pushed.changes.length).toBeGreaterThan(0);
+    // Not while the detach is outstanding: until the server has taken that
+    // push, the holed envelope is the only durable copy of these edits.
+    expect(await store.load(storeKey)).toBeDefined();
+
+    answered.resolve();
+    // Answered: the envelope is superseded by the push and names a row this
+    // detach left, so it must not be resumed from.
+    await waitUntil(async () => (await store.load(storeKey)) === undefined);
+  });
+
+  it('keeps the envelope of a flushed document whose detach fails', async () => {
+    const { client, store, storeKey, sentPack } = await poisonedClient(
+      async () => {
+        throw clientNotFoundError();
+      },
+    );
+
+    await client.deactivate({ keepalive: true });
+
+    await sentPack.promise;
+    await waitFor(
+      () => client.rpcClient.deactivateClient.mock.calls.length > 0,
+    );
+    // The server took nothing, so the envelope — holed as it is — is all that
+    // is left of the session. Dropping it would be the data loss.
+    expect(await store.load(storeKey)).toBeDefined();
+  });
+
+  it('leaves the envelope alone once another session holds the document', async () => {
+    const answered = deferred<void>();
+    let heldElsewhere = false;
+    const sessionLock = {
+      acquire: vi.fn(async () =>
+        heldElsewhere ? undefined : { release: () => {} },
+      ),
+    };
+    const { client, store, storeKey, sentPack } = await poisonedClient(
+      async (req: any) => {
+        await answered.promise;
+        return attachResponse('poisoned-doc', req.changePack);
+      },
+      { sessionLock },
+    );
+
+    await client.deactivate({ keepalive: true });
+    await sentPack.promise;
+    // A page frozen in the back/forward cache processes the answer long after
+    // another tab has taken the document — and its envelope — over.
+    heldElsewhere = true;
+    answered.resolve();
+
+    await waitFor(
+      () => client.rpcClient.deactivateClient.mock.calls.length > 0,
+    );
+    await new Promise((r) => setTimeout(r, 20));
+    expect(await store.load(storeKey)).toBeDefined();
+  });
+
+  it('mints a final clear when a later presence change follows a queued clear', async () => {
+    const detachDocument = vi.fn(async (req: any) =>
+      attachResponse('clear-then-put', req.changePack),
+    );
+    const client: any = makeClient(async () => ({}), {
+      attachDocument: vi.fn(async (req: any) =>
+        attachResponse('clear-then-put', req.changePack),
+      ),
+      detachDocument,
+    });
+    await client.activate();
+    const doc = new Document<{ k: string }, { name: string }>('clear-then-put');
+    await client.attach(doc, {
+      syncMode: SyncMode.Manual,
+      initialPresence: { name: 'a' },
+    });
+    doc.update((_, p) => p.clear());
+    doc.update((r, p) => {
+      r.k = 'back';
+      p.set({ name: 'back' });
+    });
+    expect(doc.hasLocalPresenceClear()).toBe(false);
+
+    await client.deactivate({ keepalive: true });
+    await waitFor(() => detachDocument.mock.calls.length > 0);
+
+    const types = converter
+      .fromChangePack(detachDocument.mock.calls[0][0].changePack)
+      .getChanges()
+      .map((c) => c.getPresenceChange()?.type)
+      .filter((t) => t !== undefined);
+    expect(types[types.length - 1]).toBe(PresenceChangeType.Clear);
   });
 
   it('tears down locally when the request cannot even be sent', async () => {

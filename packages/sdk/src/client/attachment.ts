@@ -115,6 +115,7 @@ export class Attachment<R extends Attachable> {
   private syncPromise?: Promise<void>;
   private _detaching = false;
   private _writeRejected = false;
+  private _pushRefused = false;
 
   constructor(
     reconnectStreamDelay: (err?: unknown) => number,
@@ -297,6 +298,37 @@ export class Attachment<R extends Attachable> {
    */
   public clearWriteRejected(): void {
     this._writeRejected = false;
+  }
+
+  /**
+   * `markPushRefused` records that the server refused this attachment's last
+   * push outright (`ErrDocumentSizeExceedsLimit`, `ErrChangeTooLarge`), on
+   * whichever path pushed it: the sync loop, an explicit `client.sync(doc)`,
+   * or a Manual-mode document. A keepalive deactivate reads it to leave the
+   * document out of its detaches, which the server would refuse the same way.
+   *
+   * It is kept apart from `markWriteRejected` on purpose. That one parks the
+   * attachment in the sync loop, and only the loop sets it; this one parks
+   * nothing, so a push refused off the loop does not change what the loop
+   * does with the document afterwards.
+   */
+  public markPushRefused(): void {
+    this._pushRefused = true;
+  }
+
+  /**
+   * `isPushRefused` returns whether the server refused this attachment's
+   * last push outright, on any sync path.
+   */
+  public isPushRefused(): boolean {
+    return this._pushRefused;
+  }
+
+  /**
+   * `clearPushRefused` forgets the refusal once a push has been accepted.
+   */
+  public clearPushRefused(): void {
+    this._pushRefused = false;
   }
 
   /**
