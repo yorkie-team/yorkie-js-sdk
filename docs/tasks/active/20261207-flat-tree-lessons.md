@@ -58,3 +58,8 @@
 - Bound what is free to send, not what is paid for. Counting every token
   against one budget per message refused a pull pack of honest pastes;
   only ghost counts cost no bytes, so only they need the shared budget.
+- A failure path that only covers the failures someone thought of leaks
+  on the rest. Turning the known failures into a returned value dropped the
+  catch that also covered the unknown ones, so a throw left the view stale
+  and the pending pairs lost. Keep one catch around the whole step and turn
+  whatever it catches into the same value.

@@ -111,7 +111,8 @@ one level deeper (`flat_deepen.ts`).
   covers (`validateRestore`), so a restore applies whole or not at all. Past that
   check only a broken invariant can fail; such a failure comes back with
   what was done before it, which the caller accounts before it reports the
-  error (an internal error, never the refusal of a bad span).
+  error (`ErrBrokenRestore`, an internal error that keeps the original as
+  its cause, never the refusal of a bad span).
 
 ### View schema stored in the element
 

@@ -78,5 +78,15 @@ not change. Design: [flat-tree.md](../../design/flat-tree.md).
       changes, equal to yorkie's `cr3` in XML and views; events equal to
       `FlatTreeChanges` (1,144,786 events, 0 mismatches); `flat_tree_test.ts` (11) against yorkie's
       branch server
+- [x] Round 4: `CRDTFlatTree.restore` marks the view dirty again when
+      `rga.restore` throws, as when it reports broken; a throw in the span
+      loop or after it comes back as broken, a `YorkieError` with code
+      `ErrBrokenRestore` and the original as `cause`; `Text.restore`
+      returns broken so `EditOperation` accounts before it throws; the
+      spent ghost budget is clamped as in yorkie (36551370)
+- [x] Round 4 verification: the gate; JS sets `cr4` against `cr3`: no cell
+      changes, equal to yorkie's `cr4` in XML and views; events equal to
+      `FlatTreeChanges` (1,144,786 events, 0 mismatches);
+      `flat_tree_test.ts` (11) against yorkie's branch server
 - [ ] Table merged cells (deferred; see the design's Known Limitations)
 - [ ] Archive this pair before the pull request merges
