@@ -134,6 +134,9 @@ export enum Code {
 export class YorkieError extends Error {
   name = 'YorkieError';
   stack?: string;
+  // Declared here as well as by ES2022's Error, so a package that type-checks
+  // these sources against an older lib (the React package) still sees it.
+  declare cause?: unknown;
 
   constructor(
     readonly code: Code,
