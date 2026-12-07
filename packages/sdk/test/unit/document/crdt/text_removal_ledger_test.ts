@@ -18,7 +18,7 @@
 // rga_tree_split_test.go, text_restore_test.go and edit_reconcile_test.go
 // (yorkie-team/yorkie#2310).
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { Document } from '@yorkie-js/sdk/src/document/document';
 import { Text } from '@yorkie-js/sdk/src/yorkie';
 import { CRDTRoot } from '@yorkie-js/sdk/src/document/crdt/root';
@@ -251,5 +251,31 @@ describe('EditOperation empty undo', () => {
     const reverse = result.reverseOp as EditOperation;
     expect(reverse).toBeInstanceOf(EditOperation);
     expect(reverse.getFromPos().getRelativeOffset()).toBe(0);
+  });
+});
+
+describe('Text restore failing past its check', () => {
+  // A failure past the check, which only a broken invariant can make, comes
+  // back with what was done, which EditOperation accounts before it throws.
+  it('returns what it did with the error', () => {
+    const text = seededText(a(1));
+    const [, , , , , spans] = deleteRange(text, 2, 6, a(2));
+    const middle = [
+      { ...spans[0], start: 3, end: 5, value: CRDTTextValue.create('34') },
+    ];
+    const spy = vi
+      .spyOn(RGATreeSplit.prototype, 'findIndexesFromRange')
+      .mockImplementation(() => {
+        throw new Error('no index');
+      });
+    try {
+      const result = text.restore(middle, a(3));
+      expect(result[5]).toBeInstanceOf(Error);
+      expect(result[0].length).toBe(1);
+      expect(result[4].length).toBeGreaterThan(0);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(text.toString()).toBe('01346789');
   });
 });

@@ -15,6 +15,7 @@
  */
 
 import { TimeTicket } from '@yorkie-js/sdk/src/document/time/ticket';
+import { YorkieError } from '@yorkie-js/sdk/src/util/error';
 import { VersionVector } from '@yorkie-js/sdk/src/document/time/version_vector';
 import { Indexable } from '@yorkie-js/sdk/src/document/document';
 import { RHT, RHTNode, RHTWrite } from '@yorkie-js/sdk/src/document/crdt/rht';
@@ -371,7 +372,10 @@ export class CRDTText<A extends Indexable = Indexable> extends CRDTElement {
     Array<TextChange<A>>,
     DataSize,
     Array<GCPair>,
+    YorkieError | undefined,
   ] {
+    // A failure past the check comes back as `broken`, with what was done,
+    // which the caller accounts before it throws.
     const [
       untombstoned,
       recreated,
@@ -380,16 +384,13 @@ export class CRDTText<A extends Indexable = Indexable> extends CRDTElement {
       pendingGCPairs,
       broken,
     ] = this.rgaTreeSplit.restore(spans, executedAt, fallbackAnchor);
-    // A text value is never a ghost, so nothing breaks past the check.
-    if (broken) {
-      throw broken;
-    }
     return [
       untombstoned,
       recreated,
       this.toTextChanges(valueChanges),
       liveDiff,
       pendingGCPairs,
+      broken,
     ];
   }
 

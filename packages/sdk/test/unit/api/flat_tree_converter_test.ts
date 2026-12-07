@@ -768,6 +768,37 @@ describe('FlatTree converter', () => {
       expect((err as YorkieError).code).toBe(Code.ErrInvalidArgument);
     });
 
+    it("a snapshot's budget is what its pack left, within bounds", () => {
+      const snapshot = toBinary(
+        SnapshotSchema,
+        create(SnapshotSchema, {
+          root: create(JSONElementSchema, {
+            body: {
+              case: 'jsonObject',
+              value: create(JSONElement_JSONObjectSchema, {
+                createdAt: pbInitialTick(),
+                nodes: [
+                  create(RHTNodeSchema, {
+                    key: 'a',
+                    element: pbTree(node(0, true, ghosts(2))),
+                  }),
+                ],
+              }),
+            },
+          }),
+        }),
+      );
+      expect(() =>
+        converter.bytesToSnapshot(snapshot, MaxFlatTreeTokens - 2),
+      ).not.toThrow();
+      // more spent than the budget holds leaves nothing
+      const err = errorOf(() =>
+        converter.bytesToSnapshot(snapshot, MaxFlatTreeTokens + 5),
+      );
+      expect((err as YorkieError).code).toBe(Code.ErrInvalidArgument);
+      expect(() => converter.bytesToSnapshot(snapshot, -5)).not.toThrow();
+    });
+
     it('the limit counts the trees of a whole snapshot', () => {
       const root = (...keys: Array<string>) =>
         toBinary(

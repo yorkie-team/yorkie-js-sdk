@@ -23,6 +23,7 @@ import {
 } from '@yorkie-js/sdk/src/document/time/ticket';
 import { VersionVector } from '@yorkie-js/sdk/src/document/time/version_vector';
 import {
+  RGATreeSplit,
   RGATreeSplitNodeID,
   RGATreeSplitPos,
 } from '@yorkie-js/sdk/src/document/crdt/rga_tree_split';
@@ -165,6 +166,57 @@ describe('TestFlatTreeEdit', () => {
       spy.mockRestore();
     }
     expect(tree.toXML()).toBe('<root><p>a</p><p>def</p></root>');
+    expectRebuiltSize(root);
+  });
+
+  it('a restore that fails after its loop is accounted and rebuilt', () => {
+    const [root, tree] = newFlatTreeTestRoot();
+    const head = RGATreeSplitNodeID.of(TimeTicket.of(1n, 1, actor), 0);
+    // remove "bc", then undo it: the restore revives the tokens, then fails
+    // to locate what it revived
+    const edit = FlatTreeEditOperation.create(
+      tree.getCreatedAt(),
+      RGATreeSplitPos.of(head, 3),
+      RGATreeSplitPos.of(head, 5),
+      undefined,
+      tick(2),
+    );
+    const reverse = edit.execute(root, OpSource.Local)
+      .reverseOp as FlatTreeEditOperation;
+    expect(tree.toXML()).toBe('<root><p>a</p><p>def</p></root>');
+
+    let inRestore = false;
+    const restore = RGATreeSplit.prototype.restore;
+    const find = RGATreeSplit.prototype.findIndexesFromRange;
+    const spies = [
+      vi.spyOn(RGATreeSplit.prototype, 'restore').mockImplementation(function (
+        this: any,
+        ...args: Array<any>
+      ) {
+        inRestore = true;
+        try {
+          return (restore as any).apply(this, args);
+        } finally {
+          inRestore = false;
+        }
+      }),
+      vi
+        .spyOn(RGATreeSplit.prototype, 'findIndexesFromRange')
+        .mockImplementation(function (this: any, ...args: Array<any>) {
+          if (inRestore) {
+            throw new Error('no index');
+          }
+          return (find as any).apply(this, args);
+        }),
+    ];
+    try {
+      reverse.setExecutedAt(tick(3));
+      expect(() => reverse.execute(root, OpSource.UndoRedo)).toThrow();
+    } finally {
+      spies.forEach((spy) => spy.mockRestore());
+    }
+    // the tokens came back: the view shows them and the size counts them
+    expect(tree.toXML()).toBe('<root><p>abc</p><p>def</p></root>');
     expectRebuiltSize(root);
   });
 

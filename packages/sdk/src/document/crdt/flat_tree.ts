@@ -961,7 +961,15 @@ export class CRDTFlatTree extends CRDTElement {
     // refused before anything changes
     this.validateRestore(spans);
     this.version++;
-    const result = this.rga.restore(spans, executedAt, fallbackAnchor);
+    let result;
+    try {
+      result = this.rga.restore(spans, executedAt, fallbackAnchor);
+    } catch (err) {
+      // Past the check only a broken invariant throws, with some spans
+      // restored: the view is rebuilt whole.
+      this.flatDirtyAll = true;
+      throw err;
+    }
     if (result[5]) {
       // Some of the spans were restored: the view is rebuilt whole.
       this.flatDirtyAll = true;

@@ -31,6 +31,8 @@ import { CRDTRoot } from '@yorkie-js/sdk/src/document/crdt/root';
 import { TimeTicket } from '@yorkie-js/sdk/src/document/time/ticket';
 import { VersionVector } from '@yorkie-js/sdk/src/document/time/version_vector';
 import { DataSize } from '@yorkie-js/sdk/src/util/resource';
+import { YorkieError } from '@yorkie-js/sdk/src/util/error';
+import { vi } from 'vitest';
 
 const actorA = '000000000000000000000001';
 const actorB = '000000000000000000000002';
@@ -376,7 +378,7 @@ describe('RGATreeSplit restore failing midway', () => {
     Object.assign(ghostFault, { armed: true, canRefillOK: 1, calls: 0 });
     try {
       const [untombstoned, , , , , err] = f.s.restore(spans, f.tick(actorA));
-      expect(err).toBeInstanceOf(Error);
+      expect((err as YorkieError).code).toBe('ErrBrokenRestore');
       expect(untombstoned.length).toBe(1);
       expect(untombstoned[0].getValue().toString()).toBe('ab');
       expect(f.text()).toBe('abef');
@@ -399,7 +401,8 @@ describe('RGATreeSplit restore failing midway', () => {
         spans,
         f.tick(actorA),
       );
-      expect(err).toBeInstanceOf(Error);
+      expect((err as YorkieError).code).toBe('ErrBrokenRestore');
+      expect(((err as Error).cause as Error).message).toBe('refill fault');
       // the ghost is reported, so its pair is released, but stays counted
       // in live once; the tombstone revived moves its size from gc to live
       // when its pair is released, outside liveDiff
@@ -416,5 +419,35 @@ describe('RGATreeSplit restore failing midway', () => {
     } finally {
       Object.assign(ghostFault, { armed: false, refillFails: false });
     }
+  });
+
+  it('a failure after the loop', () => {
+    // "abcd" is removed whole and its middle restored, which splits the
+    // tombstone: the remainders are pairs the caller has to register even
+    // when locating the revived content then fails
+    const f = new Replica(true);
+    f.edit(actorA, 0, 0, 'abcd');
+    const { spans } = f.edit(actorA, 0, 4);
+    const middle = [
+      { ...spans[0], start: 1, end: 3, value: new GhostValue('bc') },
+    ];
+    const spy = vi
+      .spyOn(RGATreeSplit.prototype, 'findIndexesFromRange')
+      .mockImplementation(() => {
+        throw new Error('no index');
+      });
+    try {
+      const [untombstoned, , , , pending, err] = f.s.restore(
+        middle,
+        f.tick(actorA),
+      );
+      expect((err as YorkieError).code).toBe('ErrBrokenRestore');
+      expect(((err as Error).cause as Error).message).toBe('no index');
+      expect(untombstoned.length).toBe(1);
+      expect(pending.length).toBeGreaterThan(0);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(f.text()).toBe('bc');
   });
 });

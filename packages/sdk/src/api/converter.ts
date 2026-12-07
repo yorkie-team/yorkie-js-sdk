@@ -2575,7 +2575,9 @@ type FlatBudget = { left: number };
  * characters decoded already.
  */
 function newFlatBudget(spent = 0): FlatBudget {
-  return { left: MaxFlatTreeTokens - Math.max(spent, 0) };
+  return {
+    left: MaxFlatTreeTokens - Math.min(Math.max(spent, 0), MaxFlatTreeTokens),
+  };
 }
 
 /**

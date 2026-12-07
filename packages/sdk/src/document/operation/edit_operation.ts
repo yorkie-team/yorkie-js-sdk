@@ -203,7 +203,7 @@ export class EditOperation extends Operation {
 
       // 2. Revive the content the reversed edit removed (by identity).
       if (toRestore.length) {
-        const [untombstoned, , changes, liveDiff, pendingGCPairs] =
+        const [untombstoned, , changes, liveDiff, pendingGCPairs, broken] =
           text.restore(toRestore, this.getExecutedAt(), this.fromPos);
         if (text.hasCancelledRemovals()) {
           root.registerLedgerHolder(text);
@@ -223,6 +223,11 @@ export class EditOperation extends Operation {
           });
         }
         addDataSizes(totalDiff, liveDiff);
+        if (broken) {
+          // accounted, as far as the restore went
+          root.acc(totalDiff);
+          throw broken;
+        }
         for (const c of changes) {
           opInfos.push(toOpInfo(c));
         }
