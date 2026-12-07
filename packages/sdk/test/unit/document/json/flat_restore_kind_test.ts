@@ -24,7 +24,11 @@ import { ChangePack } from '@yorkie-js/sdk/src/document/change/change_pack';
 import { Checkpoint } from '@yorkie-js/sdk/src/document/change/checkpoint';
 import { Change } from '@yorkie-js/sdk/src/document/change/change';
 import { InitialVersionVector } from '@yorkie-js/sdk/src/document/time/version_vector';
-import { FlatMarker } from '@yorkie-js/sdk/src/document/crdt/flat_tree';
+import {
+  FlatMarker,
+  FlatRestoreSpan,
+} from '@yorkie-js/sdk/src/document/crdt/flat_tree';
+import { TimeTicket } from '@yorkie-js/sdk/src/document/time/ticket';
 import { FlatTreeEditOperation } from '@yorkie-js/sdk/src/document/operation/flat_tree_edit_operation';
 import { maxVectorOf } from '@yorkie-js/sdk/test/helper/helper';
 
@@ -64,10 +68,13 @@ function broadcast(from: Document<Doc>, ...tos: Array<Document<Doc>>) {
 }
 
 /**
- * `forgeRestoreKinds` puts a marker at token `at` of every FlatTree restore
- * span the changes carry, where the run the span names has a character.
+ * `forgeRestoreSpans` applies `forge` to every FlatTree restore span the
+ * changes carry and returns how many it saw.
  */
-function forgeRestoreKinds(changes: Array<Change<any>>, at: number): number {
+function forgeRestoreSpans(
+  changes: Array<Change<any>>,
+  forge: (span: FlatRestoreSpan) => void,
+): number {
   let forged = 0;
   for (const c of changes) {
     for (const op of c.getOperations()) {
@@ -75,15 +82,36 @@ function forgeRestoreKinds(changes: Array<Change<any>>, at: number): number {
         continue;
       }
       for (const span of op.getRestoreSpans() ?? []) {
-        if (at < span.value.tokens.length) {
-          span.value.tokens[at] = new FlatMarker('p', 0);
-          forged++;
-        }
+        forge(span);
+        forged++;
       }
     }
   }
   return forged;
 }
+
+/**
+ * `restoreForgeries` are restore spans no honest undo sends, each refused on
+ * every replica whatever its GC has done.
+ */
+const restoreForgeries: Record<string, (span: FlatRestoreSpan) => void> = {
+  // the run is a ghost on one replica and a tombstone on the other
+  'a marker where a character was': (span) => {
+    span.value.tokens[1] = new FlatMarker('p', 0);
+  },
+  // what no piece covers would be made up from the span
+  'a range past the end of the run': (span) => {
+    span.end += 4;
+    span.value.tokens.push('w', 'x', 'y', 'z');
+  },
+  'an insertion that has no piece': (span) => {
+    span.createdAt = TimeTicket.of(
+      span.createdAt.getLamport(),
+      span.createdAt.getDelimiter() + 100,
+      span.createdAt.getActorID(),
+    );
+  },
+};
 
 const flatXML = (d: Document<Doc>) => d.getRoot().f.toXML();
 const snapshot = (d: Document<Doc>) =>
@@ -93,13 +121,13 @@ const paras = (s: string): any => ({
   children: [{ type: 'p', children: [{ type: 'text', value: s }] }],
 });
 
-describe('FlatTree restore of the wrong kind', () => {
-  // A restore span with a marker where the run it names has a character is
-  // refused alike on a replica whose run is a ghost, which would have to
-  // refill from it, and on one that still holds the tombstone, which never
-  // reads it: the edit is a no-op on both, never an error that would stop
-  // the replay of a stored change.
-  it('is a no-op whatever the GC of the replica', () => {
+describe('FlatTree forged restore', () => {
+  // A restore span no honest undo sends is refused alike on a replica whose
+  // run is a ghost, which would have to refill from it, and on one that
+  // still holds the tombstone, which never reads it: the edit is a no-op on
+  // both, never an error that would stop the replay of a stored change, and
+  // never makes up tokens no piece holds.
+  it.each(Object.entries(restoreForgeries))('%s', (_, forge) => {
     const d1 = new Document<Doc>('restore-kind');
     const d2 = new Document<Doc>('restore-kind');
     const d3 = new Document<Doc>('restore-kind');
@@ -118,10 +146,10 @@ describe('FlatTree restore of the wrong kind', () => {
     const everything = maxVectorOf([actorA, actorB, actorC]);
     expect(d2.garbageCollect(everything)).toBe(1);
 
-    // the undo, forged on its way out: a marker where c was
+    // the undo, forged on its way out
     d1.history.undo();
     const pack = d1.createChangePack();
-    expect(forgeRestoreKinds(pack.getChanges(), 1)).toBe(1);
+    expect(forgeRestoreSpans(pack.getChanges(), forge)).toBe(1);
     const pb = converter.toChangePack(pack);
     for (const d of [d2, d3]) {
       // the converter checks only the length

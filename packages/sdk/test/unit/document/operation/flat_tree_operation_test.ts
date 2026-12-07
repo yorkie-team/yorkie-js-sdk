@@ -153,7 +153,7 @@ describe('TestFlatTreeEdit', () => {
     expect(reverse.getRetombstoneSpans()?.length).toBeGreaterThan(0);
 
     const spy = vi
-      .spyOn(CRDTFlatTree.prototype, 'restore')
+      .spyOn(CRDTFlatTree.prototype, 'restoreValidated')
       .mockImplementation(() => {
         throw new Error('restore failed');
       });
@@ -186,20 +186,19 @@ describe('TestFlatTreeEdit', () => {
     expect(tree.toXML()).toBe('<root><p>a</p><p>def</p></root>');
 
     let inRestore = false;
-    const restore = RGATreeSplit.prototype.restore;
+    const restore = RGATreeSplit.prototype.restoreValidated;
     const find = RGATreeSplit.prototype.findIndexesFromRange;
     const spies = [
-      vi.spyOn(RGATreeSplit.prototype, 'restore').mockImplementation(function (
-        this: any,
-        ...args: Array<any>
-      ) {
-        inRestore = true;
-        try {
-          return (restore as any).apply(this, args);
-        } finally {
-          inRestore = false;
-        }
-      }),
+      vi
+        .spyOn(RGATreeSplit.prototype, 'restoreValidated')
+        .mockImplementation(function (this: any, ...args: Array<any>) {
+          inRestore = true;
+          try {
+            return (restore as any).apply(this, args);
+          } finally {
+            inRestore = false;
+          }
+        }),
       vi
         .spyOn(RGATreeSplit.prototype, 'findIndexesFromRange')
         .mockImplementation(function (this: any, ...args: Array<any>) {
@@ -218,6 +217,31 @@ describe('TestFlatTreeEdit', () => {
     // the tokens came back: the view shows them and the size counts them
     expect(tree.toXML()).toBe('<root><p>abc</p><p>def</p></root>');
     expectRebuiltSize(root);
+  });
+
+  it('a restore no honest undo sends is reported locally, skipped on replay', () => {
+    const [root, tree] = newFlatTreeTestRoot();
+    const head = RGATreeSplitNodeID.of(TimeTicket.of(1n, 1, actor), 0);
+    const edit = FlatTreeEditOperation.create(
+      tree.getCreatedAt(),
+      RGATreeSplitPos.of(head, 3),
+      RGATreeSplitPos.of(head, 5),
+      undefined,
+      tick(2),
+    );
+    const reverse = edit.execute(root, OpSource.Local)
+      .reverseOp as FlatTreeEditOperation;
+    reverse.getRestoreSpans()![0].value.tokens[0] = new FlatMarker('p', 1);
+    reverse.setExecutedAt(tick(3));
+    const before = sizeOf(root);
+
+    expect(() => reverse.execute(root, OpSource.UndoRedo)).toThrow(
+      'invalid restore span value',
+    );
+    const result = reverse.execute(root, OpSource.Remote);
+    expect(result.opInfos).toEqual([]);
+    expect(tree.toXML()).toBe('<root><p>a</p><p>def</p></root>');
+    expect(sizeOf(root)).toEqual(before);
   });
 
   it('a restore identity the change cannot know is refused', () => {

@@ -971,12 +971,24 @@ export class CRDTFlatTree extends CRDTElement {
     if (refused) {
       throw refused;
     }
+    return this.restoreValidated(spans, executedAt, fallbackAnchor);
+  }
+
+  /**
+   * `restoreValidated` is `restore` for spans `validateRestore` has passed,
+   * which it does not check again.
+   */
+  public restoreValidated(
+    spans: Array<FlatRestoreSpan>,
+    executedAt: TimeTicket,
+    fallbackAnchor?: RGATreeSplitPos,
+  ) {
     this.version++;
     let result;
     try {
-      result = this.rga.restore(spans, executedAt, fallbackAnchor);
+      result = this.rga.restoreValidated(spans, executedAt, fallbackAnchor);
     } catch (err) {
-      // `rga.restore` returns a failure past its check as `broken` rather
+      // `rga.restoreValidated` returns a failure past its check as `broken` rather
       // than throwing; this only keeps the view from going stale should
       // something it does not catch throw all the same.
       this.flatDirtyAll = true;

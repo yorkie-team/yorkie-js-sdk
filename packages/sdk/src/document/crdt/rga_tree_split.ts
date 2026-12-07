@@ -1300,8 +1300,11 @@ export class RGATreeSplit<T extends RGATreeSplitValue> implements GCParent {
    * tokens it names (see `GhostableValue.fits`), so it gives a character for
    * every ghost character it covers. The kinds are checked on every piece,
    * live, removed or a ghost: a piece is a ghost on one replica and a
-   * tombstone on another, and the answer has to be the same on both. It
-   * returns the refusal, if any.
+   * tombstone on another, and the answer has to be the same on both. Where
+   * purged pieces stay as ghosts no piece is ever unlinked, so a span must
+   * name only what pieces cover: what none covers was never there, and
+   * `restore` would make it up from the span. It returns the refusal, if
+   * any.
    */
   public validateRestore(
     spans: Array<RestoreSpan<T>>,
@@ -1317,23 +1320,40 @@ export class RGATreeSplit<T extends RGATreeSplitValue> implements GCParent {
           `invalid restore span value: [${span.start}, ${span.end}) holds ${span.value.length} tokens`,
         );
       }
+      // Text, whose values have no kinds and whose purged pieces are
+      // unlinked, has nothing more to check.
+      const ghostable =
+        typeof (span.value as unknown as Partial<GhostableValue>).fits ===
+        'function';
+      if (!ghostable && !this.ghostPurge) {
+        continue;
+      }
+      let cursor = span.start;
       for (const piece of this.findPiecesOverlapping(
         span.createdAt,
         span.start,
         span.end,
       )) {
+        const offset = piece.getID().getOffset();
+        if (this.ghostPurge && offset > cursor) {
+          break;
+        }
         const g = piece.getValue() as unknown as
           | Partial<GhostableValue>
           | undefined;
-        if (
-          g?.fits &&
-          !g.fits(span.value, piece.getID().getOffset() - span.start)
-        ) {
+        if (g?.fits && !g.fits(span.value, offset - span.start)) {
           return new YorkieError(
             Code.ErrInvalidArgument,
             `invalid restore span value: [${span.start}, ${span.end}) differs in kind from what it names`,
           );
         }
+        cursor = Math.max(cursor, offset + piece.getContentLength());
+      }
+      if (this.ghostPurge && cursor < span.end) {
+        return new YorkieError(
+          Code.ErrInvalidArgument,
+          `invalid restore span value: [${span.start}, ${span.end}) names a range no piece covers`,
+        );
       }
     }
   }
@@ -1387,6 +1407,25 @@ export class RGATreeSplit<T extends RGATreeSplitValue> implements GCParent {
     if (refused) {
       throw refused;
     }
+    return this.restoreValidated(spans, executedAt, fallbackAnchor);
+  }
+
+  /**
+   * `restoreValidated` is `restore` for spans `validateRestore` has passed,
+   * which it does not check again.
+   */
+  public restoreValidated(
+    spans: Array<RestoreSpan<T>>,
+    executedAt: TimeTicket,
+    fallbackAnchor?: RGATreeSplitPos,
+  ): [
+    Array<RGATreeSplitNode<T>>,
+    Array<RGATreeSplitNode<T>>,
+    Array<ValueChange<T>>,
+    DataSize,
+    Array<GCPair>,
+    YorkieError | undefined,
+  ] {
     // A failure past the check breaks an invariant: the restore stops there
     // and returns what it did with the error, for the caller to account.
     let broken: YorkieError | undefined;
@@ -1456,7 +1495,7 @@ export class RGATreeSplit<T extends RGATreeSplitValue> implements GCParent {
                 : undefined;
               if (ghost && !ghost.fits(span.value, offset)) {
                 broken = brokenRestore(
-                  `span [${span.start}, ${span.end}) misses a character of a ghost`,
+                  `span [${span.start}, ${span.end}) differs in kind from what it names`,
                 );
                 break spanLoop;
               }

@@ -483,15 +483,21 @@ export class FlatTreeEditOperation extends Operation {
       (isRetombstone ? this.restoreSpans : this.retombstoneSpans) ?? [];
     const total: DataSize = { data: 0, meta: 0 };
 
-    // Checked before the re-removal. A span whose tokens are not of the
-    // kinds of the tokens it names (a marker where a character was) is
+    // Checked before the re-removal. A span no honest undo sends (tokens of
+    // other kinds than those it names, or a range no piece covers) is
     // refused alike on every replica, whatever its GC has done (see
-    // `RGATreeSplit.validateRestore`), and the whole edit is then a no-op
+    // `RGATreeSplit.validateRestore`). A replayed edit is then a no-op
     // rather than an error: yorkie's push path cannot check it without the
     // document, so a change carrying one may be stored, and its replay must
-    // not stop the document from loading.
-    if (toRestore.length && tree.validateRestore(toRestore)) {
-      return;
+    // not stop the document from loading. A local undo or redo reports it.
+    if (toRestore.length) {
+      const refused = tree.validateRestore(toRestore);
+      if (refused) {
+        if (source === OpSource.Remote) {
+          return;
+        }
+        throw refused;
+      }
     }
 
     // The reverse names only the pieces the removal was recorded on, as
@@ -513,11 +519,8 @@ export class FlatTreeEditOperation extends Operation {
         }
       }
       if (toRestore.length) {
-        const [untombstoned, , , liveDiff, pending, broken] = tree.restore(
-          toRestore,
-          this.getExecutedAt(),
-          this.fromPos,
-        );
+        const [untombstoned, , , liveDiff, pending, broken] =
+          tree.restoreValidated(toRestore, this.getExecutedAt(), this.fromPos);
         if (tree.hasCancelledRemovals()) {
           root.registerLedgerHolder(tree);
         }
