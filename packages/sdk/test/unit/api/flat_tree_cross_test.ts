@@ -354,6 +354,33 @@ const scenarios: Record<string, () => Run> = {
     r.send('d1');
     return r;
   },
+  splitAttrs: () => {
+    const r = new Run('d1', 'd2');
+    r.docs.get('d1')!.update((root) => {
+      root.t = new FlatTree({
+        type: 'root',
+        children: [
+          {
+            type: 'p',
+            attributes: { id: 'a', align: 'left', k: 'v' },
+            children: [text('abcd')],
+          },
+        ],
+      });
+    });
+    r.send('d1');
+    r.up('d1', (t) => t.style(0, 1, { align: 'center' }));
+    r.up('d2', (t) => t.edit(3, 3, undefined, 1, { id: 'b', align: 'left' }));
+    r.send('d1');
+    r.send('d2');
+    r.up('d2', (t) => t.splitByPath([1, 1], { id: 'c' }));
+    r.send('d2');
+    r.docs.get('d2')!.history.undo();
+    r.send('d2');
+    r.docs.get('d2')!.history.redo();
+    r.send('d2');
+    return r;
+  },
 };
 
 describe('FlatTree encoding across SDKs', () => {

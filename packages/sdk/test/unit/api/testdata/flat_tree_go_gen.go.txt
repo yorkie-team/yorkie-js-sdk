@@ -321,6 +321,33 @@ func TestZZFixtures(t *testing.T) {
 		fixtures = append(fixtures, r.finish())
 	}
 
+	// splitAttrs: splits that give the new block its attributes, one
+	// concurrent with a style of the block it splits, and an undo and redo
+	{
+		r := zzNewRun(t, "splitAttrs", "d1", "d2")
+		require.NoError(t, r.docs["d1"].Update(func(o *json.Object, _ *presence.Presence) error {
+			o.SetNewFlatTree("t", json.TreeNode{Type: "root", Children: []json.TreeNode{{
+				Type: "p", Attributes: map[string]string{"id": "a", "align": "left", "k": "v"},
+				Children: []json.TreeNode{{Type: "text", Value: "abcd"}},
+			}}})
+			return nil
+		}))
+		r.send("d1")
+		r.up("d1", func(t *json.FlatTree) { t.Style(0, 1, map[string]string{"align": "center"}) })
+		r.up("d2", func(t *json.FlatTree) {
+			t.EditWithSplitAttrs(3, 3, nil, 1, map[string]string{"id": "b", "align": "left"})
+		})
+		r.send("d1")
+		r.send("d2")
+		r.up("d2", func(t *json.FlatTree) { t.SplitByPath([]int{1, 1}, map[string]string{"id": "c"}) })
+		r.send("d2")
+		require.NoError(t, r.docs["d2"].Undo())
+		r.send("d2")
+		require.NoError(t, r.docs["d2"].Redo())
+		r.send("d2")
+		fixtures = append(fixtures, r.finish())
+	}
+
 	b, err := gojson.MarshalIndent(fixtures, "", " ")
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(out, b, 0o600))

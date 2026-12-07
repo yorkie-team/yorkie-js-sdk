@@ -84,3 +84,10 @@
   that source drives, but also the refusal meant for a user, which aborted
   the whole replay. Pass the second fact on its own (`replay`) rather than
   bending the first.
+- To give a node an edit makes a value of its own, write it in that edit.
+  A later write addresses the node by position, and a style of a split copy
+  is a range write over the element's pieces, so it also reaches the copy a
+  concurrent split put at the same place: same-place Enter with a fresh id
+  set afterwards duplicated the id. In the split marker the value names
+  only the node the edit makes, and a kept key keeps the copied register so
+  a concurrent style of the split node still reaches it.

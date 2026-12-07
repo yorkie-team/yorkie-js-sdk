@@ -42,6 +42,7 @@ import {
 import {
   CRDTFlatTree,
   FlatAnchor,
+  FlatAttr,
   FlatAttrWrite,
   FlatMarker,
   FlatToken,
@@ -402,13 +403,58 @@ function flatContent(
 }
 
 /**
+ * `splitAttrsOf` returns the attributes of a split's new node given as
+ * attrs, against the registers the split copies: a live register with the
+ * same value is kept with its own ticket (a concurrent style of the split
+ * node still reaches the copy), a changed or new key is written with the
+ * edit's ticket, and a copied key left out of attrs is removed with it. A
+ * copied removal of a key left out stays as it is.
+ */
+function splitAttrsOf(
+  copied: Array<FlatAttr>,
+  attrs: Record<string, string>,
+  ticket: TimeTicket,
+): Array<FlatAttr> {
+  const out: Array<FlatAttr> = [];
+  const seen = new Set<string>();
+  for (const a of copied) {
+    seen.add(a.key);
+    const has = Object.prototype.hasOwnProperty.call(attrs, a.key);
+    if (has && !a.removed && a.value === attrs[a.key]) {
+      out.push(a);
+    } else if (has) {
+      out.push({
+        key: a.key,
+        value: attrs[a.key],
+        removed: false,
+        updatedAt: ticket,
+      });
+    } else if (a.removed) {
+      out.push(a);
+    } else {
+      out.push({ key: a.key, value: '', removed: true, updatedAt: ticket });
+    }
+  }
+  for (const k of sortedKeys(attrs)) {
+    if (!seen.has(k)) {
+      out.push({ key: k, value: attrs[k], removed: false, updatedAt: ticket });
+    }
+  }
+  return out;
+}
+
+/**
  * `flatSplit` translates a split of the given number of ancestors at gap g.
+ * A given splitAttrs is the attributes of the outermost copy (see
+ * `splitAttrsOf`), written with the edit's ticket.
  */
 function flatSplit(
   schema: FlatSchema | undefined,
   v: FlatView,
   g: FlatGap,
   splitLevel: number,
+  splitAttrs?: Record<string, string>,
+  ticket?: TimeTicket,
 ): Array<FlatToken> {
   const chain: Array<FlatNode> = [];
   for (
@@ -434,6 +480,9 @@ function flatSplit(
       // The copy is a piece of src's element; the edit drops the name where
       // the copy's stored level tells (see trimSplitOf).
       m.splitOf = src.splitOf ?? n.marker.id();
+    }
+    if (splitAttrs && ticket && i === chain.length - 1) {
+      m.attrs = splitAttrsOf(m.attrs, splitAttrs, ticket);
     }
     out.push(m);
   }
@@ -664,19 +713,27 @@ export class FlatTree {
   }
 
   /**
-   * `edit` edits this tree with the given node.
+   * `edit` edits this tree with the given node. A given `splitAttrs` is the
+   * full set of attributes of the outermost node the split creates (the
+   * copy at `splitLevel`) instead of a copy of the split node's: a key kept
+   * with the same value keeps the copied register, a changed or new key is
+   * written by this edit, and a copied key left out is removed by it. The
+   * inner copies are as without it. It needs a split (`splitLevel` above
+   * zero) and no content.
    */
   public edit(
     fromIdx: number,
     toIdx: number,
     content?: TreeNode,
     splitLevel = 0,
+    splitAttrs?: Record<string, unknown>,
   ): boolean {
     return this.editInternal(
       fromIdx,
       toIdx,
       content ? [content] : [],
       splitLevel,
+      splitAttrs,
     );
   }
 
@@ -693,16 +750,25 @@ export class FlatTree {
   }
 
   /**
-   * `editByPath` edits this tree with the given node and path.
+   * `editByPath` edits this tree with the given node and path. A given
+   * `splitAttrs` is the attributes of the node the split creates (see
+   * `edit`).
    */
   public editByPath(
     fromPath: Array<number>,
     toPath: Array<number>,
     content?: TreeNode,
     splitLevel = 0,
+    splitAttrs?: Record<string, unknown>,
   ): boolean {
     const [from, to] = this.pathRange(fromPath, toPath);
-    return this.editInternal(from, to, content ? [content] : [], splitLevel);
+    return this.editInternal(
+      from,
+      to,
+      content ? [content] : [],
+      splitLevel,
+      splitAttrs,
+    );
   }
 
   /**
@@ -719,9 +785,14 @@ export class FlatTree {
   }
 
   /**
-   * `splitByPath` splits the node holding the position at path.
+   * `splitByPath` splits the node holding the position at path. A given
+   * `splitAttrs` is the full set of attributes of the new node (see
+   * `edit`); without it the new node copies the split node's.
    */
-  public splitByPath(path: Array<number>): void {
+  public splitByPath(
+    path: Array<number>,
+    splitAttrs?: Record<string, unknown>,
+  ): void {
     if (!path.length) {
       throw new YorkieError(
         Code.ErrInvalidArgument,
@@ -736,7 +807,7 @@ export class FlatTree {
         'the root node cannot be split',
       );
     }
-    this.editInternal(idx, idx, [], 1);
+    this.editInternal(idx, idx, [], 1, splitAttrs);
   }
 
   /**
@@ -1068,6 +1139,7 @@ export class FlatTree {
     toIdx: number,
     contents: Array<TreeNode | undefined>,
     splitLevel: number,
+    splitAttrs?: Record<string, unknown>,
   ): boolean {
     const [context, tree] = this.ready();
     if (fromIdx > toIdx) {
@@ -1081,6 +1153,25 @@ export class FlatTree {
         Code.ErrInvalidArgument,
         'split level should not be negative',
       );
+    }
+    let attrs: Record<string, string> | undefined;
+    if (splitAttrs) {
+      if (splitLevel === 0) {
+        throw new YorkieError(
+          Code.ErrInvalidArgument,
+          'split attributes need a split level above zero',
+        );
+      }
+      if (contents.some((c) => c)) {
+        throw new YorkieError(
+          Code.ErrInvalidArgument,
+          'split attributes cannot be given with content',
+        );
+      }
+      attrs = {};
+      for (const k of Object.keys(splitAttrs)) {
+        attrs[k] = attrValue(splitAttrs[k]);
+      }
     }
     if (contents.length && contents[0]) {
       validateNodes(contents);
@@ -1121,7 +1212,7 @@ export class FlatTree {
     const schema = tree.getSchema();
     const tokens: Array<FlatToken> = [];
     if (splitLevel > 0) {
-      tokens.push(...flatSplit(schema, v, gf, splitLevel));
+      tokens.push(...flatSplit(schema, v, gf, splitLevel, attrs, ticket));
     }
     if (contents.length) {
       const copied = copyNodes(contents);

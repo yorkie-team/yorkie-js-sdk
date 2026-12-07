@@ -114,6 +114,18 @@ not change. Design: [flat-tree.md](../../design/flat-tree.md).
       like the client's refusal. Verified: the gate; sets `cr7` against
       `cr6` no cell changes, equal to yorkie's `cr7`; `flat_tree_test.ts`
       (11) against yorkie's branch server
+- [x] Split attributes (decided "C" option): a split may give the outermost
+      node it creates its full attribute set (yorkie `EditWithSplitAttrs`,
+      `EditByPathWithSplitAttrs`, `SplitByPath(path, attrs)`; the JS SDK a
+      trailing `splitAttrs` on `edit`, `editByPath`, `splitByPath`); a key
+      kept with the same value keeps the copied register, a changed or new
+      key and a removal take the edit's ticket; carried in the split marker,
+      no encoding change; events are the split and styles of the new block.
+      A pin shows a split then a style of the new block duplicating ids
+      against a concurrent split; a cross fixture `splitAttrs`. Verified:
+      the gates and `make lint`; sets `c1` against `cr7` no cell changes in
+      both SDKs, Go and JS `c1` equal in XML and views; integration with
+      `-race` (7 tests, 185 subtests) and JS `flat_tree_test.ts` (11)
 - [ ] Table merged cells (deferred; see the design's Known Limitations)
 - [ ] Archive this pair before the pull request merges
 

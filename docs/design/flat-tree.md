@@ -229,6 +229,26 @@ so its copies keep their values. Each of these is a range write, so its
 reverse expands the same way and the redo is symmetric. The encoding is
 unchanged: the undo sends ordinary range writes.
 
+### Split attributes
+
+A split may give the outermost node it creates (the copy at `splitLevel`)
+its full attribute set instead of a copy of the split node's: Go
+`EditWithSplitAttrs`, `EditByPathWithSplitAttrs` and `SplitByPath(path,
+attrs)`; JS `edit`, `editByPath` and `splitByPath` with a trailing
+`splitAttrs` (values stored as `style` stores them). The set is compared
+with the registers the split copies: a live register kept with the same
+value stays the copy, with its own ticket, so a range style of the split
+node concurrent with the split still reaches it; a changed or new key is
+written with the edit's ticket; a copied key left out is removed with it (a
+copied removal stays). The inner copies are made as without it. It needs a
+split and no content (an `InvalidArgument` otherwise). The attributes
+travel in the split marker of the edit's content, so the encoding is
+unchanged, and an undo, a redo, a remote replica and a snapshot read them
+as any marker's. An app's Enter can give the new block a fresh id this way;
+a split followed by a style of the new block let the style's range write
+reach the copy a concurrent split at the same place made, and duplicated
+the id. Events tell it as a split followed by styles of the new block.
+
 ### Change events
 
 A FlatTree operation speaks of tokens, so its Tree events are found by
@@ -254,7 +274,7 @@ A FlatTree is written in YSON as
 left out when the tree has none; a rule is the JSON of a tree node rule plus
 `table_role` and `scoped` when set (`YSONFlatTree`). It is made with
 `new FlatTree(root, { rules })` (yorkie: `json.Object.SetNewFlatTree`), and
-its methods are those of `Tree`.
+its methods are those of `Tree`, plus the split attributes above.
 
 ### Risks and Mitigation
 
@@ -274,6 +294,7 @@ its methods are those of `Tree`.
 | Ghost purge instead of unlinking | An undo after GC revives tokens in place, by identity |
 | Range writes pending until known everywhere | Pieces split off concurrently get the write on every replica, whatever arrived first |
 | Range-style undo expanded locally into one range write per piece | One range write cannot give each piece its own previous value, and a plain write misses a copy split off concurrently; no wire change |
+| A split may set the new node's attributes, kept keys keeping the copied registers | A fresh id for the new block without a range write that reaches a concurrent split's copy, while a concurrent style of the split node still reaches the kept keys; no wire change |
 | A project schema's `yorkie.Tree` field accepts a FlatTree by type only, content not validated against the tree node rules (`packages/sdk/src/document/schema/ruleset_validator.ts`, yorkie's `pkg/schema/ruleset_validator.go`) | Decided on 2026-12-07; the FlatTree's own rules correct its view |
 
 ### Known Limitations
