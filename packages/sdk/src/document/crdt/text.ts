@@ -359,6 +359,18 @@ export class CRDTText<A extends Indexable = Indexable> extends CRDTElement {
   }
 
   /**
+   * `validateRestore` checks that `restore` can revive every span, so an
+   * undo that re-removes some characters and revives others can be refused
+   * before it changes anything (see `RGATreeSplit.validateRestore`). It
+   * returns the refusal, if any.
+   */
+  public validateRestore(
+    spans: Array<RestoreSpan<CRDTTextValue>>,
+  ): YorkieError | undefined {
+    return this.rgaTreeSplit.validateRestore(spans);
+  }
+
+  /**
    * `restore` re-establishes removed characters under their original
    * identities (identity-preserving undo of a deletion).
    */

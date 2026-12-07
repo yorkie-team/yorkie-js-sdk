@@ -40,12 +40,12 @@ const actorB = '000000000000000000000002';
 /**
  * `ghostFault`, when armed, makes the GhostValues fail where
  * `validateRestore` has passed, which only a broken invariant can do:
- * `canRefill` answers false after `canRefillOK` calls, and `refill` throws
+ * `fits` answers false after `fitsOK` calls, and `refill` throws
  * when `refillFails`.
  */
 const ghostFault = {
   armed: false,
-  canRefillOK: 0,
+  fitsOK: 0,
   calls: 0,
   refillFails: false,
 };
@@ -98,11 +98,11 @@ class GhostValue implements GhostableValue {
     this.ghost = true;
   }
 
-  /** `canRefill` is true but under `ghostFault`: the tests give whole spans. */
-  public canRefill(): boolean {
+  /** `fits` is true but under `ghostFault`: the tests give whole spans. */
+  public fits(): boolean {
     if (ghostFault.armed) {
       ghostFault.calls++;
-      return ghostFault.calls <= ghostFault.canRefillOK;
+      return ghostFault.calls <= ghostFault.fitsOK;
     }
     return true;
   }
@@ -375,7 +375,8 @@ describe('RGATreeSplit restore failing midway', () => {
 
   it('a ghost refused past the check', () => {
     const { f, spans } = setup();
-    Object.assign(ghostFault, { armed: true, canRefillOK: 1, calls: 0 });
+    // `validateRestore` asks each of the two pieces, the restore the ghost
+    Object.assign(ghostFault, { armed: true, fitsOK: 2, calls: 0 });
     try {
       const [untombstoned, , , , , err] = f.s.restore(spans, f.tick(actorA));
       expect((err as YorkieError).code).toBe('ErrBrokenRestore');
@@ -392,7 +393,7 @@ describe('RGATreeSplit restore failing midway', () => {
     const before = live(f);
     Object.assign(ghostFault, {
       armed: true,
-      canRefillOK: 100,
+      fitsOK: 100,
       calls: 0,
       refillFails: true,
     });

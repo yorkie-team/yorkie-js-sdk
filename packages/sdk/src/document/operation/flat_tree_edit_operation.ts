@@ -483,10 +483,15 @@ export class FlatTreeEditOperation extends Operation {
       (isRetombstone ? this.restoreSpans : this.retombstoneSpans) ?? [];
     const total: DataSize = { data: 0, meta: 0 };
 
-    // Refused before the re-removal, so a restore that cannot be done leaves
-    // the tree as it was.
-    if (toRestore.length) {
-      tree.validateRestore(toRestore);
+    // Checked before the re-removal. A span whose tokens are not of the
+    // kinds of the tokens it names (a marker where a character was) is
+    // refused alike on every replica, whatever its GC has done (see
+    // `RGATreeSplit.validateRestore`), and the whole edit is then a no-op
+    // rather than an error: yorkie's push path cannot check it without the
+    // document, so a change carrying one may be stored, and its replay must
+    // not stop the document from loading.
+    if (toRestore.length && tree.validateRestore(toRestore)) {
+      return;
     }
 
     // The reverse names only the pieces the removal was recorded on, as

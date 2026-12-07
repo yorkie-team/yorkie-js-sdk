@@ -267,7 +267,7 @@ describe('CRDTFlatTree', () => {
         const nodes = tree.toTestString();
         const size = tree.getDataSize();
         const bad = [{ ...spans[0], value: new FlatTokens(value) }];
-        expect(() => tree.validateRestore(bad)).toThrow(
+        expect(tree.validateRestore(bad)?.message).toContain(
           'invalid restore span value',
         );
         expect(() => tree.restore(bad, tick(3), from)).toThrow(
@@ -287,16 +287,25 @@ describe('CRDTFlatTree', () => {
     const ghost = new FlatTokens([FlatGhost, FlatGhost]);
     ghost.ghost = true;
     const source = new FlatTokens(['a', new FlatMarker('p', 1)]);
-    expect(ghost.canRefill(source, 0)).toBe(false);
+    expect(ghost.fits(source, 0)).toBe(false);
     expect(() => ghost.refill(source, 0)).toThrow();
     expect(ghost.ghost).toBe(true);
     expect(ghost.tokens).toEqual([FlatGhost, FlatGhost]);
 
     const full = new FlatTokens(['x', 'b', 'c']);
-    expect(ghost.canRefill(full, 1)).toBe(true);
+    expect(ghost.fits(full, 1)).toBe(true);
     ghost.refill(full, 1);
     expect(ghost.ghost).toBe(false);
     expect(ghost.toString()).toBe('bc');
+
+    // the kinds are checked on any run, not only on a ghost's characters
+    const live = new FlatTokens(['a', new FlatMarker('p', 1)]);
+    expect(live.fits(source, 0)).toBe(true);
+    expect(live.fits(full, 1), 'a character for a marker').toBe(false);
+    expect(full.fits(source, 0), 'a marker for a character').toBe(false);
+    live.ghost = true;
+    live.tokens[0] = FlatGhost;
+    expect(live.fits(source, 0), 'a ghost keeps its kinds').toBe(true);
   });
 
   it('keeps a range write pending until GC purges it', () => {

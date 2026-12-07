@@ -55,11 +55,12 @@ export interface ValueChange<T> {
 export interface GhostableValue {
   toGhost(): void;
   /**
-   * `canRefill` tells whether `refill` can put back every ghost character of
-   * the value that a restore span value starting `offset` tokens before it
-   * covers; `refill` puts them back, and throws when one is missing.
+   * `fits` tells whether a restore span value starting `offset` tokens
+   * before the value has, at every token of the value it covers, a token of
+   * the same kind, which no GC changes; `refill` puts back the ghost
+   * characters from one that fits, and throws when one is missing.
    */
-  canRefill(from: unknown, offset: number): boolean;
+  fits(from: unknown, offset: number): boolean;
   refill(from: unknown, offset: number): void;
   /**
    * `isGhost` tells whether a ghost purge has stripped this value. A ghost is
@@ -1295,18 +1296,23 @@ export class RGATreeSplit<T extends RGATreeSplitValue> implements GCParent {
 
   /**
    * `validateRestore` checks that `restore` can revive every span: the value
-   * of a span holds as many tokens as the span and gives a character for
-   * every ghost character it covers (see `GhostableValue.canRefill`). It
-   * throws before anything changes otherwise.
+   * of a span holds as many tokens as the span, and of the kinds of the
+   * tokens it names (see `GhostableValue.fits`), so it gives a character for
+   * every ghost character it covers. The kinds are checked on every piece,
+   * live, removed or a ghost: a piece is a ghost on one replica and a
+   * tombstone on another, and the answer has to be the same on both. It
+   * returns the refusal, if any.
    */
-  public validateRestore(spans: Array<RestoreSpan<T>>): void {
+  public validateRestore(
+    spans: Array<RestoreSpan<T>>,
+  ): YorkieError | undefined {
     for (const span of spans) {
       if (
         span.start < 0 ||
         span.end < span.start ||
         span.value.length !== span.end - span.start
       ) {
-        throw new YorkieError(
+        return new YorkieError(
           Code.ErrInvalidArgument,
           `invalid restore span value: [${span.start}, ${span.end}) holds ${span.value.length} tokens`,
         );
@@ -1319,15 +1325,13 @@ export class RGATreeSplit<T extends RGATreeSplitValue> implements GCParent {
         const g = piece.getValue() as unknown as
           | Partial<GhostableValue>
           | undefined;
-        if (!g?.isGhost?.()) {
-          continue;
-        }
         if (
-          !g.canRefill?.(span.value, piece.getID().getOffset() - span.start)
+          g?.fits &&
+          !g.fits(span.value, piece.getID().getOffset() - span.start)
         ) {
-          throw new YorkieError(
+          return new YorkieError(
             Code.ErrInvalidArgument,
-            `invalid restore span value: [${span.start}, ${span.end}) misses a character of a ghost`,
+            `invalid restore span value: [${span.start}, ${span.end}) differs in kind from what it names`,
           );
         }
       }
@@ -1379,7 +1383,10 @@ export class RGATreeSplit<T extends RGATreeSplitValue> implements GCParent {
   ] {
     // Checked before anything changes, so a span that cannot be restored
     // leaves the tree as it was.
-    this.validateRestore(spans);
+    const refused = this.validateRestore(spans);
+    if (refused) {
+      throw refused;
+    }
     // A failure past the check breaks an invariant: the restore stops there
     // and returns what it did with the error, for the caller to account.
     let broken: YorkieError | undefined;
@@ -1421,12 +1428,12 @@ export class RGATreeSplit<T extends RGATreeSplitValue> implements GCParent {
             // Covered by an existing piece.
             const overlapEnd = Math.min(pieceEnd, span.end);
             if (piece.isRemoved()) {
-              const [target, splitDiff] = this.isolateRange(
+              const [target] = this.isolateRange(
                 piece,
                 cursor,
                 overlapEnd,
+                liveDiff,
               );
-              addDataSizes(liveDiff, splitDiff);
               // A ghost is already counted in live (see `purgeToGhost`): its
               // revival adds only what it gets back.
               const ghostSize = (
@@ -1447,7 +1454,7 @@ export class RGATreeSplit<T extends RGATreeSplitValue> implements GCParent {
               const ghost = ghostSize
                 ? (target.getValue() as unknown as GhostableValue)
                 : undefined;
-              if (ghost && !ghost.canRefill(span.value, offset)) {
+              if (ghost && !ghost.fits(span.value, offset)) {
                 broken = brokenRestore(
                   `span [${span.start}, ${span.end}) misses a character of a ghost`,
                 );
@@ -1460,26 +1467,28 @@ export class RGATreeSplit<T extends RGATreeSplitValue> implements GCParent {
                 this.trackCancelled(target);
               }
               if (live) {
-                // A ghost gets its content back from the span (content never
-                // changes, so the span's copy is the content).
+                // Reported as soon as it is live, so its GC pair is released
+                // whatever fails after.
+                untombstoned.push(target);
                 try {
+                  // A ghost gets its content back from the span (content
+                  // never changes, so the span's copy is the content).
                   ghost?.refill(span.value, offset);
                 } catch (err) {
-                  // Reported with the result, so its GC pair is released;
-                  // still a ghost, it stays counted in live once.
-                  addDataSizes(liveDiff, target.getDataSize());
-                  subDataSize(liveDiff, ghostSize!);
-                  untombstoned.push(target);
                   broken = brokenRestore(`refill: ${err}`, err);
+                } finally {
+                  // A ghost is counted in live already: what it adds is what
+                  // it got back, nothing if the refill failed.
+                  if (ghostSize) {
+                    addDataSizes(liveDiff, target.getDataSize());
+                    subDataSize(liveDiff, ghostSize);
+                  }
+                  // Repair splay weights on the path to root (length 0 → len).
+                  this.treeByIndex.splayNode(target);
+                }
+                if (broken) {
                   break spanLoop;
                 }
-                // Repair splay weights on the path to root (length 0 → len).
-                this.treeByIndex.splayNode(target);
-                if (ghostSize) {
-                  addDataSizes(liveDiff, target.getDataSize());
-                  subDataSize(liveDiff, ghostSize);
-                }
-                untombstoned.push(target);
               }
               chainAnchor = target;
             } else {
@@ -1514,12 +1523,6 @@ export class RGATreeSplit<T extends RGATreeSplitValue> implements GCParent {
             newNode.recordRemoval(stable);
             newNode.cancelRemoval(stable, executedAt);
             this.trackCancelled(newNode);
-            // `substring` deep-copied the span's attributes, tombstones
-            // included, exactly as a split does. Book them here for the same
-            // reason `splitNode` does -- see `bookCopiedAttrTombstones`. The
-            // buffer is drained below into this call's returned pairs.
-            this.bookCopiedAttrTombstones(value);
-            addDataSizes(liveDiff, newNode.getDataSize());
             const prev = this.findRestoreAnchor(
               span.createdAt,
               cursor,
@@ -1529,6 +1532,15 @@ export class RGATreeSplit<T extends RGATreeSplitValue> implements GCParent {
               chainAnchor,
             );
             this.insertAfter(prev, newNode);
+            // Reported and counted as soon as it is in the tree, whatever
+            // fails after.
+            recreated.push(newNode);
+            addDataSizes(liveDiff, newNode.getDataSize());
+            // `substring` deep-copied the span's attributes, tombstones
+            // included, exactly as a split does. Book them here for the same
+            // reason `splitNode` does -- see `bookCopiedAttrTombstones`. The
+            // buffer is drained below into this call's returned pairs.
+            this.bookCopiedAttrTombstones(value);
             // `insertAfter` only maintains the physical prev/next chain. Relink
             // the separate insertion chain (`insPrev`/`insNext`) too, the same
             // way `splitNode` does, so a recreated interior fragment is not
@@ -1554,7 +1566,6 @@ export class RGATreeSplit<T extends RGATreeSplitValue> implements GCParent {
             if (insNext && insNext.key.hasSameCreatedAt(nextID)) {
               newNode.setInsNext(insNext.value);
             }
-            recreated.push(newNode);
             chainAnchor = newNode;
             cursor = gapEnd;
           }
@@ -1899,7 +1910,9 @@ export class RGATreeSplit<T extends RGATreeSplitValue> implements GCParent {
    * any born-removed fragment via `pendingGCPairs` (see `drainPendingGCPairs`),
    * so the returned diff is zero in that case — the caller must still
    * drain and register those pairs. A ghost is the exception: what its split
-   * adds is live, and returned like a live split's.
+   * adds is live, and returned like a live split's. Each split adds to
+   * `diff` as it is made, so a caller that passes its own keeps what the
+   * first split added should the second throw.
    *
    * Requires: pieceStart <= from < to <= pieceEnd.
    */
@@ -1907,8 +1920,8 @@ export class RGATreeSplit<T extends RGATreeSplitValue> implements GCParent {
     piece: RGATreeSplitNode<T>,
     from: number,
     to: number,
+    diff: DataSize = { data: 0, meta: 0 },
   ): [RGATreeSplitNode<T>, DataSize] {
-    const diff = { data: 0, meta: 0 };
     let node = piece;
     const nodeStart = node.getID().getOffset();
     if (from > nodeStart) {

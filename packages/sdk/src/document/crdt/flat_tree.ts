@@ -534,20 +534,25 @@ export class FlatTokens {
   }
 
   /**
-   * `canRefill` tells whether a restore span value starting `offset` tokens
-   * before this run gives a character for every ghost of the run it covers.
+   * `fits` tells whether a restore span value starting `offset` tokens
+   * before this run has a token of the same kind at every token of the run
+   * it covers: a character, never a ghost, for a character or a ghost
+   * character, and a marker for a marker. A token keeps its kind for good, a
+   * ghost included (see `toGhost`), so every replica answers the same
+   * whatever its GC has done; one that fits gives `refill` a character for
+   * every ghost.
    */
-  public canRefill(from: unknown, offset: number): boolean {
+  public fits(from: unknown, offset: number): boolean {
     const source = (from as FlatTokens).tokens;
     for (let i = 0; i < this.tokens.length; i++) {
-      if (
-        this.tokens[i] !== FlatGhost ||
-        offset + i < 0 ||
-        offset + i >= source.length
-      ) {
+      if (offset + i < 0 || offset + i >= source.length) {
         continue;
       }
-      if (typeof source[offset + i] !== 'string') {
+      const s = source[offset + i];
+      if (
+        s === FlatGhost ||
+        s instanceof FlatMarker !== this.tokens[i] instanceof FlatMarker
+      ) {
         return false;
       }
     }
@@ -940,10 +945,13 @@ export class CRDTFlatTree extends CRDTElement {
   /**
    * `validateRestore` checks that `restore` can revive every span, so an
    * undo that re-removes some runs and revives others can be refused before
-   * it changes anything (see `RGATreeSplit.validateRestore`).
+   * it changes anything (see `RGATreeSplit.validateRestore`). It returns the
+   * refusal, if any.
    */
-  public validateRestore(spans: Array<FlatRestoreSpan>): void {
-    this.rga.validateRestore(spans);
+  public validateRestore(
+    spans: Array<FlatRestoreSpan>,
+  ): YorkieError | undefined {
+    return this.rga.validateRestore(spans);
   }
 
   /**
@@ -959,14 +967,18 @@ export class CRDTFlatTree extends CRDTElement {
     fallbackAnchor?: RGATreeSplitPos,
   ) {
     // refused before anything changes
-    this.validateRestore(spans);
+    const refused = this.validateRestore(spans);
+    if (refused) {
+      throw refused;
+    }
     this.version++;
     let result;
     try {
       result = this.rga.restore(spans, executedAt, fallbackAnchor);
     } catch (err) {
-      // Past the check only a broken invariant throws, with some spans
-      // restored: the view is rebuilt whole.
+      // `rga.restore` returns a failure past its check as `broken` rather
+      // than throwing; this only keeps the view from going stale should
+      // something it does not catch throw all the same.
       this.flatDirtyAll = true;
       throw err;
     }

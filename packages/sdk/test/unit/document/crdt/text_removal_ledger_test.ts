@@ -279,3 +279,53 @@ describe('Text restore failing past its check', () => {
     expect(text.toString()).toBe('01346789');
   });
 });
+
+describe('EditOperation restore refused', () => {
+  // The restore spans are checked before the spans it re-removes are
+  // removed, so a refused identity op changes nothing.
+  it('leaves the text as it was', () => {
+    const doc = new Document<{ t: Text }>('refused-restore');
+    doc.update((root) => {
+      root.t = new Text();
+      root.t.edit(0, 0, '0123456789');
+    });
+    const root = (doc as unknown as { root: CRDTRoot }).root;
+    const text = doc.getRootObject().get('t') as unknown as CRDTText;
+    const head = text.getRGATreeSplit().getHead();
+    const inserted = head.getNext()!.getID().getCreatedAt();
+    const at = RGATreeSplitPos.of(head.getID(), 0);
+    const undo = EditOperation.create(
+      text.getCreatedAt(),
+      at,
+      at,
+      '',
+      new Map(),
+      TimeTicket.of(100n, 0, actorA),
+      false,
+      [
+        {
+          createdAt: inserted,
+          start: 0,
+          end: 2,
+          value: CRDTTextValue.create('x'),
+        },
+      ],
+      'restore',
+      [
+        {
+          createdAt: inserted,
+          start: 4,
+          end: 6,
+          value: CRDTTextValue.create('45'),
+        },
+      ],
+    );
+    const before = root.getDocSize();
+
+    expect(() => undo.execute(root, OpSource.Remote)).toThrow(
+      'invalid restore span value',
+    );
+    expect(text.toString()).toBe('0123456789');
+    expect(root.getDocSize()).toEqual(before);
+  });
+});
