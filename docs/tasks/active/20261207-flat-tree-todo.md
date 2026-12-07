@@ -67,5 +67,16 @@ not change. Design: [flat-tree.md](../../design/flat-tree.md).
       result before round 1; equal to yorkie's `cr2` in XML and views; events
       equal to `FlatTreeChanges` (1,144,786 events); `flat_tree_test.ts` (11)
       against yorkie's branch server
+- [x] Round 3: a restore failing past its check (only a broken invariant)
+      returns what it did with the error, which `executeRestore` accounts
+      before it throws (dacb0e42)
+- [x] Round 3: the message budget counts ghost characters only; a change
+      pack shares the budget with its snapshot (`getFlatGhosts`) (268403df)
+- [x] Round 3: events that cannot be located go out as one whole-content
+      replacement with a warning, not with empty paths (be474dda)
+- [x] Round 3 verification: the gate; JS sets `cr3` against `cr2`: no cell
+      changes, equal to yorkie's `cr3` in XML and views; events equal to
+      `FlatTreeChanges` (1,144,786 events, 0 mismatches); `flat_tree_test.ts` (11) against yorkie's
+      branch server
 - [ ] Table merged cells (deferred; see the design's Known Limitations)
 - [ ] Archive this pair before the pull request merges

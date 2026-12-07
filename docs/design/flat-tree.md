@@ -108,7 +108,10 @@ one level deeper (`flat_deepen.ts`).
   identity (`FlatRestoreSpan`: insertion ticket and offsets). Spans are
   validated before anything changes: their identities must be causally known
   to the change, and a span over a ghost must give back every character it
-  covers (`validateRestore`), so a restore applies whole or not at all.
+  covers (`validateRestore`), so a restore applies whole or not at all. Past that
+  check only a broken invariant can fail; such a failure comes back with
+  what was done before it, which the caller accounts before it reports the
+  error (an internal error, never the refusal of a bad span).
 
 ### View schema stored in the element
 
@@ -163,10 +166,13 @@ are equal after the prune (`flat_ghost_ledger_test.ts`, a port of yorkie's
 
 On the wire a run is `FlatTreeTokens`: a string of characters, a count of
 ghost characters, or a marker. A count is not trusted: the decoder counts the
-tokens a message would make before it allocates any, refuses more than
-`MaxFlatTreeTokens` (2^24) for the whole message (one budget shared by every
-FlatTree and token run of a change pack or a snapshot, so trees each under it
-cannot add up past it), refuses ghosts in edit
+tokens a message would make before it allocates any. Only a ghost count asks
+for tokens the message pays no bytes for; a character or marker takes bytes
+of the message. So a token run (an edit's content, a restore span, the nodes
+of one tree) holds at most `MaxFlatTreeTokens` (2^24) tokens, and one message
+holds at most as many ghost characters across all its runs: a change pack
+shares one budget with its snapshot, decoded later within what the changes
+left, so trees each under it cannot add up past it. The decoder refuses ghosts in edit
 content and restore spans (a restore span must also hold exactly its
 offsets), and refuses a ghost in a live snapshot node.
 
@@ -226,7 +232,10 @@ as a binding applies them, so each change gets the paths of the tree the
 changes before it left (`flatChangePaths`): the view before the operation
 while only styles came before it, else that view read as a plain tree with
 the changes so far applied (`applyFlatChange`, `evIndexToPath`). Fine changes
-that cannot be located are replaced by the block fallback. Yorkie emits no
+that cannot be located are replaced by the block fallback, and should that
+not be located either, by one event replacing the whole content before the
+operation with the content after it, with a warning logged: a binding applies
+it right, where empty paths would read as the start. Yorkie emits no
 FlatTree events and computes no paths.
 
 ### YSON and public API
@@ -243,8 +252,8 @@ its methods are those of `Tree`.
 | Risk | Mitigation |
 |------|------------|
 | Go and JS drift apart | Shared vectors (`flat_rules.json`), Go↔JS cross fixtures, the test space run in both SDKs with judgments, XML and views compared, and the events of this SDK's run checked against yorkie's `FlatTreeChanges` |
-| A crafted message makes the server allocate or recurse without bound | Tokens counted before allocation under one `MaxFlatTreeTokens` budget per message; content expressions bounded in depth and length |
-| A restore half applied leaves replicas apart | Restore spans validated in full before anything changes |
+| A crafted message makes the server allocate or recurse without bound | Tokens counted before allocation; ghost characters, which cost no bytes, under one `MaxFlatTreeTokens` budget per message (a pack with its snapshot); content expressions bounded in depth and length |
+| A restore half applied leaves replicas apart | Restore spans validated in full before anything changes; a failure past that, only from a broken invariant, still accounts what was done |
 | The kept view goes wrong after a change | Check mode compares every kept view with a whole rebuild; the test space runs with it on |
 
 ### Design Decisions
@@ -267,9 +276,11 @@ its methods are those of `Tree`.
 - The undo of a range style gives a marker inserted concurrently between two
   pieces (a pasted paragraph, not a split copy) the previous value of the
   piece before it, as the style gave it the style's value.
-- The token budget is per message, so a document whose FlatTrees together
-  decode into more than 2^24 tokens (ghosts included) cannot be loaded from a
-  snapshot, though each change that built it passed.
+- The ghost budget is per message, so a document whose FlatTrees together
+  hold more than 2^24 ghost characters cannot be loaded from a snapshot,
+  though each change that built it passed: a ghost stays until an undo
+  revives it, so they add up as purged text does.
+- One tree still holds at most 2^24 tokens, characters included, as before.
 - The paths of a change that follows a structural change in the same
   event are read from a tree with adjacent text joined; where the
   view keeps two text nodes side by side in mixed content, the count of
