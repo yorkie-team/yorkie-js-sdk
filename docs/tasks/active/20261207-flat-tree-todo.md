@@ -99,6 +99,13 @@ not change. Design: [flat-tree.md](../../design/flat-tree.md).
       changes, equal to yorkie's `cr5` in XML and views; events equal to
       `FlatTreeChanges` (1,144,786 events, 0 mismatches);
       `flat_tree_test.ts` (11) against yorkie's branch server
+- [x] Round 6: the same coverage check and replay-only no-op as yorkie;
+      `restoreValidated` on `CRDTFlatTree` and `RGATreeSplit` so the spans
+      are checked once (28ca5e82)
+- [x] Round 6 verification: the gate; JS sets `cr6` against `cr5`: no cell
+      changes, equal to yorkie's `cr6` in XML and views; events equal to
+      `FlatTreeChanges` (1,144,786 events, 0 mismatches);
+      `flat_tree_test.ts` (11) against yorkie's branch server
 - [ ] Table merged cells (deferred; see the design's Known Limitations)
 - [ ] Archive this pair before the pull request merges
 
