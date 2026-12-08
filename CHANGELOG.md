@@ -7,8 +7,11 @@ and Yorkie JS SDK adheres to [Semantic Versioning](https://semver.org/spec/v2.0.
 
 ## [Unreleased]
 
+## [v0.7.30] - 2026-12-08
+
 ### Fixed
 
+- Retry attach once after refreshing an expired auth token by @hackerwins in https://github.com/yorkie-team/yorkie-js-sdk/pull/1565. A long-lived client replaces its token only when a request is refused, so an idle client, or one whose device slept, used to fail its next attach with the 401 and leave the retry to the app; `@yorkie-js/react`'s `DocumentProvider` only recorded the error, and the document stayed unopened until a reload. `attach` now resends its RPC once under the new token. The injector's rejection and a second 401 are thrown as before. `detach`, `remove`, `sync` and `deactivate` still rethrow.
 - Send the last local change before a keepalive deactivate by @chacha912 in https://github.com/yorkie-team/yorkie-js-sdk/pull/1572. Since v0.7.27, a `detach({ keepalive: true })` called in the same turn as `deactivate({ keepalive: true })` was dropped without being sent, and `deactivate` alone never carried unpushed changes. Now, when a document holds operations the server has not acknowledged, `deactivate({ keepalive: true })` first detaches every attached document with `keepalive`, carrying them, and sends the deactivation once the detaches are answered, or after ten seconds at most; presence-only changes do not trigger this, a document whose last push the server refused is left to the deactivation, which detaches it server-side, and a client with an offline store is not flushed, since its store keeps the changes for the next attach. Local teardown still happens at once and does not confirm delivery: the keepalive requests are best effort, and a page that closes before then never sends the deactivation, which the server then makes after its deactivate threshold.
 
 ## [v0.7.29] - 2026-11-20
