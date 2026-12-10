@@ -9,6 +9,7 @@ colors:
   flap-leaf-upper: "color-mix(in srgb, #16181b, #fff 8%)"
   flap-leaf-lower: "color-mix(in srgb, #16181b, #fff 4%)"
   board-muted: "color-mix(in srgb, #f1f0ea 72%, #16181b)"
+  ink-text: "color-mix(in srgb, currentColor 76%, transparent)"
   ink-soft: "color-mix(in srgb, currentColor 66%, transparent)"
   ink-rule: "color-mix(in srgb, currentColor 18%, transparent)"
   danger: "#b42318"
@@ -83,7 +84,7 @@ components:
     height: "1.45em"
   time-tile:
     backgroundColor: "transparent"
-    textColor: "{colors.ink-soft}"
+    textColor: "{colors.ink-text}"
     typography: "{typography.time}"
   time-tile-arriving:
     backgroundColor: "{colors.board-ink}"
@@ -124,7 +125,7 @@ components:
     textColor: "{colors.board-ink-lifted}"
   button-delete:
     backgroundColor: "transparent"
-    textColor: "{colors.ink-soft}"
+    textColor: "{colors.ink-text}"
     rounded: "{rounded.control}"
     padding: "4px 8px"
     height: "24px"
@@ -147,7 +148,7 @@ The system rejects the comment-widget default of avatar cards in bordered boxes 
 
 **Key Characteristics:**
 - One owned color object (the board strip); the rest inherits from the host.
-- Three inks drawn from `currentColor`: full, soft (66%) and rule (18%).
+- Four inks drawn from `currentColor`: full, text (76%) for small secondary text, soft (66%) for outlines and rule (18%).
 - Split-flap figures with tabular numerals, flipping on change.
 - Hairline rules, dashed while pending, solid once synced.
 - Amber is a state, not a brand color: it means live.
@@ -166,14 +167,15 @@ A near-black board with off-white flap figures and one amber signal, set on what
 ### Neutral
 - **Flap Leaves** (`flap-leaf-upper`, `flap-leaf-lower`): The two halves of a split-flap tile, 8% and 4% toward white from the board ink, split by a 1px gap of board ink. The upper leaf doubles as the Post button's hover fill.
 - **Board Muted** (`board-muted`): Status text, "Reading now" label and the hollow dot ring whenever the widget is not live.
-- **Ink Soft** (`ink-soft`): Placeholders, hints, field borders, the add-reaction and Delete outlines, pending row rules, the "Powered by Yorkie" link. Resolves against the host's text color.
+- **Ink Text** (`ink-text`): Small secondary text: placeholders, hints, the composer note, notices, "Sending…", times at rest, the Delete label, "Show older", the "Powered by Yorkie" link and the quiet strip's not-live status. Resolves against the host's text color. At 66% this text fell to about 3.3:1 on minima's dim dark skin.
+- **Ink Soft** (`ink-soft`): Outlines and marks: field borders, the add-reaction chip and its icon, the Delete outline, pending row rules, the hollow dot ring on the quiet strip, the strip's rule on dark hosts. They meet 3:1 and read heavy enough on the themes tried. Resolves against the host's text color.
 - **Ink Rule** (`ink-rule`): Row and notice separators. Resolves against the host's text color.
 - **Danger** (`danger`, `danger-dark` in dark hosts): Error text and the armed Delete fill, with white or board-ink figures respectively. Overridable through `--yorkie-danger`, which then applies to both themes.
 
 ### Named Rules
 **The Amber Means Live Rule.** Signal amber appears only while the connection phase is live, and on the board only as the live dot. The "Reading now" label stays in the board's figures, since amber type fell to about 1:1 on a recolored board. In connecting, offline, error and setup phases the dot turns hollow, the labels go to Board Muted and the reader count dims to 60%. A stale count never sits in live colors.
 
-**The Guest Ink Rule.** Only the board strip and the elements that echo it (tiles, Post, pressed chip, armed Delete) set their own colors. Composer, rows, notices and footer inherit the host's text color and ground and derive every other value from `currentColor`, in three inks only: full, soft and rule.
+**The Guest Ink Rule.** Only the board strip and the elements that echo it (tiles, Post, pressed chip, armed Delete) set their own colors. Composer, rows, notices and footer inherit the host's text color and ground and derive every other value from `currentColor`, in four inks only: full, text, soft and rule.
 
 **The Lift, Don't Vanish Rule.** On a dark host the default board lifts 9% toward white and the focus ink switches to Flap White. The widget reads the host's ground (the nearest opaque background under it, across shadow roots, or the canvas of a page that opts into a dark color scheme) and calls the page dark when that ground is darker than an sRGB gray of 0.4 or the host's text is lighter than it. With no ground to read (a background image on the way), text lighter than a 0.5 gray decides. Text alone misread dim themes: minima's dark skin sets rgb(149, 149, 149) on #181818. The `theme` attribute (`light`, `dark`, `auto`) overrides the reading.
 
@@ -192,7 +194,7 @@ A near-black board with off-white flap figures and one amber signal, set on what
 - **Board label** (600, 0.8em, 0.08em tracking, uppercase; 0.04em under 480px containers): "Reading now", "Comments" and the status word on the strip.
 - **Name** (600, 0.94em, 1.5): The commenter's display name in the left column.
 - **Body** (inherited family, max(15px, 0.85em), 1.5): Comment text, capped at 70ch, preserving line breaks.
-- **Time** (500, 0.87em, 1.54, tabular): Soft-ink text at rest, set tight like any other text; only an arriving row opens one 1em slot per digit and fills it with Board Ink.
+- **Time** (500, 0.87em, 1.54, tabular): Ink Text at rest, set tight like any other text; only an arriving row opens one 1em slot per digit and fills it with Board Ink.
 - **Button** (600, 0.94em, 1): Post.
 - **Label** (0.8em, 1.4): Hints, "Sending…", reaction counts, the footer.
 
@@ -244,7 +246,7 @@ The arrivals board, in two forms.
 
 ### Time Tiles
 Right-aligned on the time line. The face reads `14:02` today, `DEC 09` earlier this year and `DEC 09 ’25` for an older year; the full timestamp stays in the title and the screen-reader label.
-- **At rest:** plain soft-ink tabular text with no fill, no per-digit width and no spacing, so it reads `02:49`, not `0 2 : 4 9`, and the board stays the heaviest ink.
+- **At rest:** plain Ink Text tabular figures with no fill, no per-digit width and no spacing, so it reads `02:49`, not `0 2 : 4 9`, and the board stays the heaviest ink.
 - **Arriving:** each digit opens a 1em by 1.54em slot (2px corners, 2px apart), fills with Board Ink (lifted on dark hosts, as on the strip) and Flap White, and flips in over 520ms, staggered 70ms per tile. After about two seconds the fill fades and the slots close back to plain text over 1.2s with the wash, so the row does not jump when it stops arriving.
 
 ### Inputs / Fields
@@ -254,8 +256,8 @@ Right-aligned on the time line. The face reads `14:02` today, `DEC 09` earlier t
 
 ### Buttons
 - **Post:** Board Ink fill, Flap White label, `--yorkie-radius` corners, 44px tall, 0 18px padding. Hover lifts to the upper flap leaf over 160ms. Disabled at 55% opacity. On dark hosts with a dark board it inverts to a Flap White fill with a lifted Board Ink label, so it reads as the primary action and clears 3:1 against the ground without an edge; hover steps 10% toward the board ink. A light board keeps its own fill on dark hosts, where it already stands off the ground.
-- **Delete:** an outline control (hairline Ink Soft border, soft label, `--yorkie-radius` corners, 24px tall). Hover goes to full ink. It fills with Danger only once armed by a first press.
-- **Text actions (Retry, Show older, footer link):** no chrome, soft ink, hairline underline at a 3px offset, full ink on hover.
+- **Delete:** an outline control (hairline Ink Soft border, Ink Text label, `--yorkie-radius` corners, 24px tall). Hover goes to full ink. It fills with Danger only once armed by a first press.
+- **Text actions (Retry, Show older, footer link):** no chrome, Ink Text, hairline underline at a 3px offset, full ink on hover.
 - **Board "Try again":** in the error phase the strip carries its own text action beside the status word, in board-label type and Flap White with the same hairline underline, 24px tall, its focus ring in Flap White.
 
 ### Chips (reactions)
@@ -267,10 +269,10 @@ Right-aligned on the time line. The face reads `14:02` today, `DEC 09` earlier t
 One message per row. A row the visitor just posted keeps a dashed Ink Soft rule and a "Sending…" line until it syncs, then the rule turns solid Ink Rule and the row arrives like anyone else's, once. An arriving row gets the amber mark, which holds about two seconds and fades over 1.2s: on light hosts a wash inside the row box, flush with the column edge the host aligns everything to; on dark hosts a 2px underline that fades the same way, since a rail at the left edge would cut into the name. A burst of rows landing within a second (a seed, a bulk write, a catch-up after a reconnect) marks only its newest row. Delete appears on the visitor's own row only once it has synced, so it never sits beside "Sending…". Deleted rows drop out with no tombstone. Focused rows draw their ring inside (-2px offset).
 
 ### Notices
-Connecting, empty, offline and failure notices are soft-ink paragraphs with an Ink Rule bottom hairline and 18px vertical padding. The setup notice (missing API key) is boxed in a dashed Ink Soft hairline at `--yorkie-radius` corners with code in the mono stack, and links "Yorkie Dashboard" in a new tab.
+Connecting, empty, offline and failure notices are Ink Text paragraphs with an Ink Rule bottom hairline and 18px vertical padding. The setup notice (missing API key) is boxed in a dashed Ink Soft hairline at `--yorkie-radius` corners with code in the mono stack, and links "Yorkie Dashboard" in a new tab.
 
 ### Composer note
-Until a post saves a name in this browser, one soft label-type line closes the composer: "Your name is shown with your comment and saved in this browser." It describes the name field and disappears after the first named post, so returning visitors see a calmer composer.
+Until a post saves a name in this browser, one Ink Text label-type line closes the composer: "Your name is shown with your comment and saved in this browser." It describes the name field and disappears after the first named post, so returning visitors see a calmer composer.
 
 ### Heading
 A visually hidden `<h2>Comments</h2>` opens the section and labels it, so heading navigation finds the thread; the board stays the visible title.
@@ -283,7 +285,7 @@ Motion is limited to the flips, the board opening from its quiet line, the arriv
 ### Do:
 - **Do** theme the widget only through `--yorkie-board-bg`, `--yorkie-board-fg`, `--yorkie-board-live`, `--yorkie-focus`, `--yorkie-danger`, `--yorkie-ui-font`, `--yorkie-mono-font`, `--yorkie-radius` and `--yorkie-max-width`, or the `theme` attribute.
 - **Do** derive every dark-host value from those tokens (the lifted board ink, flap white); never a raw hex or the unlifted `--yorkie-board-bg`.
-- **Do** derive every color below the board from `currentColor` in the three inks: full, soft (66%) and rule (18%).
+- **Do** derive every color below the board from `currentColor` in the four inks: full, text (76%), soft (66%) and rule (18%).
 - **Do** draw rules as one device pixel (`--hair`: 1px, 0.5px at 2dppx).
 - **Do** keep a pending row dashed until it syncs, then solid.
 - **Do** keep every changing number in tabular figures and flip it on change, with reduced motion swapping instantly.

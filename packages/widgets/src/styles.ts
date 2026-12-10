@@ -19,7 +19,7 @@
  * colors, through `--yorkie-board-bg`, `--yorkie-board-fg` and
  * `--yorkie-board-live`. Without `--yorkie-board-fg`, the figures take
  * flap white on a dark board and board ink on a light one (`data-board`). Rules are one device pixel in currentColor, in
- * three inks: full, soft and rule.
+ * four inks: full, text (small secondary text), soft (outlines) and rule.
  */
 export const styles = `
 :host {
@@ -48,6 +48,10 @@ export const styles = `
   --tile: color-mix(in srgb, var(--board-bg), #fff 8%);
   --tile-low: color-mix(in srgb, var(--board-bg), #fff 4%);
   --muted: color-mix(in srgb, var(--board-fg) 72%, var(--board-bg));
+  /* Small secondary text. At 66% it fell to about 3.3:1 on minima's dim
+     dark skin; outlines keep the soft ink, which meets 3:1 and already read
+     heavy on the themes tried. */
+  --ink-text: color-mix(in srgb, currentColor 76%, transparent);
   --ink-soft: color-mix(in srgb, currentColor 66%, transparent);
   --ink-rule: color-mix(in srgb, currentColor 18%, transparent);
   /* The quiet strip's rule: the board's ink, drawn as a hairline. */
@@ -218,7 +222,7 @@ export const styles = `
   border-top: 1px solid var(--strip-rule);
 }
 .w[data-strip='quiet']:not([data-phase='live']) .status {
-  color: var(--ink-soft);
+  color: var(--ink-text);
 }
 .w[data-strip='quiet']:not([data-phase='live']) .dot {
   box-shadow: inset 0 0 0 1.5px var(--ink-soft);
@@ -310,7 +314,7 @@ textarea {
   scrollbar-width: thin;
 }
 ::placeholder {
-  color: var(--ink-soft);
+  color: var(--ink-text);
   opacity: 1;
 }
 button {
@@ -354,7 +358,7 @@ button:disabled {
   justify-content: space-between;
   gap: 12px;
   margin: 0;
-  color: var(--ink-soft);
+  color: var(--ink-text);
   font: 0.8em/1.4 var(--ui);
 }
 kbd {
@@ -373,7 +377,7 @@ kbd {
 .note {
   grid-column: 1 / -1;
   margin: 0;
-  color: var(--ink-soft);
+  color: var(--ink-text);
   font: 0.8em/1.4 var(--ui);
 }
 .error {
@@ -388,7 +392,7 @@ kbd {
   margin: 0;
   padding: 18px 0;
   border-bottom: var(--hair) solid var(--ink-rule);
-  color: var(--ink-soft);
+  color: var(--ink-text);
 }
 .notice strong {
   color: currentColor;
@@ -487,7 +491,7 @@ kbd {
 }
 .sending {
   margin: 4px 0 0;
-  color: var(--ink-soft);
+  color: var(--ink-text);
   font: 0.8em/1.4 var(--ui);
 }
 .side {
@@ -521,7 +525,7 @@ kbd {
    heaviest ink in the list stays the board. */
 .t b,
 .t i {
-  color: var(--ink-soft);
+  color: var(--ink-text);
   font-weight: 500;
   font-style: normal;
   text-align: center;
@@ -553,7 +557,7 @@ kbd {
   to {
     min-width: 0;
     background-color: transparent;
-    color: var(--ink-soft);
+    color: var(--ink-text);
   }
 }
 
@@ -564,7 +568,7 @@ kbd {
   padding: 10px 0;
   border: 0;
   background: none;
-  color: var(--ink-soft);
+  color: var(--ink-text);
   text-decoration: underline;
   text-decoration-thickness: var(--hair);
   text-underline-offset: 3px;
@@ -642,7 +646,7 @@ kbd {
   border: var(--hair) solid var(--ink-soft);
   border-radius: var(--radius);
   background: transparent;
-  color: var(--ink-soft);
+  color: var(--ink-text);
   font: 600 0.8em/1 var(--ui);
 }
 .del:hover {
@@ -662,7 +666,7 @@ kbd {
   font: 0.8em/1.4 var(--ui);
 }
 .foot a {
-  color: var(--ink-soft);
+  color: var(--ink-text);
   text-decoration-thickness: var(--hair);
   text-underline-offset: 3px;
 }
