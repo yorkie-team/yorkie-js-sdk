@@ -1,0 +1,265 @@
+---
+name: Yorkie Widgets
+description: Drop-in realtime widgets that live as guests on someone else's page.
+colors:
+  board-ink: "#16181b"
+  flap-white: "#f1f0ea"
+  signal-amber: "#f2b01e"
+  board-ink-lifted: "color-mix(in srgb, #16181b, #fff 9%)"
+  flap-leaf-upper: "color-mix(in srgb, #16181b, #fff 8%)"
+  flap-leaf-lower: "color-mix(in srgb, #16181b, #fff 4%)"
+  board-muted: "color-mix(in srgb, #f1f0ea 72%, #16181b)"
+  ink-soft: "color-mix(in srgb, currentColor 66%, transparent)"
+  ink-rule: "color-mix(in srgb, currentColor 18%, transparent)"
+  danger: "#b42318"
+  danger-dark: "#ff8a7a"
+  post-edge-dark: "#8b8d92"
+typography:
+  board-label:
+    fontFamily: "ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif"
+    fontSize: "0.8em"
+    fontWeight: 600
+    lineHeight: 1
+    letterSpacing: "0.08em"
+  flap-figure:
+    fontFamily: "ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif"
+    fontSize: "1.5em"
+    fontWeight: 600
+    lineHeight: 1.45
+    letterSpacing: "0em"
+    fontFeature: "tnum"
+  body:
+    fontFamily: "inherit"
+    fontSize: "max(15px, 0.85em)"
+    lineHeight: 1.5
+  name:
+    fontFamily: "ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif"
+    fontSize: "0.94em"
+    fontWeight: 600
+    lineHeight: 1.5
+  time:
+    fontFamily: "ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif"
+    fontSize: "0.87em"
+    fontWeight: 500
+    lineHeight: 1.54
+    fontFeature: "tnum"
+  button:
+    fontFamily: "ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif"
+    fontSize: "0.94em"
+    fontWeight: 600
+    lineHeight: 1
+  label:
+    fontFamily: "ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif"
+    fontSize: "0.8em"
+    lineHeight: 1.4
+  code:
+    fontFamily: "ui-monospace, 'SF Mono', Menlo, Consolas, monospace"
+    fontSize: "0.92em"
+rounded:
+  tile: "2px"
+  control: "4px"
+  pill: "13px"
+  dot: "50%"
+spacing:
+  tile-gap: "2px"
+  xs: "4px"
+  sm: "8px"
+  field: "10px 12px"
+  row: "14px"
+  md: "16px"
+  board: "0.83em 1.17em"
+components:
+  board-strip:
+    backgroundColor: "{colors.board-ink}"
+    textColor: "{colors.flap-white}"
+    typography: "{typography.board-label}"
+    rounded: "{rounded.control}"
+    padding: "{spacing.board}"
+  flap-tile:
+    backgroundColor: "{colors.flap-leaf-upper}"
+    textColor: "{colors.flap-white}"
+    typography: "{typography.flap-figure}"
+    rounded: "{rounded.tile}"
+    width: "1em"
+    height: "1.45em"
+  time-tile:
+    backgroundColor: "{colors.board-ink}"
+    textColor: "{colors.flap-white}"
+    typography: "{typography.time}"
+    rounded: "{rounded.tile}"
+    width: "1em"
+    height: "1.54em"
+  field:
+    textColor: "inherit"
+    rounded: "{rounded.control}"
+    padding: "{spacing.field}"
+    height: "44px"
+  button-post:
+    backgroundColor: "{colors.board-ink}"
+    textColor: "{colors.flap-white}"
+    typography: "{typography.button}"
+    rounded: "{rounded.control}"
+    padding: "0 18px"
+    height: "44px"
+  button-post-hover:
+    backgroundColor: "{colors.flap-leaf-upper}"
+  reaction-chip:
+    backgroundColor: "transparent"
+    typography: "{typography.label}"
+    rounded: "{rounded.pill}"
+    padding: "3px 9px"
+    height: "26px"
+  reaction-chip-pressed:
+    backgroundColor: "{colors.board-ink}"
+    textColor: "{colors.flap-white}"
+  button-delete:
+    backgroundColor: "transparent"
+    textColor: "{colors.ink-soft}"
+    rounded: "{rounded.control}"
+    padding: "4px 8px"
+    height: "24px"
+  button-delete-armed:
+    backgroundColor: "{colors.danger}"
+    textColor: "#fff"
+---
+
+# Design System: Yorkie Widgets
+
+## Overview
+
+**Creative North Star: "The Arrivals Board"**
+
+The widget is a guest on someone else's page, so it owns exactly one object: a slim near-black board strip, like a station's arrivals board, whose split-flap tiles count who is reading now and how many comments exist. Everything under the strip, the composer and the rows, takes the host's font, text color and ground, and draws its structure in hairlines of that same color. Comments land like trains: each is one row, its time flips in on dark tiles at the right edge, and a short amber wash marks the newest arrival before fading.
+
+Density is a reading column's: 600-800px wide, rows separated by one device pixel, no cards, no avatars, no boxes around messages. Color is rationed. The board's ink and flap white appear only in the strip and in the small dark tiles and filled controls that echo it; signal amber appears only while the connection is live.
+
+The system rejects the comment-widget default of avatar cards in bordered boxes with a Markdown tab bar.
+
+**Key Characteristics:**
+- One owned color object (the board strip); the rest inherits from the host.
+- Three inks drawn from `currentColor`: full, soft (66%) and rule (18%).
+- Split-flap figures with tabular numerals, flipping on change.
+- Hairline rules, dashed while pending, solid once synced.
+- Amber is a state, not a brand color: it means live.
+
+## Colors
+
+A near-black board with off-white flap figures and one amber signal, set on whatever ground the host provides.
+
+### Primary
+- **Board Ink** (`board-ink`): The strip's ground, the time tiles, the Post button and the pressed reaction chip. Host-overridable through `--yorkie-board-bg`. In dark hosts it lifts toward white (`board-ink-lifted`) so the strip stays a visible object instead of dissolving into the page.
+- **Flap White** (`flap-white`): Figures and labels on the board and on every dark tile. Overridable through `--yorkie-board-fg`. In dark hosts it also becomes the pressed-chip fill and the focus ink.
+
+### Secondary
+- **Signal Amber** (`signal-amber`): The live dot, the "Reading now" label, the newest row's wash (18% fading to transparent at 60% width) and text selection (40%). Overridable through `--yorkie-board-live`.
+
+### Neutral
+- **Flap Leaves** (`flap-leaf-upper`, `flap-leaf-lower`): The two halves of a split-flap tile, 8% and 4% toward white from the board ink, split by a 1px gap of board ink. The upper leaf doubles as the Post button's hover fill.
+- **Board Muted** (`board-muted`): Status text, "Reading now" label and the hollow dot ring whenever the widget is not live.
+- **Ink Soft** (`ink-soft`): Placeholders, hints, field borders, the add-reaction and Delete outlines, pending row rules, the "Powered by Yorkie" link. Resolves against the host's text color.
+- **Ink Rule** (`ink-rule`): Row and notice separators. Resolves against the host's text color.
+- **Danger** (`danger`, `danger-dark` in dark hosts): Error text and the armed Delete fill, with white or board-ink figures respectively.
+
+### Named Rules
+**The Amber Means Live Rule.** Signal amber appears only while the connection phase is live. In connecting, offline, error and setup phases the dot turns hollow, the labels go to Board Muted and the reader count dims to 60%. A stale count never sits in live colors.
+
+**The Guest Ink Rule.** Only the board strip and the elements that echo it (tiles, Post, pressed chip, armed Delete) set their own colors. Composer, rows, notices and footer inherit the host's text color and ground and derive every other value from `currentColor`, in three inks only: full, soft and rule.
+
+**The Lift, Don't Vanish Rule.** On a dark host the board lifts 9% toward white and the focus ink switches to Flap White. The widget detects dark by the host's computed text color, or by the `theme` attribute (`light`, `dark`, `auto`).
+
+**The Focus Is Not Amber Rule.** Focus rings use `--yorkie-focus`: Board Ink on light hosts, Flap White on dark. Amber is reserved for live and a currentColor mix fell to about 1.3:1 on filled controls.
+
+## Typography
+
+**Body Font:** inherited from the host page.
+**UI Font:** the system UI stack, overridable through `--yorkie-ui-font`.
+**Mono Font:** the system mono stack, overridable through `--yorkie-mono-font`; used only for code in the setup notice.
+
+**Character:** The host's voice carries the comments; the widget speaks in small, firm system sans for its own chrome and in tabular figures on the board, like platform signage.
+
+### Hierarchy
+- **Flap figure** (600, 1.5em of the board's size, 1.45): Reader and comment counts on split-flap tiles, tabular numerals, centered.
+- **Board label** (600, 0.8em, 0.08em tracking, uppercase; 0.04em under 480px containers): "Reading now", "Comments" and the status word on the strip.
+- **Name** (600, 0.94em, 1.5): The commenter's display name in the left column.
+- **Body** (inherited family, max(15px, 0.85em), 1.5): Comment text, capped at 70ch, preserving line breaks.
+- **Time** (500, 0.87em, 1.54, tabular): Hour and minute on dark tiles, one tile per digit, with soft-ink separators.
+- **Button** (600, 0.94em, 1): Post.
+- **Label** (0.8em, 1.4): Hints, "Sending…", reaction counts, the footer.
+
+### Named Rules
+**The Host Voice Rule.** Comment bodies and form text use `font: inherit`. The widget never imposes a reading face on the host.
+
+**The Tabular Figures Rule.** Every number that can change (counts, times, reaction counts) uses tabular numerals so a flip never shifts its neighbors.
+
+## Layout
+
+A single column that fills its container, with container queries rather than viewport breakpoints, since the host decides the width.
+
+- **Board strip:** full column width, wrapping flex. The readers unit sits left; "Comments" and the status word travel as one pair so the status is never alone on a line. Under 480px the strip tightens to 9px 10px padding and 12px gaps so it holds one line at a 358px container.
+- **Composer:** a three-track grid, name (150px), comment (flexible), Post (auto), 8px by 10px gaps, 16px above. Under 560px name and comment take full width and Post shares the third line with the hint.
+- **Rows:** a three-track grid, name (up to 120px), message (flexible), side (auto) for time and Delete, 16px column gap, 14px vertical padding, baseline aligned. Under 480px the time stays top right beside the name, the body spans the row, and Delete closes the reactions line so visual order matches tab order.
+- **Touch targets:** fields, Post and "Show older" are at least 44px tall; chips at least 26px.
+- **Footer:** "Powered by Yorkie", small, right-aligned, last.
+
+## Elevation & Depth
+
+Flat. There are no drop shadows. Depth comes from the board's fill against the host ground and from the flap tile's two leaves split by a 1px gap. The only `box-shadow` values are inset edges: a 1.5px ring that draws the hollow offline dot and a 1px `post-edge-dark` edge that keeps the Post button above 3:1 against a dark ground.
+
+### Named Rules
+**The Flat Board Rule.** Surfaces never float. If a control needs an edge, it gets an inset hairline, not a shadow.
+
+## Shapes
+
+Small, mechanical corners: tiles at 2px, controls and the board at 4px, reaction chips as full pills (13px on a 26px height), the live dot a circle. Lines are one device pixel (`1px`, halving to `0.5px` at 2dppx) in Ink Rule or Ink Soft. Pending rows and the setup notice use a dashed hairline; everything settled is solid. In forced-colors mode every filled object (board, tiles, Post, pressed chip) gains a 1px CanvasText border.
+
+## Components
+
+### Board Strip (signature)
+The arrivals board. Board Ink ground, Flap White figures, board-label type. Holds the live dot, "Reading now" with its flap tiles, "Comments" with its flap tiles, and the status word (Live, Connecting, Offline, Not connected, Setup needed) pushed right.
+
+### Flap Tile (signature)
+- **Anatomy:** 1em by 1.45em, 2px corners, upper leaf 8% and lower leaf 4% toward white, a 1px Board Ink gap across the middle behind the figure, never a stroke through it (a line across "0" read as a slashed zero).
+- **Motion:** when a digit changes, the figure flips down from `perspective(60px) rotateX(-72deg)` with a brief brightness flash over 460ms on the house ease `cubic-bezier(0.16, 1, 0.3, 1)`.
+
+### Time Tiles
+One Board Ink tile per digit (1em by 1.54em, 2px corners) with soft-ink colon separators, right-aligned. On a new row the tiles flip in over 520ms, staggered 70ms per tile.
+
+### Inputs / Fields
+- **Style:** 44px minimum height, 10px 12px padding, hairline Ink Soft border, 4px corners, a 3% currentColor wash, inherited font and color. The comment field grows with its content to 16em, then scrolls.
+- **Hover:** the border goes to full ink.
+- **Focus:** 2px focus ring at a 1px offset; the caret uses the focus ink.
+
+### Buttons
+- **Post:** Board Ink fill, Flap White label, 4px corners, 44px tall, 0 18px padding. Hover lifts to the upper flap leaf over 160ms. Disabled at 55% opacity. In dark hosts it gains the inset `post-edge-dark` edge.
+- **Delete:** an outline control (hairline Ink Soft border, soft label, 4px corners, 24px tall). Hover goes to full ink. It fills with Danger only once armed by a first press.
+- **Text actions (Retry, Show older, footer link):** no chrome, soft ink, hairline underline at a 3px offset, full ink on hover.
+
+### Chips (reactions)
+- **Style:** hairline Ink Soft pill, transparent, label type, emoji plus tabular count.
+- **State:** hover washes 8% currentColor; pressed (your reaction) fills with Board Ink and Flap White, and with Flap White and Board Ink on dark hosts. The add-reaction chip carries an inline 16px stroke icon in soft ink and goes to full ink while its picker is open.
+
+### Rows
+One message per row. A row the visitor just posted keeps a dashed Ink Soft rule and a "Sending…" line until it syncs, then the rule turns solid Ink Rule. A row that arrives from someone else gets the amber wash, which holds about two seconds and fades over 1.2s. Deleted rows drop out with no tombstone. Focused rows draw their ring inside (-2px offset).
+
+### Notices
+Connecting, empty, offline and failure notices are soft-ink paragraphs with an Ink Rule bottom hairline and 18px vertical padding. The setup notice (missing API key) is boxed in a dashed Ink Soft hairline at 4px corners with code in the mono stack.
+
+### Motion
+Motion is limited to the flips, the arrival wash and 160ms color transitions on Post and chips, all on `cubic-bezier(0.16, 1, 0.3, 1)` except the wash's ease-in fade. Under `prefers-reduced-motion: reduce` every animation and transition is removed and values swap instantly.
+
+## Do's and Don'ts
+
+### Do:
+- **Do** theme the board only through `--yorkie-board-bg`, `--yorkie-board-fg`, `--yorkie-board-live`, `--yorkie-focus`, `--yorkie-ui-font` and `--yorkie-mono-font`, or the `theme` attribute.
+- **Do** derive every color below the board from `currentColor` in the three inks: full, soft (66%) and rule (18%).
+- **Do** draw rules as one device pixel (`--hair`: 1px, 0.5px at 2dppx).
+- **Do** keep a pending row dashed until it syncs, then solid.
+- **Do** keep every changing number in tabular figures and flip it on change, with reduced motion swapping instantly.
+- **Do** keep focus rings 2px in the focus ink, offset 2px (1px on fields, -2px inside rows).
+
+### Don't:
+- **Don't** use signal amber for anything that is not live: not for focus, hover, links, errors or a stale count.
+- **Don't** set the font, text color or background of the composer, rows or notices; they belong to the host.
+- **Don't** add drop shadows, cards, avatars or bordered message boxes.
+- **Don't** strike a line through a flap figure; the split is a gap behind it.
+- **Don't** fill Delete before it is armed.
