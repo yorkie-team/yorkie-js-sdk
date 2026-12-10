@@ -19,12 +19,43 @@ Design: [widgets.md](../../design/widgets.md)
 - [x] README with install snippet and trust model
 - [x] `pnpm verify:fast` green; visual check at 390 and 1440 widths
 
+### Review fixes (code, accessibility, visual, bundle)
+
+- [x] Data model: one root key per comment (`c_<id>`), so two first comments
+      on a new thread both survive; integration test for the race
+- [x] Defensive reads: skip malformed entries, re-apply name/body caps,
+      out-of-range `createdAt` reads as unknown, never throw from render
+- [x] Keys: derived key always ends with a hash of host + path; readers
+      channel key capped at 120 with a hash
+- [x] Element: clear rows on close, leave setup when `api-key`/`rpc-addr`
+      arrive late, reread identity on `storage`, "Live" from the stream or a
+      sync, prune local ids, re-render edited bodies
+- [x] Long threads: newest 50, "Show N older comments" reveals 50 more and
+      focuses the first new row
+- [x] Accessibility: fixed focus colors, focus kept on un-react and retry,
+      picker Escape and first-choice focus, delete timer/announcements/blur,
+      threshold-only character count, status region, stalled-send notice,
+      em type sizes, dark Post edge, narrow Delete order, longer wash
+- [x] Visual: two-leaf flap tiles with UI-face tabular digits (open zero),
+      board one line at a 358px container with COMMENTS + status paired
+      below that, amber only while live
+- [x] Lazy SDK chunk: entry 14 KB gzip, SDK chunk 204 KB gzip, loaded at
+      idle; README pins an exact CDN version
+- [x] Type declarations with the tag-name map; widgets in
+      `verify-package-exports.mjs`; CI builds widgets first
+
 ## Open
 
 - Self review (`/self-review`) over the branch diff, then the PR
-- Bundle is 218 KB gzip, almost all SDK; decide whether that is acceptable
-- Long threads render every comment; decide on a "show older" cut-off
 - A dashboard snippet and the CDN URL need a published release first
+- Below a 340px container the board takes two lines (COMMENTS and the status
+  stay together); a single line at a 320px phone would need shorter labels
+
+## Decided
+
+- Bundle: keep the SDK bundled, behind a 14 KB entry that lazy-loads it
+- Long threads: newest 50 plus "Show N older comments" (50 at a time)
+- Delete stays two-step (arm, then confirm) with no modal
 
 ## Out of scope
 
