@@ -16,6 +16,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import '../../src/index';
 import { isLightColor } from '../../src/element';
+import { bodyMax } from '../../src/thread';
 
 /**
  * `mount` adds a widget with the given attributes.
@@ -102,6 +103,17 @@ describe('<yorkie-comments> without a server', () => {
     type(10);
     type(1950);
     expect(status.textContent).toBe('50 characters left.');
+  });
+
+  it('counts the body in the units its maxlength uses', async () => {
+    const node = mount({});
+    await flush();
+    const root = node.shadowRoot!;
+    const body = root.querySelector('#body') as HTMLTextAreaElement;
+    // Each emoji is two UTF-16 units; the field is full at bodyMax / 2.
+    body.value = '😀'.repeat(bodyMax / 2);
+    body.dispatchEvent(new Event('input'));
+    expect(root.querySelector('.left')!.textContent).toBe('0 characters left');
   });
 
   it('ignores Ctrl+Enter while an IME is composing', async () => {

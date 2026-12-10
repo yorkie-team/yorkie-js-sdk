@@ -437,12 +437,10 @@ export class YorkieComments extends HTMLElement {
     window.removeEventListener('offline', this.onOffline);
     window.removeEventListener('online', this.onOnline);
     window.removeEventListener('storage', this.onStorage);
+    // A move within the page reconnects the element before this runs, and
+    // connectedCallback has already observed again.
     queueMicrotask(() => {
-      if (this.isConnected) {
-        if (!this.session && this.phase !== 'config') this.observe();
-        return;
-      }
-      this.close(false);
+      if (!this.isConnected) this.close(false);
     });
   }
 
@@ -468,6 +466,8 @@ export class YorkieComments extends HTMLElement {
       this.phase === 'error'
     ) {
       this.close(false);
+      // With no session, close() leaves an error notice standing.
+      if (this.phase === 'error') this.setPhase('idle');
     } else {
       return;
     }
