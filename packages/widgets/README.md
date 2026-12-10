@@ -47,8 +47,9 @@ one thread across URLs or to keep a thread when a page moves.
 
 `npm install @yorkie-js/widgets` and `import '@yorkie-js/widgets'` define the
 element the same way. The package ships type declarations: `YorkieComments`,
-`deriveDocumentKey`, `isValidDocumentKey`, and an `HTMLElementTagNameMap`
-entry, so `document.querySelector('yorkie-comments')` is typed.
+`defaultRpcAddr`, `deriveDocumentKey`, `isValidDocumentKey`, and an
+`HTMLElementTagNameMap` entry, so `document.querySelector('yorkie-comments')`
+is typed.
 
 ## Styling
 

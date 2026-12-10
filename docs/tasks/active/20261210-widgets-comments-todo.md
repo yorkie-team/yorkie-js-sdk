@@ -7,7 +7,8 @@ Design: [widgets.md](../../design/widgets.md)
 ## Plan
 
 - [x] Scaffold `packages/widgets` like `packages/react` (package.json with
-      unpkg/jsdelivr fields, Vite lib build to one self-contained ES module,
+      unpkg/jsdelivr fields, Vite lib build to one ES entry (the SDK later
+      moved to a lazy chunk, below),
       tsconfig, eslint, licence headers, `pnpm widgets` filter)
 - [x] Document key derivation and identity storage, with unit tests
 - [x] `<yorkie-comments>` element: shell, lazy connect, attach document and

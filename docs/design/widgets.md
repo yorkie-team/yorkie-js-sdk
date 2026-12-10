@@ -89,7 +89,10 @@ type CommentsRoot = {
   keys merge, so concurrent first comments both survive. A visitor who only
   reads still never writes.
 - The UI orders by `createdAt`, newest first, then by id so every reader
-  sees the same order.
+  sees the same order. An author whose clock runs fast stays above later
+  comments until real time catches up, and their time shows as now
+  meanwhile; clamping the sort key to each reader's clock would break the
+  shared order.
 - `createdAt` exceeds int32, so it is written as a bigint (a Yorkie Long) and
   read back with `Number()`. A time outside what a `Date` holds
   (|t| > 8.64e15) reads as unknown and renders with no time tiles.
@@ -126,8 +129,8 @@ thread.
 
 ### Identity
 
-`localStorage["yorkie-widgets:identity"] = { id, name }`, created on first post.
-It lets a visitor delete their own comments in this browser. It is a
+`localStorage["yorkie-widgets:identity"] = { id, name }`, created on the first
+post or reaction. It lets a visitor delete their own comments in this browser. It is a
 convenience, not security: anyone with the API key can write the document.
 The README says so. Widgets reread it on `storage` events so open tabs
 converge on one identity. Two tabs that post a first comment at the same

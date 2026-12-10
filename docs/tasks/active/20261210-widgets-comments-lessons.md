@@ -19,8 +19,8 @@ Two clients that attach an empty document at once each set
 `comments = []`, and the later write wins, dropping anything pushed into the
 losing array. The integration test lost a comment this way. The widget no
 longer passes `initialRoot`; the first comment creates the array, so readers
-never write. Two first posts within one round trip can still collide (design
-doc, Risks).
+never write. Two first posts within one round trip could still collide;
+the per-comment keys below replaced the array and closed that race.
 
 ## jsdom was not the problem
 
