@@ -39,16 +39,16 @@ const months = [
 ];
 
 /**
- * `TimeFace` is what a row's time tiles show. In `tiles`, `:` and ` ` are
- * separators drawn between tiles rather than tiles of their own.
+ * `TimeFace` is what a row's time tiles show. In `tiles`, `:`, `’` and ` `
+ * are separators drawn between tiles rather than tiles of their own.
  */
 export type TimeFace = { tiles: Array<string>; iso: string; label: string };
 
 /**
  * `timeFace` formats a comment time like an arrivals board: `14:02` for
- * today, `DEC 09` for earlier this year, and the year before that. A time in
- * the future (a fast author clock) reads as now. An unknown or out-of-range
- * time gets an empty face rather than throwing.
+ * today, `DEC 09` for earlier this year, and `DEC 09 ’25` for an older
+ * year. A time in the future (a fast author clock) reads as now. An unknown
+ * or out-of-range time gets an empty face rather than throwing.
  */
 export function timeFace(ms: number, now: number = Date.now()): TimeFace {
   if (!Number.isFinite(ms) || Math.abs(ms) > maxTime) {
@@ -60,10 +60,11 @@ export function timeFace(ms: number, now: number = Date.now()): TimeFace {
   let face: string;
   if (at.toDateString() === today.toDateString()) {
     face = `${pad(at.getHours())}:${pad(at.getMinutes())}`;
-  } else if (at.getFullYear() === today.getFullYear()) {
-    face = `${months[at.getMonth()]} ${pad(at.getDate())}`;
   } else {
-    face = String(at.getFullYear());
+    face = `${months[at.getMonth()]} ${pad(at.getDate())}`;
+    if (at.getFullYear() !== today.getFullYear()) {
+      face += ` ’${pad(Math.abs(at.getFullYear()) % 100)}`;
+    }
   }
   return {
     tiles: face.split(''),

@@ -332,8 +332,11 @@ kbd {
 .row.arrived::before {
   content: '';
   position: absolute;
-  inset: 0;
+  /* Reaches 8px into the gutter so the wash clears the name. Only to the
+     left: overflow there never scrolls the host page. */
+  inset: 0 0 0 -8px;
   z-index: -1;
+  border-radius: 2px;
   background: linear-gradient(
     90deg,
     color-mix(in srgb, var(--live) 18%, transparent),
@@ -342,6 +345,12 @@ kbd {
   /* Holds for about two seconds, then fades. */
   animation: wash 1.2s ease-in 2s forwards;
   pointer-events: none;
+}
+/* On a dark ground the amber wash reads as a brown smudge; a 2px amber
+   rail in the gutter marks the arrival instead. */
+.w.dark .row.arrived::before {
+  background: none;
+  box-shadow: inset 2px 0 var(--live);
 }
 @keyframes wash {
   to {
@@ -381,12 +390,13 @@ kbd {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+/* At rest a time is plain soft figures, one 1em cell per digit, so the
+   heaviest ink in the list stays the board. */
 .t b {
   width: 1em;
   height: 1.54em;
   border-radius: 2px;
-  background: var(--board-bg);
-  color: var(--board-fg);
+  color: var(--ink-soft);
   font-weight: 500;
   text-align: center;
 }
@@ -399,9 +409,21 @@ kbd {
   width: 4px;
   padding: 0;
 }
+/* An arriving row's digits flip in on board tiles, then settle back to
+   plain figures as the wash fades. */
 .row.arrived .t b {
-  animation: flip 520ms var(--ease) both;
-  animation-delay: calc(var(--i, 0) * 70ms);
+  background: var(--board-bg);
+  color: var(--board-fg);
+  animation:
+    flip 520ms var(--ease) both,
+    settle 1.2s ease-in forwards;
+  animation-delay: calc(var(--i, 0) * 70ms), 2s;
+}
+@keyframes settle {
+  to {
+    background-color: transparent;
+    color: var(--ink-soft);
+  }
 }
 
 .older {
@@ -590,7 +612,7 @@ kbd {
 @media (forced-colors: active) {
   .board,
   .flap,
-  .t b,
+  .row.arrived .t b,
   .post,
   .chip[aria-pressed='true'] {
     border: 1px solid CanvasText;

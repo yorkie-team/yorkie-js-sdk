@@ -979,9 +979,7 @@ export class YorkieComments extends HTMLElement {
         row = this.createRow(view);
         this.rows.set(view.id, row);
         if (fresh.has(view.id) && !this.localIds.has(view.id)) {
-          const li = row.li;
-          li.classList.add('arrived');
-          setTimeout(() => li.classList.remove('arrived'), arrivalLasts);
+          this.arrive(row.li);
         }
       }
       this.updateRow(row, view, viewer);
@@ -1092,6 +1090,8 @@ export class YorkieComments extends HTMLElement {
     if (row.body.textContent !== view.body) row.body.textContent = view.body;
 
     const pending = this.pending.has(view.id);
+    // The visitor's own row lands like anyone else's once the server has it.
+    if (!pending && row.li.classList.contains('pending')) this.arrive(row.li);
     row.li.classList.toggle('pending', pending);
     row.sending.hidden = !pending;
     row.sending.textContent =
@@ -1111,7 +1111,7 @@ export class YorkieComments extends HTMLElement {
       tiles.setAttribute('aria-hidden', 'true');
       tiles.style.display = 'contents';
       face.tiles.forEach((ch, i) => {
-        if (ch === ':') tiles.append(el('i', undefined, ':'));
+        if (ch === ':' || ch === '’') tiles.append(el('i', undefined, ch));
         else if (ch === ' ') tiles.append(el('i', 'gap'));
         else {
           const tile = el('b', undefined, ch);
@@ -1145,6 +1145,15 @@ export class YorkieComments extends HTMLElement {
       row.del.remove();
       row.del = undefined;
     }
+  }
+
+  /**
+   * `arrive` gives a row its arrival moment: time tiles flip in on the
+   * board's ink and a wash (a rail on dark hosts) marks it, then both fade.
+   */
+  private arrive(li: HTMLLIElement): void {
+    li.classList.add('arrived');
+    setTimeout(() => li.classList.remove('arrived'), arrivalLasts);
   }
 
   private renderCount(kind: 'readers' | 'comments'): void {

@@ -70,9 +70,14 @@ describe('<yorkie-comments> on two pages', () => {
     );
 
     // The author's row shows at once, pending, then settles.
-    await waitFor(() => rows(a).length === 1);
+    // Rendered in a microtask, before any push can answer.
+    await Promise.resolve();
+    expect(rows(a)).toHaveLength(1);
+    expect(rows(a)[0].className).toBe('row pending');
     expect(body.value).toBe('');
     await waitFor(() => !rows(a)[0].classList.contains('pending'));
+    // Once synced, the author's row gets the same arrival moment.
+    expect(rows(a)[0].classList.contains('arrived')).toBe(true);
 
     await waitFor(() => rows(b).length === 1);
     const row = rows(b)[0];

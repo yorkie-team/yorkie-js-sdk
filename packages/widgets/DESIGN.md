@@ -83,12 +83,15 @@ components:
     width: "1em"
     height: "1.45em"
   time-tile:
-    backgroundColor: "{colors.board-ink}"
-    textColor: "{colors.flap-white}"
+    backgroundColor: "transparent"
+    textColor: "{colors.ink-soft}"
     typography: "{typography.time}"
     rounded: "{rounded.tile}"
     width: "1em"
     height: "1.54em"
+  time-tile-arriving:
+    backgroundColor: "{colors.board-ink}"
+    textColor: "{colors.flap-white}"
   field:
     textColor: "inherit"
     rounded: "{rounded.control}"
@@ -129,7 +132,7 @@ components:
 
 **Creative North Star: "The Arrivals Board"**
 
-The widget is a guest on someone else's page, so it owns exactly one object: a slim near-black board strip, like a station's arrivals board, whose split-flap tiles count who is reading now and how many comments exist. Everything under the strip, the composer and the rows, takes the host's font, text color and ground, and draws its structure in hairlines of that same color. Comments land like trains: each is one row, its time flips in on dark tiles at the right edge, and a short amber wash marks the newest arrival before fading.
+The widget is a guest on someone else's page, so it owns exactly one object: a slim near-black board strip, like a station's arrivals board, whose split-flap tiles count who is reading now and how many comments exist. Everything under the strip, the composer and the rows, takes the host's font, text color and ground, and draws its structure in hairlines of that same color. Comments land like trains: each is one row, its time flips in on dark tiles at the right edge, and a short amber wash marks the newest arrival before the tiles settle back to plain figures.
 
 Density is a reading column's: 600-800px wide, rows separated by one device pixel, no cards, no avatars, no boxes around messages. Color is rationed. The board's ink and flap white appear only in the strip and in the small dark tiles and filled controls that echo it; signal amber appears only while the connection is live.
 
@@ -147,11 +150,11 @@ The system rejects the comment-widget default of avatar cards in bordered boxes 
 A near-black board with off-white flap figures and one amber signal, set on whatever ground the host provides.
 
 ### Primary
-- **Board Ink** (`board-ink`): The strip's ground, the time tiles, the Post button and the pressed reaction chip. Host-overridable through `--yorkie-board-bg`. In dark hosts it lifts toward white (`board-ink-lifted`) so the strip stays a visible object instead of dissolving into the page.
+- **Board Ink** (`board-ink`): The strip's ground, an arriving row's time tiles, the Post button and the pressed reaction chip. Host-overridable through `--yorkie-board-bg`. In dark hosts it lifts toward white (`board-ink-lifted`) so the strip stays a visible object instead of dissolving into the page.
 - **Flap White** (`flap-white`): Figures and labels on the board and on every dark tile. Overridable through `--yorkie-board-fg`. In dark hosts it also becomes the pressed-chip fill and the focus ink.
 
 ### Secondary
-- **Signal Amber** (`signal-amber`): The live dot, the "Reading now" label, the newest row's wash (18% fading to transparent at 60% width) and text selection (40%). Overridable through `--yorkie-board-live`.
+- **Signal Amber** (`signal-amber`): The live dot, the "Reading now" label, an arriving row's mark and text selection (40%). On light hosts the mark is a wash, 18% fading to transparent at 60% width; on dark hosts, where that wash reads as a brown smudge, it is a 2px inset rail. Overridable through `--yorkie-board-live`.
 
 ### Neutral
 - **Flap Leaves** (`flap-leaf-upper`, `flap-leaf-lower`): The two halves of a split-flap tile, 8% and 4% toward white from the board ink, split by a 1px gap of board ink. The upper leaf doubles as the Post button's hover fill.
@@ -182,7 +185,7 @@ A near-black board with off-white flap figures and one amber signal, set on what
 - **Board label** (600, 0.8em, 0.08em tracking, uppercase; 0.04em under 480px containers): "Reading now", "Comments" and the status word on the strip.
 - **Name** (600, 0.94em, 1.5): The commenter's display name in the left column.
 - **Body** (inherited family, max(15px, 0.85em), 1.5): Comment text, capped at 70ch, preserving line breaks.
-- **Time** (500, 0.87em, 1.54, tabular): Hour and minute on dark tiles, one tile per digit, with soft-ink separators.
+- **Time** (500, 0.87em, 1.54, tabular): Soft-ink figures in one 1em cell per digit, with soft-ink separators; the cells fill with Board Ink only while the row arrives.
 - **Button** (600, 0.94em, 1): Post.
 - **Label** (0.8em, 1.4): Hints, "Sending…", reaction counts, the footer.
 
@@ -210,7 +213,7 @@ Flat. There are no drop shadows. Depth comes from the board's fill against the h
 
 ## Shapes
 
-Small, mechanical corners: tiles at 2px, controls and the board at 4px, reaction chips as full pills (13px on a 26px height), the live dot a circle. Lines are one device pixel (`1px`, halving to `0.5px` at 2dppx) in Ink Rule or Ink Soft. Pending rows and the setup notice use a dashed hairline; everything settled is solid. In forced-colors mode every filled object (board, tiles, Post, pressed chip) gains a 1px CanvasText border.
+Small, mechanical corners: tiles at 2px, controls and the board at 4px, reaction chips as full pills (13px on a 26px height), the live dot a circle. Lines are one device pixel (`1px`, halving to `0.5px` at 2dppx) in Ink Rule or Ink Soft. Pending rows and the setup notice use a dashed hairline; everything settled is solid. In forced-colors mode every filled object (board, flap tiles, arriving time tiles, Post, pressed chip) gains a 1px CanvasText border.
 
 ## Components
 
@@ -222,7 +225,9 @@ The arrivals board. Board Ink ground, Flap White figures, board-label type. Hold
 - **Motion:** when a digit changes, the figure flips down from `perspective(60px) rotateX(-72deg)` with a brief brightness flash over 460ms on the house ease `cubic-bezier(0.16, 1, 0.3, 1)`.
 
 ### Time Tiles
-One Board Ink tile per digit (1em by 1.54em, 2px corners) with soft-ink colon separators, right-aligned. On a new row the tiles flip in over 520ms, staggered 70ms per tile.
+One 1em by 1.54em cell per digit (2px corners) with soft-ink separators, right-aligned. The face reads `14:02` today, `DEC 09` earlier this year and `DEC 09 ’25` for an older year; the full timestamp stays in the title and the screen-reader label.
+- **At rest:** plain soft-ink figures, no fill, so the board stays the heaviest ink.
+- **Arriving:** the cells fill with Board Ink and Flap White and flip in over 520ms, staggered 70ms per tile, hold about two seconds, then ease back to plain over 1.2s with the wash.
 
 ### Inputs / Fields
 - **Style:** 44px minimum height, 10px 12px padding, hairline Ink Soft border, 4px corners, a 3% currentColor wash, inherited font and color. The comment field grows with its content to 16em, then scrolls.
@@ -239,13 +244,13 @@ One Board Ink tile per digit (1em by 1.54em, 2px corners) with soft-ink colon se
 - **State:** hover washes 8% currentColor; pressed (your reaction) fills with Board Ink and Flap White, and with Flap White and Board Ink on dark hosts. The add-reaction chip carries an inline 16px stroke icon in soft ink and goes to full ink while its picker is open.
 
 ### Rows
-One message per row. A row the visitor just posted keeps a dashed Ink Soft rule and a "Sending…" line until it syncs, then the rule turns solid Ink Rule. A row that arrives from someone else gets the amber wash, which holds about two seconds and fades over 1.2s. Deleted rows drop out with no tombstone. Focused rows draw their ring inside (-2px offset).
+One message per row. A row the visitor just posted keeps a dashed Ink Soft rule and a "Sending…" line until it syncs, then the rule turns solid Ink Rule and the row arrives like anyone else's, once. An arriving row gets the amber mark, which holds about two seconds and fades over 1.2s: on light hosts a wash that reaches 8px into the left gutter with 2px corners so it clears the name, on dark hosts a 2px rail in that gutter. Deleted rows drop out with no tombstone. Focused rows draw their ring inside (-2px offset).
 
 ### Notices
 Connecting, empty, offline and failure notices are soft-ink paragraphs with an Ink Rule bottom hairline and 18px vertical padding. The setup notice (missing API key) is boxed in a dashed Ink Soft hairline at 4px corners with code in the mono stack.
 
 ### Motion
-Motion is limited to the flips, the arrival wash and 160ms color transitions on Post and chips, all on `cubic-bezier(0.16, 1, 0.3, 1)` except the wash's ease-in fade. Under `prefers-reduced-motion: reduce` every animation and transition is removed and values swap instantly.
+Motion is limited to the flips, the arrival mark and its settle, and 160ms color transitions on Post and chips, all on `cubic-bezier(0.16, 1, 0.3, 1)` except the ease-in fade of the mark and the tiles. Under `prefers-reduced-motion: reduce` every animation and transition is removed and values swap instantly.
 
 ## Do's and Don'ts
 

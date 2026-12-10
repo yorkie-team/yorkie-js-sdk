@@ -41,12 +41,16 @@ describe('timeFace', () => {
     expect(face.label).toBeTruthy();
   });
 
-  it('shows month and day earlier this year, and the year before that', () => {
+  it('shows month and day, with a short year before this year', () => {
     expect(timeFace(new Date(2026, 1, 3).getTime(), now).tiles.join('')).toBe(
       'FEB 03',
     );
-    expect(timeFace(new Date(2025, 5, 1).getTime(), now).tiles.join('')).toBe(
-      '2025',
+    const older = timeFace(new Date(2025, 5, 1, 9, 30).getTime(), now);
+    expect(older.tiles.join('')).toBe('JUN 01 ’25');
+    // The full timestamp stays in the title and the screen-reader label.
+    expect(older.label).toContain('2025');
+    expect(timeFace(new Date(2009, 0, 5).getTime(), now).tiles.join('')).toBe(
+      'JAN 05 ’09',
     );
   });
 
@@ -54,7 +58,9 @@ describe('timeFace', () => {
     for (const ms of [NaN, Infinity, -1e17, 8.64e15 + 1]) {
       expect(timeFace(ms, now)).toEqual({ tiles: [], iso: '', label: '' });
     }
-    expect(timeFace(-8.64e15, now).tiles.join('')).toMatch(/^-?\d+$/);
+    expect(timeFace(-8.64e15, now).tiles.join('')).toMatch(
+      /^[A-Z]{3} \d\d ’\d\d$/,
+    );
   });
 
   it('reads a future time as now', () => {
