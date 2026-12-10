@@ -53,6 +53,11 @@ is typed.
 
 ## Styling
 
+The widget fills the width of its container. In a container that sizes to
+its content (an inline-block, a float, or a flex column with
+`align-items: center`), give it a width, such as
+`yorkie-comments { width: 100% }`.
+
 The list and the composer inherit the host page's font and text color. The
 counter strip at the top owns its colors, which you can change from the host:
 
