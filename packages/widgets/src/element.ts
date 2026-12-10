@@ -1205,7 +1205,7 @@ export class YorkieComments extends HTMLElement {
       if (!row) {
         row = this.createRow(view);
         this.rows.set(view.id, row);
-        if (view === newest) this.arrive(row.li);
+        if (view === newest) this.arrive(row.li, true);
       }
       this.updateRow(row, view, viewer);
       const at = this.list.children[index];
@@ -1394,20 +1394,22 @@ export class YorkieComments extends HTMLElement {
    * `arrive` gives a row its arrival moment: time tiles flip in on the
    * board's ink and a wash (a rail on dark hosts) marks it, then both fade.
    */
-  private arrive(li: HTMLLIElement): void {
-    const now = Date.now();
-    const last = this.arrival;
-    // Within a second of the last arrival it is the same burst, landing
-    // over several renders: the mark moves to the newer row.
-    if (last && last.li !== li && now - last.at < burstWindow) {
-      clearTimeout(last.timer);
-      last.li.classList.remove('arrived');
-    }
+  private arrive(li: HTMLLIElement, remote = false): void {
     li.classList.add('arrived');
     const timer = setTimeout(
       () => li.classList.remove('arrived'),
       arrivalLasts,
     );
+    // The visitor's own row is not part of anyone's burst.
+    if (!remote) return;
+    const now = Date.now();
+    const last = this.arrival;
+    // Within a second of the last remote arrival it is the same burst,
+    // landing over several renders: the mark moves to the newer row.
+    if (last && last.li !== li && now - last.at < burstWindow) {
+      clearTimeout(last.timer);
+      last.li.classList.remove('arrived');
+    }
     this.arrival = { li, at: now, timer };
   }
 
