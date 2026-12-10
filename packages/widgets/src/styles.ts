@@ -37,10 +37,11 @@ export const styles = `
   --muted: color-mix(in srgb, var(--board-fg) 72%, var(--board-bg));
   --ink-soft: color-mix(in srgb, currentColor 66%, transparent);
   --ink-rule: color-mix(in srgb, currentColor 18%, transparent);
-  /* Fixed per theme: a mix with currentColor re-resolved per element and
-     fell to about 1.3:1 on filled controls. Both clear 3:1 on the host
-     ground the 2px offset ring sits on. */
-  --focus: var(--yorkie-focus, #8a5a00);
+  /* Fixed per theme, in the board's own inks: amber means live only, and
+     a mix with currentColor re-resolved per element and fell to about
+     1.3:1 on filled controls. The 2px offset keeps the ring clear of the
+     near-black Post button. */
+  --focus: var(--yorkie-focus, #16181b);
   --danger: #b42318;
   --danger-ink: #fff;
   --hair: 1px;
@@ -55,7 +56,7 @@ export const styles = `
 }
 .w.dark {
   --board-bg: color-mix(in srgb, var(--yorkie-board-bg, #16181b), #fff 9%);
-  --focus: var(--yorkie-focus, #f2b01e);
+  --focus: var(--yorkie-focus, #f1f0ea);
   --danger: #ff8a7a;
   --danger-ink: #16181b;
 }
@@ -545,9 +546,11 @@ kbd {
     grid-column: 1;
     grid-row: 1;
   }
-  /* Time stays top right; Delete moves under the message so the visual
-     order matches the tab order (reactions, then Delete). */
-  .side {
+  /* Time stays top right; Delete ends the reactions line, after the add
+     button, so the visual order matches the tab order. Rows below the name
+     are auto-placed so a hidden "Sending…" line leaves no empty track. */
+  .side,
+  .msg {
     display: contents;
   }
   .t {
@@ -555,14 +558,24 @@ kbd {
     grid-row: 1;
     justify-self: end;
   }
+  .body,
+  .sending {
+    grid-column: 1 / -1;
+  }
+  .sending {
+    margin-top: 0;
+  }
+  .rx {
+    grid-column: 1;
+    margin-top: 2px;
+  }
+  .row:not(:has(.del)) .rx {
+    grid-column: 1 / -1;
+  }
   .del {
     grid-column: 2;
-    grid-row: 3;
+    align-self: end;
     justify-self: end;
-  }
-  .msg {
-    grid-column: 1 / -1;
-    grid-row: 2;
   }
 }
 
