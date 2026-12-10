@@ -96,6 +96,8 @@ type Session = {
   closed: boolean;
   keepalive: boolean;
   released: boolean;
+  // The watch stream's last reported state, kept from before the load.
+  streamDown: boolean;
 };
 
 type Chip = { button: HTMLButtonElement; count: HTMLSpanElement };
@@ -273,6 +275,7 @@ async function release(session: Session): Promise<void> {
  * Yorkie's hosted API), `document-key` (defaults to one derived from the page
  * location) and `theme` (`light`, `dark` or `auto`). Attributes are read when
  * the widget connects, the first time it scrolls within 200px of the viewport.
+ * Changing `api-key`, `rpc-addr` or `document-key` later connects again.
  */
 export class YorkieComments extends HTMLElement {
   /**
@@ -326,6 +329,7 @@ export class YorkieComments extends HTMLElement {
   private refocus = false;
   private rxSeq = 0;
   private errorUntilLoad = false;
+  private resume = false;
   private hostTheme?: MutationObserver;
   private schemeQueued = false;
 
@@ -433,19 +437,30 @@ export class YorkieComments extends HTMLElement {
   }
 
   /**
-   * `attributeChangedCallback` follows `theme` changes, and leaves the setup
-   * message once a framework sets `api-key`, `rpc-addr` or `document-key`
-   * after the element was created.
+   * `attributeChangedCallback` follows `theme` changes. A change to
+   * `api-key`, `rpc-addr` or `document-key` leaves the setup message, or
+   * drops the current thread and connects again: a framework that reuses
+   * the element on another route must not post to the old page's thread.
    */
-  attributeChangedCallback(name: string): void {
+  attributeChangedCallback(name: string, old: unknown, value: unknown): void {
     if (name === 'theme') {
       this.applyScheme();
       return;
     }
-    if (this.phase !== 'config') return;
-    this.form.hidden = false;
-    this.list.hidden = false;
-    this.setPhase('idle');
+    if (old === value) return;
+    if (this.phase === 'config') {
+      this.form.hidden = false;
+      this.list.hidden = false;
+      this.setPhase('idle');
+    } else if (
+      this.session ||
+      this.phase === 'connecting' ||
+      this.phase === 'error'
+    ) {
+      this.close(false);
+    } else {
+      return;
+    }
     if (this.isConnected) this.observe();
   }
 
@@ -474,12 +489,17 @@ export class YorkieComments extends HTMLElement {
     }
   };
 
-  private onPageHide = () => this.close(true);
+  private onPageHide = () => {
+    this.resume = !!this.session || this.phase === 'connecting';
+    this.close(true);
+  };
 
+  // A back/forward restore reconnects only a widget that was connected; one
+  // that never neared the viewport keeps waiting for it.
   private onPageShow = (event: PageTransitionEvent) => {
-    if (event.persisted && this.isConnected && !this.session) {
-      void this.connect();
-    }
+    if (!event.persisted || !this.isConnected || this.session) return;
+    if (this.resume) void this.connect();
+    else if (this.phase !== 'config') this.observe();
   };
 
   private onOffline = () => {
@@ -576,17 +596,28 @@ export class YorkieComments extends HTMLElement {
     // Closed or retried while the chunk loaded.
     if (run !== this.connectRun || this.session) return;
 
-    const session: Session = {
-      client: new sdk.Client({
+    let client: Client;
+    try {
+      client = new sdk.Client({
         rpcAddr: rpcAddr ?? defaultRpcAddr,
         apiKey,
         userAgent: sdk.userAgent,
-      }),
+      });
+    } catch (err) {
+      // A synchronous throw would otherwise leave "connecting" for good.
+      console.warn('[yorkie-comments]', err);
+      this.failure = failureReason(err);
+      this.setPhase('error');
+      return;
+    }
+    const session: Session = {
+      client,
       unsubs: [],
       connecting: true,
       closed: false,
       keepalive: false,
       released: false,
+      streamDown: false,
     };
     this.session = session;
     this.loaded = false;
@@ -608,12 +639,10 @@ export class YorkieComments extends HTMLElement {
           }
         }),
         doc.subscribe('connection', (event) => {
+          session.streamDown =
+            event.value !== sdk.StreamConnectionStatus.Connected;
           if (!this.loaded) return;
-          this.setPhase(
-            event.value === sdk.StreamConnectionStatus.Connected
-              ? 'live'
-              : 'offline',
-          );
+          this.setPhase(session.streamDown ? 'offline' : 'live');
         }),
         doc.subscribe('sync', (event) => {
           if (event.value === sdk.DocSyncStatus.Synced) this.settlePending();
@@ -626,14 +655,18 @@ export class YorkieComments extends HTMLElement {
       if (session.closed) return;
       this.loaded = true;
       if (this.errorUntilLoad) this.showError('');
-      this.setPhase(navigator.onLine === false ? 'offline' : 'live');
+      this.setPhase(
+        navigator.onLine === false || session.streamDown ? 'offline' : 'live',
+      );
       this.render(true);
 
       const channel = new sdk.Channel(channelKeyFor(documentKey));
       session.channel = channel;
       session.unsubs.push(
+        // This reader is always one of them, even when a background tab's
+        // session briefly lapses and the server reports 0.
         channel.subscribe('presence', (event) =>
-          this.setCount('readers', event.count),
+          this.setCount('readers', Math.max(1, event.count)),
         ),
       );
       await session.client.attach(channel);

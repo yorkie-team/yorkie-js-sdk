@@ -172,6 +172,30 @@ describe('<yorkie-comments> on two pages', () => {
     expect(removed.map((node) => text(node as Element))).toEqual(['three']);
   });
 
+  it('follows a document-key change after connect', async ({ task }) => {
+    const key = `comments-el-${task.id}-${Date.now()}`.replace(/[^\w.-]/g, '-');
+    const root = mount(key);
+    const phase = () => root.querySelector('.w')!.getAttribute('data-phase');
+    await waitFor(() => phase() === 'live');
+    const body = root.querySelector('#body') as HTMLTextAreaElement;
+    body.value = 'On the first page';
+    body.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true }),
+    );
+    await waitFor(
+      () => rows(root).length === 1 && !rows(root)[0].matches('.pending'),
+    );
+
+    // A framework reuses the element on another route.
+    (root.host as HTMLElement).setAttribute('document-key', `${key}-next`);
+    expect(rows(root)).toHaveLength(0);
+    await waitFor(() => phase() === 'live');
+    expect(rows(root)).toHaveLength(0);
+    expect(root.querySelector('.notice')!.textContent).toContain(
+      'No comments yet',
+    );
+  });
+
   it('keeps keyboard focus in the row for reactions and delete', async ({
     task,
   }) => {

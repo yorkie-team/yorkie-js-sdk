@@ -150,7 +150,15 @@ earlier tab's comments stop showing Delete there. That is accepted.
 4. `disconnectedCallback`: detach, deactivate, disconnect observers. A move
    within the page keeps the connection. On `pagehide` the client deactivates
    with `keepalive`, and a page restored from the back/forward cache
-   reconnects.
+   reconnects if it was connected; otherwise it keeps waiting to near the
+   viewport.
+5. A later change to `api-key`, `rpc-addr` or `document-key` drops the
+   thread and connects again, so a framework that reuses the element on
+   another route never posts to the old page's thread. A derived key is not
+   re-derived on `pushState`; single-page apps set `document-key`.
+6. A server-refused write parks the document in the SDK. The widget puts
+   unsaved comments back in the composer and attaches again, which drops
+   the refused change.
 
 All UI lives in an open Shadow DOM. Text is set with `textContent`, never
 HTML, so comment bodies cannot inject markup.
