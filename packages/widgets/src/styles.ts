@@ -630,6 +630,26 @@ kbd {
   width: 1.35em;
   height: 1.35em;
 }
+/* With a mouse, the add chip repeats on every row; at rest it is the
+   glyph alone, and its outline comes back on row hover and on focus.
+   Touch has no hover to find it by, so it stays outlined there. */
+@media (hover: hover) and (pointer: fine) {
+  .add {
+    border-color: transparent;
+    transition:
+      background-color 160ms var(--ease),
+      border-color 160ms var(--ease),
+      color 160ms var(--ease);
+  }
+  .row:hover .add,
+  .row:focus-within .add,
+  .add:focus-visible {
+    border-color: var(--ink-soft);
+  }
+  .row .add[aria-expanded='true'] {
+    border-color: currentColor;
+  }
+}
 
 /* Delete: an outline control, filled only once armed */
 .del {

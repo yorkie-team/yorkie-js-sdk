@@ -263,6 +263,7 @@ Right-aligned on the time line. The face reads `14:02` today, `DEC 09` earlier t
 ### Chips (reactions)
 - **Style:** hairline Ink Soft pill, transparent, label type, emoji plus tabular count. The emoji sits in a fixed 1.25em box, centered, so every chip is 26px tall with the same baseline whatever the platform's emoji font.
 - **Placement:** chips with a count and the add-reaction chip share the reactions line under the body. With nothing to show, the add-reaction chip moves to the time line, always visible, touch included.
+- **Add chip at rest:** with a fine pointer (`hover: hover` and `pointer: fine`) it repeats on every row, so at rest it is the soft-ink glyph alone with no outline; the outline returns on row hover, while the row holds focus and on its own focus ring, and goes full ink while the picker is open. On touch it is always outlined.
 - **State:** hover washes 8% currentColor; pressed (your reaction) fills with Board Ink and Flap White, and with Flap White and lifted Board Ink on dark hosts with a dark board. The add-reaction chip carries an inline 16px stroke icon in soft ink and goes to full ink while its picker is open.
 
 ### Rows
