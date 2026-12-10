@@ -207,6 +207,7 @@ describe('GC producer rule', () => {
       (arr, target) =>
         arr.moveAfter!(arr.getElementByIndex!(0)!.getID!(), target),
     ],
+    ['deleteByID', (arr, target) => arr.deleteByID!(target)],
   ];
   for (const [name, move] of targets) {
     it(`${name} of a seen-removed target is a no-op`, () => {

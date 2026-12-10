@@ -865,13 +865,19 @@ export class ArrayProxy {
   }
 
   /**
-   * `deleteInternalByID` deletes the element of the given ID.
+   * `deleteInternalByID` deletes the element of the given ID. An element this
+   * replica has seen removed is already gone, and a peer may have collected
+   * it, so deleting it again produces nothing.
    */
   public static deleteInternalByID(
     context: ChangeContext,
     target: CRDTArray,
     createdAt: TimeTicket,
   ): CRDTElement {
+    const held = target.getRGATreeList().getByID(createdAt)?.getElement();
+    if (held && held.isRemoved()) {
+      return held;
+    }
     const ticket = context.issueTimeTicket();
     const deleted = target.delete(createdAt, ticket);
     context.push(
