@@ -99,6 +99,53 @@ describe('<yorkie-comments> on two pages', () => {
     expect(chip.getAttribute('aria-pressed')).toBe('true');
   });
 
+  it('opens the board when a second reader or a comment arrives', async ({
+    task,
+  }) => {
+    const key = `comments-el-${task.id}-${Date.now()}`.replace(/[^\w.-]/g, '-');
+    const strip = (root: ShadowRoot) =>
+      root.querySelector('.w')!.getAttribute('data-strip');
+    const sr = (root: ShadowRoot, kind: string) =>
+      root.querySelector(`[data-sr="${kind}"]`)!.textContent;
+    const a = mount(key);
+    await waitFor(
+      () =>
+        a.querySelector('.w')!.getAttribute('data-phase') === 'live' &&
+        sr(a, 'readers') === '1 reading now.',
+    );
+    // Alone with no comments: quiet, with the counts still in the SR text.
+    expect(strip(a)).toBe('quiet');
+    expect(sr(a, 'comments')).toBe('0 comments.');
+
+    const b = mount(key);
+    await waitFor(() => sr(a, 'readers') === '2 reading now.');
+    expect(strip(a)).toBe('full');
+    await waitFor(() => strip(b) === 'full');
+
+    // It stays open when the other reader leaves (the server's count can
+    // take a while to drop, so set it the way a presence event would).
+    b.host.remove();
+    (
+      a.host as unknown as { setCount: (kind: string, n: number) => void }
+    ).setCount('readers', 1);
+    expect(sr(a, 'readers')).toBe('1 reading now.');
+    expect(strip(a)).toBe('full');
+
+    // On another thread, alone again, it folds; the first comment opens it.
+    (a.host as HTMLElement).setAttribute('document-key', `${key}-next`);
+    expect(strip(a)).toBe('quiet');
+    await waitFor(
+      () => a.querySelector('.w')!.getAttribute('data-phase') === 'live',
+    );
+    const body = a.querySelector('#body') as HTMLTextAreaElement;
+    body.value = 'First';
+    body.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true }),
+    );
+    await waitFor(() => strip(a) === 'full');
+    expect(sr(a, 'comments')).toBe('1 comment.');
+  });
+
   it('caps how far a bulk write widens an open thread', async ({ task }) => {
     const key = `comments-el-${task.id}-${Date.now()}`.replace(/[^\w.-]/g, '-');
     const root = mount(key);

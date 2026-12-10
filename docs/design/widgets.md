@@ -184,8 +184,11 @@ HTML, so comment bodies cannot inject markup.
 ### Visual direction
 
 A slim split-flap "arrivals board" strip carries the counts; the list inherits the
-host. Board colors are CSS custom properties (`--yorkie-board-bg`, ...) so a
-host can retheme it.
+host. While the visitor is alone with an empty thread the strip folds to a
+hairline with the live dot and status, and it opens to the full board once a
+second reader or the first comment arrives. Board colors are CSS custom
+properties (`--yorkie-board-bg`, ...) so a host can retheme it. The full system
+is in `packages/widgets/DESIGN.md`.
 
 ### Risks and Mitigation
 

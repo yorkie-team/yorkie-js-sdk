@@ -67,6 +67,15 @@ describe('<yorkie-comments> without a server', () => {
     expect(link.rel).toBe('noopener');
   });
 
+  it('starts with the quiet strip and keeps the counts readable', () => {
+    const root = mount({ theme: 'light' }).shadowRoot!;
+    expect(root.querySelector('.w')!.getAttribute('data-strip')).toBe('quiet');
+    // The screen-reader text lives outside the parts the quiet form hides.
+    for (const sr of root.querySelectorAll('.board .sr')) {
+      expect(sr.closest('[aria-hidden], .flaps, .readers-label')).toBeNull();
+    }
+  });
+
   it('gives the thread a heading for heading navigation', () => {
     const root = mount({ theme: 'light' }).shadowRoot!;
     const section = root.querySelector('.w')!;

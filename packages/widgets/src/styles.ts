@@ -37,6 +37,8 @@ export const styles = `
   --muted: color-mix(in srgb, var(--board-fg) 72%, var(--board-bg));
   --ink-soft: color-mix(in srgb, currentColor 66%, transparent);
   --ink-rule: color-mix(in srgb, currentColor 18%, transparent);
+  /* The quiet strip's rule: the board's ink, drawn as a hairline. */
+  --strip-rule: var(--board-bg);
   /* Fixed per theme, in the board's own inks: amber means live only, and
      a mix with currentColor re-resolved per element and fell to about
      1.3:1 on filled controls. The 2px offset keeps the ring clear of the
@@ -57,6 +59,8 @@ export const styles = `
 .w.dark {
   --board-bg: color-mix(in srgb, var(--yorkie-board-bg, #16181b), #fff 9%);
   --focus: var(--yorkie-focus, #f1f0ea);
+  /* The lifted board ink would vanish as a 1px line on a dark ground. */
+  --strip-rule: var(--ink-soft);
   --danger: var(--yorkie-danger, #ff8a7a);
   --danger-ink: #16181b;
 }
@@ -159,8 +163,47 @@ export const styles = `
   text-decoration-thickness: var(--hair);
   text-underline-offset: 3px;
 }
-.board :focus-visible {
+.w[data-strip='full'] .board :focus-visible {
   outline-color: var(--board-fg);
+}
+
+/* Quiet strip: alone, with no comments yet (or counts not known). The
+   board folds to the dot, the status word and a 1px rule, so the widget
+   does not outweigh the host's heading. The counts stay in the
+   screen-reader text. */
+.w[data-strip='quiet'] .board {
+  gap: 0.67em;
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  color: inherit;
+}
+.w[data-strip='quiet'] .unit,
+.w[data-strip='quiet'] .pair {
+  display: contents;
+}
+.w[data-strip='quiet'] .readers-label,
+.w[data-strip='quiet'] .comments-label,
+.w[data-strip='quiet'] .flaps {
+  display: none;
+}
+.w[data-strip='quiet'] .end {
+  margin-left: 0;
+}
+.w[data-strip='quiet'] .board::after {
+  content: '';
+  flex: 1 1 0;
+  min-width: 2em;
+  border-top: 1px solid var(--strip-rule);
+}
+.w[data-strip='quiet']:not([data-phase='live']) .status {
+  color: var(--ink-soft);
+}
+.w[data-strip='quiet']:not([data-phase='live']) .dot {
+  box-shadow: inset 0 0 0 1.5px var(--ink-soft);
+}
+.w[data-strip='quiet'] .again {
+  color: inherit;
 }
 .flaps {
   display: inline-flex;
@@ -327,6 +370,8 @@ kbd {
   color: currentColor;
 }
 .w[data-phase='config'] .notice {
+  /* The composer is hidden; keep its 16px below the strip. */
+  margin-top: 16px;
   padding: 16px;
   border: var(--hair) dashed var(--ink-soft);
   border-radius: 4px;
@@ -682,6 +727,9 @@ kbd {
   .post,
   .chip[aria-pressed='true'] {
     border: 1px solid CanvasText;
+  }
+  .w[data-strip='quiet'] .board {
+    border: 0;
   }
 }
 `;

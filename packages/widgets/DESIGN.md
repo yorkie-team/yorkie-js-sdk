@@ -139,7 +139,7 @@ components:
 
 **Creative North Star: "The Arrivals Board"**
 
-The widget is a guest on someone else's page, so it owns exactly one object: a slim near-black board strip, like a station's arrivals board, whose split-flap tiles count who is reading now and how many comments exist. Everything under the strip, the composer and the rows, takes the host's font, text color and ground, and draws its structure in hairlines of that same color. Comments land like trains: each is one row, its time flips in on dark tiles at the right edge, and a short amber wash marks the newest arrival before the tiles settle back to plain figures.
+The widget is a guest on someone else's page, so it owns exactly one object: a slim near-black board strip, like a station's arrivals board, whose split-flap tiles count who is reading now and how many comments exist. While the visitor is alone with an empty thread the board folds to a hairline, so it never outweighs the host's heading, and opens when a second reader or the first comment arrives. Everything under the strip, the composer and the rows, takes the host's font, text color and ground, and draws its structure in hairlines of that same color. Comments land like trains: each is one row, its time flips in on dark tiles at the right edge, and a short amber wash marks the newest arrival before the tiles settle back to plain figures.
 
 Density is a reading column's: 600-800px wide, rows separated by one device pixel, no cards, no avatars, no boxes around messages. Color is rationed. The board's ink and flap white appear only in the strip and in the small dark tiles and filled controls that echo it; signal amber appears only while the connection is live.
 
@@ -205,7 +205,7 @@ A near-black board with off-white flap figures and one amber signal, set on what
 
 A single column that fills its container, with container queries rather than viewport breakpoints, since the host decides the width.
 
-- **Board strip:** full column width, wrapping flex. The readers unit sits left; "Comments" and the status word travel as one pair so the status is never alone on a line. Under 480px the strip tightens to 9px 10px padding and 12px gaps so it holds one line at a 358px container.
+- **Board strip:** full column width, wrapping flex, in one of two forms (see Board Strip below). Quiet, it is one 12px line: the dot, the status word and a 1px rule to the right edge. Full, the readers unit sits left; "Comments" and the status word travel as one pair so the status is never alone on a line. Under 480px the strip tightens to 9px 10px padding and 12px gaps so it holds one line at a 358px container.
 - **Composer:** a three-track grid, name (150px), comment (flexible), Post (auto), 8px by 10px gaps, 16px above. Under 560px name and comment take full width and Post shares the third line with the hint.
 - **Composer hint:** the shortcut ("⌘ Enter to post" on a Mac, "Ctrl+Enter to post" elsewhere) is hidden on touch devices (`hover: none` and `pointer: coarse`); the characters-left countdown keeps the line.
 - **Rows:** a three-track grid, name (up to 120px), message (flexible), side (auto) for the time line and Delete, 16px column gap, 14px vertical padding, baseline aligned on the name and the time. A row with no reactions showing puts the add-reaction chip on the time line, just before the time, instead of on a line of its own; times stay right-aligned and the DOM order follows the visual order. Under 480px the time line stays top right beside the name, the body spans the row, and Delete closes the last line so visual order matches tab order.
@@ -217,6 +217,8 @@ A single column that fills its container, with container queries rather than vie
 Flat. There are no drop shadows. Depth comes from the board's fill against the host ground and from the flap tile's two leaves split by a 1px gap. The only `box-shadow` values are inset edges: a 1.5px ring that draws the hollow offline dot and the 2px amber rail that marks an arriving row on dark hosts.
 
 ### Named Rules
+**The Earned Board Rule.** The full board appears only once there is something to count beyond the visitor: a second reader or a comment. Until then the strip is a hairline with the dot and the status word.
+
 **The Flat Board Rule.** Surfaces never float. If a control needs an edge, it gets an inset hairline, not a shadow.
 
 ## Shapes
@@ -226,7 +228,12 @@ Small, mechanical corners: tiles at 2px, controls and the board at 4px, reaction
 ## Components
 
 ### Board Strip (signature)
-The arrivals board. Board Ink ground, Flap White figures, board-label type. Holds the live dot, "Reading now" with its flap tiles, "Comments" with its flap tiles, and the status word (Live, Connecting, Offline, Not connected, Setup needed) pushed right.
+The arrivals board, in two forms.
+- **Quiet:** while no one else is known to be reading and no comment is known (alone with an empty thread, and also while connecting, in the error and setup phases, before the counts arrive). No fill and no flap tiles: the live dot, the status word in board-label type on the host's ink, and a 1px rule to the right edge in Board Ink (Ink Soft on dark hosts, where the lifted ink would vanish as a line). In not-live phases the label and the hollow dot ring use Ink Soft, since Board Muted is tuned for the board's fill.
+- **Full:** Board Ink ground, Flap White figures, board-label type. Holds the live dot, "Reading now" with its flap tiles, "Comments" with its flap tiles, and the status word (Live, Connecting, Offline, Not connected, Setup needed) pushed right.
+- **Opening:** a second reader or the first comment opens the full board once, in one authored motion: the board's height grows from the quiet line and a clip opens from a 1px line through its middle, 460ms on the house ease, while the changed digit flips. Reduced motion swaps instantly. The board then stays full for that thread, so a reader leaving never moves the composer; a new `document-key` starts quiet again.
+- **Screen readers:** the counts ("1 reading now.", "0 comments.") and the status word stay in the accessible text in both forms.
+- **Error phase:** a "Try again" text action sits beside the status word (see Buttons).
 
 ### Flap Tile (signature)
 - **Anatomy:** 1em by 1.45em, 2px corners, upper leaf 8% and lower leaf 4% toward white, a 1px Board Ink gap across the middle behind the figure, never a stroke through it (a line across "0" read as a slashed zero).
@@ -266,7 +273,7 @@ Until a post saves a name in this browser, one soft label-type line closes the c
 A visually hidden `<h2>Comments</h2>` opens the section and labels it, so heading navigation finds the thread; the board stays the visible title.
 
 ### Motion
-Motion is limited to the flips, the arrival mark and its settle, and 160ms color transitions on Post and chips, all on `cubic-bezier(0.16, 1, 0.3, 1)` except the ease-in fade of the mark and the tiles. Under `prefers-reduced-motion: reduce` every animation and transition is removed and values swap instantly.
+Motion is limited to the flips, the board opening from its quiet line, the arrival mark and its settle, and 160ms color transitions on Post and chips, all on `cubic-bezier(0.16, 1, 0.3, 1)` except the ease-in fade of the mark and the tiles. Under `prefers-reduced-motion: reduce` every animation and transition is removed and values swap instantly.
 
 ## Do's and Don'ts
 

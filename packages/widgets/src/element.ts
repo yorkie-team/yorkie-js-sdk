@@ -126,7 +126,7 @@ type Row = {
 };
 
 const shell = `
-<section class="w" data-phase="idle" aria-labelledby="heading">
+<section class="w" data-phase="idle" data-strip="quiet" aria-labelledby="heading">
   <h2 class="sr" id="heading">Comments</h2>
   <div class="board">
     <span class="unit">
@@ -137,7 +137,7 @@ const shell = `
     </span>
     <span class="pair">
       <span class="unit">
-        <span aria-hidden="true">Comments</span>
+        <span class="comments-label" aria-hidden="true">Comments</span>
         <span class="flaps" data-count="comments" aria-hidden="true"></span>
         <span class="sr" data-sr="comments"></span>
       </span>
@@ -330,6 +330,9 @@ export class YorkieComments extends HTMLElement {
   private live: HTMLDivElement;
   private statusLive: HTMLDivElement;
   private status: HTMLSpanElement;
+  private board: HTMLDivElement;
+  // Whether this thread has filled the board; it then stays open.
+  private boardOpen = false;
 
   private session?: Session;
   private observer?: IntersectionObserver;
@@ -388,6 +391,7 @@ export class YorkieComments extends HTMLElement {
     this.live = $('[data-live]');
     this.statusLive = $('[data-status]');
     this.status = $('.status');
+    this.board = $('.board');
     $<HTMLSpanElement>('.keys').textContent = isMac()
       ? '⌘ Enter to post'
       : 'Ctrl+Enter to post';
@@ -492,6 +496,9 @@ export class YorkieComments extends HTMLElement {
       return;
     }
     if (old === value) return;
+    // Another thread: the board earns its full form again.
+    this.boardOpen = false;
+    this.updateBoard();
     if (this.phase === 'config') {
       this.form.hidden = false;
       this.list.hidden = false;
@@ -1241,6 +1248,42 @@ export class YorkieComments extends HTMLElement {
     if (this.counts[kind] === value) return;
     this.counts[kind] = value;
     this.renderCount(kind);
+    this.updateBoard();
+  }
+
+  /**
+   * `updateBoard` folds the strip to its quiet form while the visitor is
+   * alone with no comments (or the counts are unknown), and opens the full
+   * board once a second reader arrives or a comment lands. It stays open
+   * for the thread, so a reader leaving never moves the composer.
+   */
+  private updateBoard(): void {
+    const { readers, comments } = this.counts;
+    if (readers > 1 || comments > 0) this.boardOpen = true;
+    const strip = this.boardOpen ? 'full' : 'quiet';
+    if (this.w.dataset.strip === strip) return;
+    const board = this.board;
+    const from = board.offsetHeight;
+    this.w.dataset.strip = strip;
+    // One authored motion: the hairline opens into the board.
+    if (
+      strip !== 'full' ||
+      !this.isConnected ||
+      typeof board.animate !== 'function' ||
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    ) {
+      return;
+    }
+    board.animate(
+      [
+        {
+          height: `${from}px`,
+          clipPath: 'inset(calc(50% - 0.5px) 0 round 4px)',
+        },
+        { height: `${board.offsetHeight}px`, clipPath: 'inset(0 round 4px)' },
+      ],
+      { duration: 460, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' },
+    );
   }
 
   private settlePending(): void {

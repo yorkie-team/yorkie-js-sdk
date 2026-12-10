@@ -80,7 +80,10 @@ yorkie-comments {
 }
 ```
 
-On a dark host the strip lifts one step instead of disappearing. Motion
+While a visitor is alone on a thread with no comments, the strip folds to a
+single line with the live dot; it opens when someone else arrives or the
+first comment lands. On a dark host the strip lifts one step instead of
+disappearing. Motion
 follows `prefers-reduced-motion`, and text sizes follow the host's font size.
 
 `theme="auto"` reads the host's text color. If you force `theme`, make it match
