@@ -38,7 +38,7 @@ the connection when the element leaves the page.
 | `api-key`      | required for Yorkie's cloud     | Public API key of the Yorkie project                           |
 | `rpc-addr`     | `https://api.yorkie.dev`        | Yorkie API address; a self-hosted server may not need a key    |
 | `document-key` | derived from the page location  | Thread key: 4-120 characters from `a-z A-Z 0-9 - . _ ~`        |
-| `theme`        | `auto`                          | `light`, `dark`, or `auto` (follows the host's text color)     |
+| `theme`        | `auto`                          | `light`, `dark`, or `auto` (follows the page's background)     |
 
 The derived key is `comments-` plus the page's host and path and a short hash
 of them, so each page has one thread. The URL is normalized first: the host's
@@ -60,9 +60,9 @@ component), import it from client code.
 
 ## Styling
 
-The widget fills the width of its container. In a container that sizes to
-its content (an inline-block, a float, or a flex column with
-`align-items: center`), give it a width, such as
+The widget fills the width of its container, up to `--yorkie-max-width`. In
+a container that sizes to its content (an inline-block, a float, or a flex
+column with `align-items: center`), give it a width, such as
 `yorkie-comments { width: 100% }`.
 
 The list and the composer inherit the host page's font and text color. The
@@ -71,12 +71,14 @@ counter strip at the top owns its colors, which you can change from the host:
 ```css
 yorkie-comments {
   --yorkie-board-bg: #16181b; /* strip, Post, arriving time tiles */
-  --yorkie-board-fg: #f1f0ea; /* digits and labels; Post on dark hosts */
-  --yorkie-board-live: #f2b01e; /* live dot and arrivals */
+  --yorkie-board-fg: #f1f0ea; /* digits, labels; picked to suit board-bg */
+  --yorkie-board-live: #f2b01e; /* live dot */
   --yorkie-focus: #16181b; /* focus ring, both themes; #f1f0ea on dark */
   --yorkie-danger: #b42318; /* errors, armed Delete; #ff8a7a on dark */
   --yorkie-ui-font: system-ui, sans-serif; /* labels, buttons, digit tiles */
   --yorkie-mono-font: ui-monospace, monospace; /* code in the setup message */
+  --yorkie-radius: 4px; /* board, fields, buttons */
+  --yorkie-max-width: 50rem; /* cap on pages with no column of their own */
 }
 ```
 
@@ -86,11 +88,145 @@ first comment lands. On a dark host the strip lifts one step instead of
 disappearing. Motion
 follows `prefers-reduced-motion`, and text sizes follow the host's font size.
 
-`theme="auto"` reads the host's text color. If you force `theme`, make it match
-the page behind the widget: the list draws on the host's background, so a
-`dark` widget on a light page has light text on a light ground. The focus ring
+`theme="auto"` reads the page's effective background. If you force `theme`,
+make it match the page behind the widget: the list draws on the host's
+background, so a `dark` widget on a light page draws its focus rings and
+pressed reactions in light inks that barely show. The focus ring
 color is chosen per theme to keep 3:1 against that background; set
 `--yorkie-focus` if your background is neither near white nor near black.
+
+## Fitting it to your site
+
+### Where to put it
+
+Put the element after the article, in your theme's comments slot if it has
+one, rather than inside the post body. Themes style everything in the body
+as article content: inside a post, the dark board can read as one more code
+block. The widget keeps a top margin of 2.5em from whatever comes before it,
+or none right after a heading. A CSS reset such as Tailwind's preflight
+(`* { margin: 0 }`) removes that margin; set `margin-top` on the element if
+your site uses one.
+
+- **Hugo (PaperMod):** create `layouts/_partials/comments.html` in your site
+  (`layouts/partials/` also works) with the script and the element.
+  PaperMod renders that partial after the post footer when `comments: true`
+  is set in `params` or in a post's front matter.
+- **Jekyll (minima):** copy the theme's `_layouts/post.html` into your
+  site's `_layouts/` and add the script and the element after the
+  `post-content` div, where minima includes its Disqus comments.
+- **VitePress:** use the `doc-after` layout slot from a custom theme, and
+  load the script from `head` (see below).
+- **Astro:** add the script (with `is:inline`, as Astro recommends for CDN
+  scripts) and the element to the blog post layout, after `<slot />`.
+- **Plain HTML:** put it inside your article column. On a page with no
+  column, the widget caps itself at `--yorkie-max-width` (50rem).
+
+For VitePress, `.vitepress/theme/index.ts`:
+
+```ts
+import { h } from 'vue';
+import DefaultTheme from 'vitepress/theme';
+import { useRoute } from 'vitepress';
+
+export default {
+  extends: DefaultTheme,
+  Layout() {
+    const route = useRoute();
+    return h(DefaultTheme.Layout, null, {
+      // `key` gives each page a fresh element, and so its own thread.
+      'doc-after': () =>
+        h('yorkie-comments', {
+          key: route.path,
+          'api-key': 'YOUR_PUBLIC_API_KEY',
+        }),
+    });
+  },
+};
+```
+
+and `.vitepress/config.ts`:
+
+```ts
+import { defineConfig } from 'vitepress';
+
+export default defineConfig({
+  head: [
+    [
+      'script',
+      {
+        type: 'module',
+        src: 'https://cdn.jsdelivr.net/npm/@yorkie-js/widgets@0.7.30/dist/yorkie-js-widgets.js',
+      },
+    ],
+  ],
+  vue: {
+    template: {
+      // Lets Markdown pages and .vue files use the tag too.
+      compilerOptions: { isCustomElement: (tag) => tag.startsWith('yorkie-') },
+    },
+  },
+});
+```
+
+### Matching your design
+
+The board is the one part with its own colors; set it from your theme's
+tokens so it reads as part of the site.
+
+```css
+/* VitePress: the brand button colors and the base font */
+yorkie-comments {
+  --yorkie-board-bg: var(--vp-button-brand-bg);
+  --yorkie-board-fg: var(--vp-button-brand-text);
+  --yorkie-ui-font: var(--vp-font-family-base);
+  --yorkie-radius: 8px;
+}
+
+/* Astro blog starter: the starter's body font */
+yorkie-comments {
+  --yorkie-ui-font: var(--font-atkinson);
+}
+
+/* PaperMod and other sites with rounder corners */
+yorkie-comments {
+  --yorkie-radius: 8px;
+}
+```
+
+When you set only `--yorkie-board-bg`, the widget picks a light or dark
+`--yorkie-board-fg` to match. A warm, cream-colored site might use a brown
+board, with a deeper one for dark mode:
+
+```css
+yorkie-comments {
+  --yorkie-board-bg: #5b4636;
+}
+@media (prefers-color-scheme: dark) {
+  yorkie-comments {
+    --yorkie-board-bg: #3a2f28;
+  }
+}
+```
+
+If your theme switches dark mode with a class or attribute instead, key the
+override on that selector. `--yorkie-board-live` changes the live dot, the
+only amber in the widget.
+
+Width and spacing are plain CSS on the element:
+
+```css
+yorkie-comments {
+  --yorkie-max-width: 40rem; /* or none to fill any container */
+  margin-top: 4rem; /* replaces the default 2.5em */
+}
+```
+
+Dark mode is automatic: the widget reads the page's effective background and
+follows theme toggles. Set `theme="dark"` or `theme="light"` only to force
+it, and never set `theme="dark"` on a light page.
+
+The board already labels the thread "Comments", so your own heading above
+it is optional.
 
 ## Trust model
 
