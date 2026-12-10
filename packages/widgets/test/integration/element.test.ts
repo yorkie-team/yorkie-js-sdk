@@ -136,6 +136,42 @@ describe('<yorkie-comments> on two pages', () => {
     );
   });
 
+  it('removes a deleted row without moving the rows below it', async ({
+    task,
+  }) => {
+    const key = `comments-el-${task.id}-${Date.now()}`.replace(/[^\w.-]/g, '-');
+    const a = mount(key);
+    const b = mount(key);
+    const phase = (root: ShadowRoot) =>
+      root.querySelector('.w')!.getAttribute('data-phase');
+    await waitFor(() => phase(a) === 'live' && phase(b) === 'live');
+    const text = (row: Element) => row.querySelector('.body')!.textContent;
+    const body = a.querySelector('#body') as HTMLTextAreaElement;
+    for (const value of ['one', 'two', 'three']) {
+      body.value = value;
+      body.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true }),
+      );
+      await waitFor(() => rows(b).some((row) => text(row) === value));
+    }
+    expect(rows(b).map(text)).toEqual(['three', 'two', 'one']);
+
+    // Moving a row (insertBefore) records a removal, and takes focus with it.
+    const removed: Array<Node> = [];
+    const watch = new MutationObserver((records) => {
+      for (const record of records) removed.push(...record.removedNodes);
+    });
+    watch.observe(b.querySelector('.rows')!, { childList: true });
+    const del = rows(a)[0].querySelector('.del') as HTMLButtonElement;
+    del.click();
+    del.click();
+    await waitFor(() => rows(b).length === 2);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    watch.disconnect();
+    expect(rows(b).map(text)).toEqual(['two', 'one']);
+    expect(removed.map((node) => text(node as Element))).toEqual(['three']);
+  });
+
   it('keeps keyboard focus in the row for reactions and delete', async ({
     task,
   }) => {

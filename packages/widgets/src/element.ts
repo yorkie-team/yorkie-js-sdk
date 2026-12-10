@@ -830,15 +830,23 @@ export class YorkieComments extends HTMLElement {
     this.known = new Set(views.map((view) => view.id));
     const shown = views.slice(0, this.limit);
 
-    const seen = new Set<string>();
     const arrived: Array<string> = [];
     for (const view of views) {
       if (fresh.has(view.id) && !this.localIds.has(view.id)) {
         arrived.push(displayName(view.authorName));
       }
     }
+    // Drop rows that left before reordering. A stale row still in the list
+    // shifts every later index, so each row below it was moved, and moving
+    // a row takes keyboard focus out of it.
+    const seen = new Set(shown.map((view) => view.id));
+    for (const [id, row] of this.rows) {
+      if (seen.has(id)) continue;
+      row.li.remove();
+      this.rows.delete(id);
+      this.expanded.delete(id);
+    }
     shown.forEach((view, index) => {
-      seen.add(view.id);
       let row = this.rows.get(view.id);
       if (!row) {
         row = this.createRow(view);
@@ -853,12 +861,6 @@ export class YorkieComments extends HTMLElement {
       const at = this.list.children[index];
       if (at !== row.li) this.list.insertBefore(row.li, at ?? null);
     });
-    for (const [id, row] of this.rows) {
-      if (seen.has(id)) continue;
-      row.li.remove();
-      this.rows.delete(id);
-      this.expanded.delete(id);
-    }
     for (const id of this.pending) {
       if (!this.known.has(id)) this.pending.delete(id);
     }
