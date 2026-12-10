@@ -428,9 +428,9 @@ kbd {
 .row.arrived::before {
   content: '';
   position: absolute;
-  /* Reaches 8px into the gutter so the wash clears the name. Only to the
-     left: overflow there never scrolls the host page. */
-  inset: 0 0 0 -8px;
+  /* Inside the row box: a wash reaching into the gutter broke the column
+     edge that themes align everything to. */
+  inset: 0;
   z-index: -1;
   border-radius: 2px;
   background: linear-gradient(
@@ -443,10 +443,11 @@ kbd {
   pointer-events: none;
 }
 /* On a dark ground the amber wash reads as a brown smudge; a 2px amber
-   rail in the gutter marks the arrival instead. */
+   underline, fading out the same way, marks the arrival instead. A rail
+   at the left edge would cut into the name. */
 .w.dark .row.arrived::before {
-  background: none;
-  box-shadow: inset 2px 0 var(--live);
+  background: linear-gradient(90deg, var(--live), transparent 60%) bottom /
+    100% 2px no-repeat;
 }
 @keyframes wash {
   to {
@@ -495,33 +496,30 @@ kbd {
 }
 .t {
   display: inline-flex;
-  gap: 2px;
   font: 500 0.87em/1.54 var(--ui);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-/* At rest a time is plain soft figures, one 1em cell per digit, so the
+/* At rest a time is plain soft text, tabular but not spaced out, so the
    heaviest ink in the list stays the board. */
-.t b {
-  width: 1em;
-  height: 1.54em;
-  border-radius: 2px;
+.t b,
+.t i {
   color: var(--ink-soft);
   font-weight: 500;
+  font-style: normal;
   text-align: center;
 }
-.t i {
-  padding: 0 1px;
-  color: var(--ink-soft);
-  font-style: normal;
+/* An arriving row's digits open into 1em slots and flip in on board tiles
+   (the lifted ink on dark hosts, as on the strip), then the tiles settle
+   and the slots close back to plain text as the wash fades, so nothing
+   jumps when the row stops arriving. */
+.row.arrived .t {
+  gap: 2px;
+  animation: close-slots 1.2s ease-in 2s forwards;
 }
-.t i.gap {
-  width: 4px;
-  padding: 0;
-}
-/* An arriving row's digits flip in on board tiles, then settle back to
-   plain figures as the wash fades. */
 .row.arrived .t b {
+  min-width: 1em;
+  border-radius: 2px;
   background: var(--board-bg);
   color: var(--board-fg);
   animation:
@@ -529,8 +527,14 @@ kbd {
     settle 1.2s ease-in forwards;
   animation-delay: calc(var(--i, 0) * 70ms), 2s;
 }
+@keyframes close-slots {
+  to {
+    gap: 0;
+  }
+}
 @keyframes settle {
   to {
+    min-width: 0;
     background-color: transparent;
     color: var(--ink-soft);
   }

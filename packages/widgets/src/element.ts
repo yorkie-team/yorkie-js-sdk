@@ -41,6 +41,9 @@ export const defaultRpcAddr = 'https://api.yorkie.dev';
 const dashboardUrl = 'https://yorkie.dev/dashboard';
 const announceEvery = 4000;
 const arrivalLasts = 3600;
+
+// Arrivals closer together than this are one burst, marked once.
+const burstWindow = 1000;
 const disarmAfter = 12000;
 const stallAfter = 10000;
 const pageSize = 50;
@@ -440,6 +443,11 @@ export class YorkieComments extends HTMLElement {
   private statusLive: HTMLDivElement;
   private status: HTMLSpanElement;
   private board: HTMLDivElement;
+  private arrival?: {
+    li: HTMLLIElement;
+    at: number;
+    timer: ReturnType<typeof setTimeout>;
+  };
   // Resolves the board's fill to a computed color.
   private probe: HTMLElement;
   // Whether this thread has filled the board; it then stays open.
@@ -1156,14 +1164,20 @@ export class YorkieComments extends HTMLElement {
       this.rows.delete(id);
       this.expanded.delete(id);
     }
+    // A burst (a seed, a bulk write, a catch-up after a reconnect) marks
+    // only its newest row; a stack of washes and flipping tiles read as
+    // noise rather than as an arrival.
+    let newest: CommentView | undefined;
+    for (const view of shown) {
+      if (!fresh.has(view.id) || this.localIds.has(view.id)) continue;
+      if (!newest || view.createdAt > newest.createdAt) newest = view;
+    }
     shown.forEach((view, index) => {
       let row = this.rows.get(view.id);
       if (!row) {
         row = this.createRow(view);
         this.rows.set(view.id, row);
-        if (fresh.has(view.id) && !this.localIds.has(view.id)) {
-          this.arrive(row.li);
-        }
+        if (view === newest) this.arrive(row.li);
       }
       this.updateRow(row, view, viewer);
       const at = this.list.children[index];
@@ -1299,7 +1313,8 @@ export class YorkieComments extends HTMLElement {
       tiles.style.display = 'contents';
       face.tiles.forEach((ch, i) => {
         if (ch === ':' || ch === '’') tiles.append(el('i', undefined, ch));
-        else if (ch === ' ') tiles.append(el('i', 'gap'));
+        // A flex container drops a plain space; a no-break one keeps it.
+        else if (ch === ' ') tiles.append(el('i', undefined, '\u00a0'));
         else {
           const tile = el('b', undefined, ch);
           tile.style.setProperty('--i', String(i));
@@ -1352,8 +1367,20 @@ export class YorkieComments extends HTMLElement {
    * board's ink and a wash (a rail on dark hosts) marks it, then both fade.
    */
   private arrive(li: HTMLLIElement): void {
+    const now = Date.now();
+    const last = this.arrival;
+    // Within a second of the last arrival it is the same burst, landing
+    // over several renders: the mark moves to the newer row.
+    if (last && last.li !== li && now - last.at < burstWindow) {
+      clearTimeout(last.timer);
+      last.li.classList.remove('arrived');
+    }
     li.classList.add('arrived');
-    setTimeout(() => li.classList.remove('arrived'), arrivalLasts);
+    const timer = setTimeout(
+      () => li.classList.remove('arrived'),
+      arrivalLasts,
+    );
+    this.arrival = { li, at: now, timer };
   }
 
   private renderCount(kind: 'readers' | 'comments'): void {

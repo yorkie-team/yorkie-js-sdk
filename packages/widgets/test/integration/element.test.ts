@@ -173,6 +173,11 @@ describe('<yorkie-comments> on two pages', () => {
     await waitFor(() => !older.hidden);
     expect(rows(root)).toHaveLength(200);
     expect(older.textContent).toBe('Show 50 older comments');
+    // The burst arrives once, on its newest row.
+    const arrived = rows(root).filter((r) => r.classList.contains('arrived'));
+    expect(arrived.map((r) => r.querySelector('.body')!.textContent)).toEqual([
+      'bulk 250',
+    ]);
   });
 
   it('shows the newest 50 and reveals older ones on request', async ({
