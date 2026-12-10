@@ -162,7 +162,7 @@ A near-black board with off-white flap figures and one amber signal, set on what
 - **Flap White** (`flap-white`): Figures and labels on the board and on every dark tile. Overridable through `--yorkie-board-fg`. Without that override the widget picks the figures by the board's fill: a light board (one that reads better with dark figures than with Flap White, such as a host's brand color) takes Board Ink figures, on the strip, the tiles, Post and the pressed chip alike. In dark hosts with a dark board it also becomes the Post fill, the pressed-chip fill and the focus ink, with lifted Board Ink as the label on those fills.
 
 ### Secondary
-- **Signal Amber** (`signal-amber`): The live dot, an arriving row's mark and text selection (40%). On light hosts the mark is a wash, 18% fading to transparent at 60% width; on dark hosts, where that wash reads as a brown smudge, it is a 2px underline along the row's bottom edge that fades out the same way. Overridable through `--yorkie-board-live`.
+- **Signal Amber** (`signal-amber`): The live dot (with a 1px inset ring in the board's figures on a light board, where amber sat too close to a lavender brand fill), an arriving row's mark and text selection (40%). On light hosts the mark is a wash, 18% fading to transparent at 60% width; on dark hosts, where that wash reads as a brown smudge, it is a 2px underline along the row's bottom edge that fades out the same way. Overridable through `--yorkie-board-live`.
 
 ### Neutral
 - **Flap Leaves** (`flap-leaf-upper`, `flap-leaf-lower`): The two halves of a split-flap tile, 8% and 4% toward white from the board ink, split by a 1px gap of board ink. The upper leaf doubles as the Post button's hover fill.
@@ -219,7 +219,7 @@ A single column that fills its container, with container queries rather than vie
 
 ## Elevation & Depth
 
-Flat. There are no drop shadows. Depth comes from the board's fill against the host ground and from the flap tile's two leaves split by a 1px gap. The only `box-shadow` is an inset edge: the 1.5px ring that draws the hollow offline dot.
+Flat. There are no drop shadows. Depth comes from the board's fill against the host ground and from the flap tile's two leaves split by a 1px gap. The only `box-shadow` is an inset edge: the 1.5px ring that draws the hollow offline dot, and the 1px ring in the board's figures around the live dot on a light board.
 
 ### Named Rules
 **The Earned Board Rule.** The full board appears only once there is something to count beyond the visitor: a second reader or a comment. Until then the strip is a hairline with the dot and the status word.

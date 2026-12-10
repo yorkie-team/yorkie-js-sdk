@@ -155,6 +155,11 @@ export const styles = `
   border-radius: 50%;
   background: var(--live);
 }
+/* On a light board (a lavender brand, say) amber sits too close to the
+   fill; a hairline of the board's figures keeps the dot reading. */
+.w[data-board='light'][data-strip='full'][data-phase='live'] .dot {
+  box-shadow: inset 0 0 0 1px var(--board-fg);
+}
 .end {
   display: inline-flex;
   align-items: center;
