@@ -31,12 +31,13 @@ export const nameMax = 40;
  */
 export const idPattern = /^[A-Za-z0-9_-]{1,64}$/;
 
-// Control characters, zero-width space, direction marks, line and paragraph
+// Control characters, zero-width space, direction marks (the Arabic letter
+// mark too), the word joiner and invisible operators, line and paragraph
 // separators, bidi embeddings and isolates, and the BOM. Zero-width
 // (non-)joiners stay: compound emoji and some scripts need them.
 const unsafe =
   // eslint-disable-next-line no-control-regex
-  /[\u0000-\u001f\u007f-\u009f\u200b\u200e\u200f\u2028-\u202e\u2066-\u2069\ufeff]/g;
+  /[\u0000-\u001f\u007f-\u009f\u061c\u200b\u200e\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g;
 
 /**
  * `cleanName` strips unsafe characters, collapses blanks and cuts the name to

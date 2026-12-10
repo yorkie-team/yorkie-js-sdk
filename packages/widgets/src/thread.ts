@@ -69,7 +69,7 @@ export type CommentView = {
 // marks, line and paragraph separators, bidi controls, and the BOM.
 const unsafe =
   // eslint-disable-next-line no-control-regex
-  /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200b\u200e\u200f\u2028-\u202e\u2066-\u2069\ufeff]/g;
+  /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u061c\u200b\u200e\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g;
 
 /**
  * `cleanBody` normalizes line breaks, strips unsafe characters, collapses
@@ -82,6 +82,7 @@ export function cleanBody(raw: string): string | undefined {
   // this (the textarea stops at `bodyMax` UTF-16 units).
   const text = raw
     .slice(0, bodyMax * 4)
+    .replace(/[\ud800-\udbff]$/, '') // a pair the cut split
     .replace(/\r\n?/g, '\n')
     .replace(unsafe, '')
     .replace(/[^\S\n]+/g, ' ')
@@ -186,7 +187,7 @@ export function toggleReaction(
   authorId: string,
 ): void {
   if (!reactionEmojis.includes(emoji) || typeof authorId !== 'string') return;
-  if (!authorId || authorId.includes('.')) return;
+  if (!idPattern.test(authorId)) return;
   const comment = entryOf(root, commentId);
   if (!comment) return;
   if (!isRecord(comment.reactions)) {
@@ -223,7 +224,6 @@ export function readComments(
   } catch {
     return views;
   }
-  const seen = new Set<string>();
   for (const key of keys) {
     try {
       if (!key.startsWith(commentPrefix)) continue;
@@ -232,9 +232,8 @@ export function readComments(
         (root as Record<string, unknown>)[key],
         viewerId,
       );
-      if (!view || seen.has(view.id)) continue;
-      seen.add(view.id);
-      views.push(view);
+      // Ids are unique: toView requires the id to match its root key.
+      if (view) views.push(view);
     } catch {
       // A proxy that throws on read is as good as malformed.
     }

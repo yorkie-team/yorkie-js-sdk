@@ -50,6 +50,7 @@ describe('cleanBody', () => {
   it('trims, keeps single blank lines and drops unsafe characters', () => {
     expect(cleanBody('  hi\r\n\r\n\r\nthere\u200b  ')).toBe('hi\n\nthere');
     expect(cleanBody(' \n\t ')).toBeUndefined();
+    expect(cleanBody('a\u061cb\u2060c\u2064')).toBe('abc');
   });
 
   it('caps the body', () => {
@@ -58,6 +59,8 @@ describe('cleanBody', () => {
 
   it('reads only the head of an oversized stored body', () => {
     expect(cleanBody(' '.repeat(bodyMax * 4) + 'tail')).toBeUndefined();
+    // The cut lands inside a surrogate pair; the lone half is dropped.
+    expect(cleanBody(' '.repeat(bodyMax * 4 - 1) + '😀')).toBeUndefined();
   });
 });
 
