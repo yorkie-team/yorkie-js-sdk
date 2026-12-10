@@ -157,11 +157,11 @@ The system rejects the comment-widget default of avatar cards in bordered boxes 
 A near-black board with off-white flap figures and one amber signal, set on whatever ground the host provides.
 
 ### Primary
-- **Board Ink** (`board-ink`): The strip's ground, an arriving row's time tiles, the Post button and the pressed reaction chip. Host-overridable through `--yorkie-board-bg`. In dark hosts it lifts toward white (`board-ink-lifted`) so the strip stays a visible object instead of dissolving into the page.
-- **Flap White** (`flap-white`): Figures and labels on the board and on every dark tile. Overridable through `--yorkie-board-fg`. In dark hosts it also becomes the Post fill, the pressed-chip fill and the focus ink, with lifted Board Ink as the label on those fills.
+- **Board Ink** (`board-ink`): The strip's ground, an arriving row's time tiles, the Post button and the pressed reaction chip. Host-overridable through `--yorkie-board-bg`. In dark hosts the default ink lifts toward white (`board-ink-lifted`) so the strip stays a visible object instead of dissolving into the page; a host's own `--yorkie-board-bg` is used as set, since lifting a light brand color toward white sank its labels to about 1.6:1.
+- **Flap White** (`flap-white`): Figures and labels on the board and on every dark tile. Overridable through `--yorkie-board-fg`. Without that override the widget picks the figures by the board's fill: a light board (one that reads better with dark figures than with Flap White, such as a host's brand color) takes Board Ink figures, on the strip, the tiles, Post and the pressed chip alike. In dark hosts with a dark board it also becomes the Post fill, the pressed-chip fill and the focus ink, with lifted Board Ink as the label on those fills.
 
 ### Secondary
-- **Signal Amber** (`signal-amber`): The live dot, the "Reading now" label, an arriving row's mark and text selection (40%). On light hosts the mark is a wash, 18% fading to transparent at 60% width; on dark hosts, where that wash reads as a brown smudge, it is a 2px inset rail. Overridable through `--yorkie-board-live`.
+- **Signal Amber** (`signal-amber`): The live dot, an arriving row's mark and text selection (40%). On light hosts the mark is a wash, 18% fading to transparent at 60% width; on dark hosts, where that wash reads as a brown smudge, it is a 2px inset rail. Overridable through `--yorkie-board-live`.
 
 ### Neutral
 - **Flap Leaves** (`flap-leaf-upper`, `flap-leaf-lower`): The two halves of a split-flap tile, 8% and 4% toward white from the board ink, split by a 1px gap of board ink. The upper leaf doubles as the Post button's hover fill.
@@ -171,11 +171,11 @@ A near-black board with off-white flap figures and one amber signal, set on what
 - **Danger** (`danger`, `danger-dark` in dark hosts): Error text and the armed Delete fill, with white or board-ink figures respectively. Overridable through `--yorkie-danger`, which then applies to both themes.
 
 ### Named Rules
-**The Amber Means Live Rule.** Signal amber appears only while the connection phase is live. In connecting, offline, error and setup phases the dot turns hollow, the labels go to Board Muted and the reader count dims to 60%. A stale count never sits in live colors.
+**The Amber Means Live Rule.** Signal amber appears only while the connection phase is live, and on the board only as the live dot. The "Reading now" label stays in the board's figures, since amber type fell to about 1:1 on a recolored board. In connecting, offline, error and setup phases the dot turns hollow, the labels go to Board Muted and the reader count dims to 60%. A stale count never sits in live colors.
 
 **The Guest Ink Rule.** Only the board strip and the elements that echo it (tiles, Post, pressed chip, armed Delete) set their own colors. Composer, rows, notices and footer inherit the host's text color and ground and derive every other value from `currentColor`, in three inks only: full, soft and rule.
 
-**The Lift, Don't Vanish Rule.** On a dark host the board lifts 9% toward white and the focus ink switches to Flap White. The widget detects dark by the host's computed text color, or by the `theme` attribute (`light`, `dark`, `auto`).
+**The Lift, Don't Vanish Rule.** On a dark host the default board lifts 9% toward white and the focus ink switches to Flap White. The widget reads the host's ground (the nearest opaque background under it, across shadow roots, or the canvas of a page that opts into a dark color scheme) and calls the page dark when that ground is darker than an sRGB gray of 0.4 or the host's text is lighter than it. With no ground to read (a background image on the way), text lighter than a 0.5 gray decides. Text alone misread dim themes: minima's dark skin sets rgb(149, 149, 149) on #181818. The `theme` attribute (`light`, `dark`, `auto`) overrides the reading.
 
 **The Focus Is Not Amber Rule.** Focus rings use `--yorkie-focus`: Board Ink on light hosts, Flap White on dark. Amber is reserved for live and a currentColor mix fell to about 1.3:1 on filled controls.
 
@@ -230,7 +230,7 @@ Small, mechanical corners: tiles at 2px, controls and the board at 4px, reaction
 ### Board Strip (signature)
 The arrivals board, in two forms.
 - **Quiet:** while no one else is known to be reading and no comment is known (alone with an empty thread, and also while connecting, in the error and setup phases, before the counts arrive). No fill and no flap tiles: the live dot, the status word in board-label type on the host's ink, and a 1px rule to the right edge in Board Ink (Ink Soft on dark hosts, where the lifted ink would vanish as a line). In not-live phases the label and the hollow dot ring use Ink Soft, since Board Muted is tuned for the board's fill.
-- **Full:** Board Ink ground, Flap White figures, board-label type. Holds the live dot, "Reading now" with its flap tiles, "Comments" with its flap tiles, and the status word (Live, Connecting, Offline, Not connected, Setup needed) pushed right.
+- **Full:** Board Ink ground, Flap White figures, board-label type. Holds the live dot (the only amber on the board), "Reading now" with its flap tiles, "Comments" with its flap tiles, and the status word (Live, Connecting, Offline, Not connected, Setup needed) pushed right.
 - **Opening:** a second reader or the first comment opens the full board once, in one authored motion: the board's height grows from the quiet line and a clip opens from a 1px line through its middle, 460ms on the house ease, while the changed digit flips. Reduced motion swaps instantly. The board then stays full for that thread, so a reader leaving never moves the composer; a new `document-key` starts quiet again.
 - **Screen readers:** the counts ("1 reading now.", "0 comments.") and the status word stay in the accessible text in both forms.
 - **Error phase:** a "Try again" text action sits beside the status word (see Buttons).
@@ -250,7 +250,7 @@ One 1em by 1.54em cell per digit (2px corners) with soft-ink separators, right-a
 - **Focus:** 2px focus ring at a 1px offset; the caret uses the focus ink.
 
 ### Buttons
-- **Post:** Board Ink fill, Flap White label, 4px corners, 44px tall, 0 18px padding. Hover lifts to the upper flap leaf over 160ms. Disabled at 55% opacity. On dark hosts it inverts to a Flap White fill with a lifted Board Ink label, so it reads as the primary action and clears 3:1 against the ground without an edge; hover steps 10% toward the board ink.
+- **Post:** Board Ink fill, Flap White label, 4px corners, 44px tall, 0 18px padding. Hover lifts to the upper flap leaf over 160ms. Disabled at 55% opacity. On dark hosts with a dark board it inverts to a Flap White fill with a lifted Board Ink label, so it reads as the primary action and clears 3:1 against the ground without an edge; hover steps 10% toward the board ink. A light board keeps its own fill on dark hosts, where it already stands off the ground.
 - **Delete:** an outline control (hairline Ink Soft border, soft label, 4px corners, 24px tall). Hover goes to full ink. It fills with Danger only once armed by a first press.
 - **Text actions (Retry, Show older, footer link):** no chrome, soft ink, hairline underline at a 3px offset, full ink on hover.
 - **Board "Try again":** in the error phase the strip carries its own text action beside the status word, in board-label type and Flap White with the same hairline underline, 24px tall, its focus ring in Flap White.
@@ -258,7 +258,7 @@ One 1em by 1.54em cell per digit (2px corners) with soft-ink separators, right-a
 ### Chips (reactions)
 - **Style:** hairline Ink Soft pill, transparent, label type, emoji plus tabular count. The emoji sits in a fixed 1.25em box, centered, so every chip is 26px tall with the same baseline whatever the platform's emoji font.
 - **Placement:** chips with a count and the add-reaction chip share the reactions line under the body. With nothing to show, the add-reaction chip moves to the time line, always visible, touch included.
-- **State:** hover washes 8% currentColor; pressed (your reaction) fills with Board Ink and Flap White, and with Flap White and lifted Board Ink on dark hosts. The add-reaction chip carries an inline 16px stroke icon in soft ink and goes to full ink while its picker is open.
+- **State:** hover washes 8% currentColor; pressed (your reaction) fills with Board Ink and Flap White, and with Flap White and lifted Board Ink on dark hosts with a dark board. The add-reaction chip carries an inline 16px stroke icon in soft ink and goes to full ink while its picker is open.
 
 ### Rows
 One message per row. A row the visitor just posted keeps a dashed Ink Soft rule and a "Sending…" line until it syncs, then the rule turns solid Ink Rule and the row arrives like anyone else's, once. An arriving row gets the amber mark, which holds about two seconds and fades over 1.2s: on light hosts a wash that reaches 8px into the left gutter with 2px corners so it clears the name, on dark hosts a 2px rail in that gutter. Delete appears on the visitor's own row only once it has synced, so it never sits beside "Sending…". Deleted rows drop out with no tombstone. Focused rows draw their ring inside (-2px offset).

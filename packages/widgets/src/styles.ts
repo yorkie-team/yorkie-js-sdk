@@ -17,7 +17,8 @@
  * `styles` is the widget's Shadow DOM stylesheet. The list and composer
  * inherit the host's font, color and ground; only the board strip owns
  * colors, through `--yorkie-board-bg`, `--yorkie-board-fg` and
- * `--yorkie-board-live`. Rules are one device pixel in currentColor, in
+ * `--yorkie-board-live`. Without `--yorkie-board-fg`, the figures take
+ * flap white on a dark board and board ink on a light one (`data-board`). Rules are one device pixel in currentColor, in
  * three inks: full, soft and rule.
  */
 export const styles = `
@@ -56,8 +57,14 @@ export const styles = `
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
+/* A light board (a host's brand color, say) takes board-ink figures. */
+.w[data-board='light'] {
+  --board-fg: var(--yorkie-board-fg, #16181b);
+}
 .w.dark {
-  --board-bg: color-mix(in srgb, var(--yorkie-board-bg, #16181b), #fff 9%);
+  /* Only the default ink lifts; a host's own board color is its call, and
+     lifting a light one toward white sank its labels to about 1.6:1. */
+  --board-bg: var(--yorkie-board-bg, color-mix(in srgb, #16181b, #fff 9%));
   --focus: var(--yorkie-focus, #f1f0ea);
   /* The lifted board ink would vanish as a 1px line on a dark ground. */
   --strip-rule: var(--ink-soft);
@@ -83,6 +90,9 @@ export const styles = `
 :focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
+}
+.probe {
+  color: var(--board-bg);
 }
 .sr {
   position: absolute;
@@ -128,16 +138,14 @@ export const styles = `
   border-radius: 50%;
   background: var(--live);
 }
-.readers-label {
-  color: var(--live);
-}
 .end {
   display: inline-flex;
   align-items: center;
   gap: 0.67em;
   margin-left: auto;
 }
-/* Amber is reserved for live: a stale count never sits in live colors. */
+/* Amber is reserved for the live dot: a stale count never sits in live
+   colors, and the labels stay in the board's figures. */
 .w:not([data-phase='live']) .status,
 .w:not([data-phase='live']) .readers-label {
   color: var(--muted);
@@ -313,12 +321,13 @@ button:disabled {
   background: var(--tile);
 }
 /* On a dark host the lifted board ink sits too close to the ground and
-   read as a secondary control; Post takes the flap white instead. */
-.w.dark .post {
+   read as a secondary control; Post takes the flap white instead. A light
+   board already stands off a dark ground and keeps its own fill. */
+.w.dark:not([data-board='light']) .post {
   background: var(--board-fg);
   color: var(--board-bg);
 }
-.w.dark .post:hover:not(:disabled) {
+.w.dark:not([data-board='light']) .post:hover:not(:disabled) {
   background: color-mix(in srgb, var(--board-fg), var(--board-bg) 10%);
 }
 .post:disabled {
@@ -591,7 +600,7 @@ kbd {
   background: var(--board-bg);
   color: var(--board-fg);
 }
-.w.dark .chip[aria-pressed='true'] {
+.w.dark:not([data-board='light']) .chip[aria-pressed='true'] {
   border-color: var(--board-fg);
   background: var(--board-fg);
   color: var(--board-bg);

@@ -15,7 +15,13 @@
  */
 import { afterEach, describe, expect, it } from 'vitest';
 import '../../src/index';
-import { isLightColor, isMac } from '../../src/element';
+import {
+  groundOf,
+  isDarkHost,
+  isLightBoard,
+  isMac,
+  parsePaint,
+} from '../../src/element';
 import { styles } from '../../src/styles';
 import { identityStorageKey } from '../../src/identity';
 import { bodyMax } from '../../src/thread';
@@ -257,21 +263,70 @@ describe('shortcut hint', () => {
   });
 });
 
-describe('isLightColor', () => {
-  it('detects light text, which means a dark host', () => {
-    expect(isLightColor('rgb(240, 240, 240)')).toBe(true);
-    expect(isLightColor('rgb(28, 29, 31)')).toBe(false);
-    expect(isLightColor('color(srgb 0.95 0.95 0.95)')).toBe(true);
-    expect(isLightColor('canvastext')).toBe(false);
+describe('host scheme', () => {
+  const dark = (text: string, ...layers: Array<string>) =>
+    isDarkHost(parsePaint(text), groundOf(layers, undefined));
+
+  it('reads dark from the ground, not only from the text', () => {
+    // minima's dark skin: dim text, luma 0.584, on #181818.
+    expect(dark('rgb(149, 149, 149)', 'rgb(24, 24, 24)')).toBe(true);
+    // VitePress dark: #dfdfd6 on #1b1b1f.
+    expect(dark('rgb(223, 223, 214)', 'rgb(27, 27, 31)')).toBe(true);
+    // PaperMod dark: --primary on --theme.
+    expect(dark('rgb(218, 218, 219)', 'rgb(29, 30, 32)')).toBe(true);
+    // A cream light theme: #3c3a33 on #fdf6e3.
+    expect(dark('rgb(60, 58, 51)', 'rgb(253, 246, 227)')).toBe(false);
+    expect(dark('rgb(28, 29, 31)', 'rgb(255, 255, 255)')).toBe(false);
   });
 
-  it('reads lightness from perceptual and wide-gamut spaces', () => {
-    expect(isLightColor('oklch(0.967 0.003 264.5)')).toBe(true);
-    expect(isLightColor('oklch(0.21 0.034 264.7)')).toBe(false);
-    expect(isLightColor('oklab(0.9 0 0)')).toBe(true);
-    expect(isLightColor('lab(90 0 0)')).toBe(true);
-    expect(isLightColor('lch(20 10 200)')).toBe(false);
-    expect(isLightColor('color(display-p3 0.95 0.95 0.95)')).toBe(true);
-    expect(isLightColor('color(display-p3 0.1 0.1 0.1)')).toBe(false);
+  it('walks a transparent chain down to the canvas', () => {
+    const clear = 'rgba(0, 0, 0, 0)';
+    expect(dark('rgb(28, 29, 31)', clear, clear)).toBe(false);
+    expect(
+      isDarkHost(parsePaint('rgb(240, 240, 240)'), groundOf([clear], 0)),
+    ).toBe(true);
+    // With no ground to read, the text decides: light text means something
+    // dark paints the page (an image, say), as the text-only check did.
+    expect(dark('rgb(240, 240, 240)', clear)).toBe(true);
+    // The nearest opaque layer wins over what is under it.
+    expect(
+      dark('rgb(28, 29, 31)', clear, 'rgb(255, 255, 255)', 'rgb(0, 0, 0)'),
+    ).toBe(false);
+    // A thin white wash over a dark ground is still dark.
+    expect(
+      dark(
+        'rgb(220, 220, 220)',
+        'rgba(255, 255, 255, 0.05)',
+        'rgb(24, 24, 24)',
+      ),
+    ).toBe(true);
+  });
+
+  it('reads luminance and alpha from computed color forms', () => {
+    expect(parsePaint('canvastext')).toBeUndefined();
+    expect(parsePaint('rgb(255, 255, 255)')!.y).toBeCloseTo(1);
+    expect(parsePaint('rgba(0, 0, 0, 0)')!.alpha).toBe(0);
+    expect(parsePaint('color(srgb 1 1 1 / 0.5)')!.alpha).toBe(0.5);
+    expect(parsePaint('color(srgb 0.95 0.95 0.95)')!.y).toBeGreaterThan(0.8);
+    expect(parsePaint('oklch(0.967 0.003 264.5)')!.y).toBeGreaterThan(0.8);
+    expect(parsePaint('oklch(0.21 0.034 264.7)')!.y).toBeLessThan(0.02);
+    expect(parsePaint('oklab(0.9 0 0)')!.y).toBeGreaterThan(0.7);
+    expect(parsePaint('lab(90 0 0)')!.y).toBeGreaterThan(0.7);
+    expect(parsePaint('lch(20 10 200)')!.y).toBeLessThan(0.05);
+    expect(parsePaint('color(display-p3 0.95 0.95 0.95)')!.y).toBeGreaterThan(
+      0.8,
+    );
+    expect(parsePaint('color(display-p3 0.1 0.1 0.1)')!.y).toBeLessThan(0.02);
+  });
+
+  it('gives a light board board-ink figures', () => {
+    // VitePress --vp-c-brand-1 in dark (#a8b1ff) and in light (#646cff).
+    expect(isLightBoard(parsePaint('rgb(168, 177, 255)'))).toBe(true);
+    expect(isLightBoard(parsePaint('rgb(100, 108, 255)'))).toBe(true);
+    // The default board ink, plain and lifted.
+    expect(isLightBoard(parsePaint('rgb(22, 24, 27)'))).toBe(false);
+    expect(isLightBoard(parsePaint('color(srgb 0.17 0.18 0.19)'))).toBe(false);
+    expect(isLightBoard(parsePaint('rgb(30, 58, 138)'))).toBe(false);
+    expect(isLightBoard(undefined)).toBe(false);
   });
 });

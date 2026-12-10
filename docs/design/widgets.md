@@ -51,7 +51,7 @@ script tag.
 | `api-key` | required for the default `rpc-addr` | Public API key of the Yorkie project |
 | `rpc-addr` | `https://api.yorkie.dev` | Yorkie API address; a self-hosted server may run without keys |
 | `document-key` | derived from the page location | Yorkie document key for this thread |
-| `theme` | `auto` | `light` or `dark` forces the board's scheme; `auto` reads the host's text color |
+| `theme` | `auto` | `light` or `dark` forces the board's scheme; `auto` reads the host's ground and text color |
 
 Without `api-key` and `rpc-addr` the widget shows a setup message instead of
 the thread. Attributes are read when the widget connects; if `api-key`,
