@@ -76,7 +76,6 @@ leads. The widget carries at most a small "Powered by Yorkie" mark.
 
 ## Evidence on Hand
 
-- Market research: second-brain `01_zettel/static-page-collab-widget-landscape.md`.
 - Existing related example: `examples/react-page-view-counter`.
 - No users, testimonials, or benchmarks yet; do not invent them.
 

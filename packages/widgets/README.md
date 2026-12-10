@@ -70,7 +70,7 @@ yorkie-comments {
   --yorkie-board-bg: #16181b; /* strip and time tiles */
   --yorkie-board-fg: #f1f0ea; /* digits and labels */
   --yorkie-board-live: #f2b01e; /* live dot and arrivals */
-  --yorkie-focus: #8a5a00; /* focus ring; #f2b01e on dark */
+  --yorkie-focus: #16181b; /* focus ring, both themes; #f1f0ea on dark */
   --yorkie-ui-font: system-ui, sans-serif; /* labels, buttons, digit tiles */
   --yorkie-mono-font: ui-monospace, monospace; /* code in the setup message */
 }

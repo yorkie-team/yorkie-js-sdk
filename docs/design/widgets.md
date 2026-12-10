@@ -123,9 +123,9 @@ as a path separator; and the hash keeps `a.b` and `a-b` apart and lets a
 
 The list renders the newest 50 comments. Below them, "Show N older comments"
 reveals the next 50 and moves keyboard focus to the first row it added. New
-comments still land at the top and widen the window, so a row the reader
-already sees never slides into "older". The board's count is the whole
-thread.
+comments still land at the top and widen the window, up to 200 rows, so a
+row the reader already sees never slides into "older"; a bulk write past that
+goes behind the button. The board's count is the whole thread.
 
 ### Identity
 
@@ -165,8 +165,7 @@ HTML, so comment bodies cannot inject markup.
 
 ### Visual direction
 
-Recorded in the package's surface brief (`.impeccable/surfaces/`): a slim
-split-flap "arrivals board" strip carries the counts; the list inherits the
+A slim split-flap "arrivals board" strip carries the counts; the list inherits the
 host. Board colors are CSS custom properties (`--yorkie-board-bg`, ...) so a
 host can retheme it.
 
@@ -179,7 +178,7 @@ host can retheme it.
 | Bundle includes the whole SDK | The entry (50 KB, 15 KB gzip) renders the shell with no SDK; a hashed chunk with the SDK (829 KB, 204 KB gzip, via deep imports that skip devtools and the global) loads at idle. First build was one 876 KB file, 218 KB gzip |
 | A CDN range URL mixes releases | The entry imports its chunk by relative, hashed name; the README tells hosts to pin an exact version |
 | jsDelivr's bare package URL serves the entry from the package's parent directory, so the chunk 404s | The README tells hosts to keep the full `/dist/yorkie-js-widgets.js` path |
-| A hostile writer stores garbage in the thread | Readers validate every entry, skip what does not parse, and re-apply the write-time caps |
+| A hostile writer stores garbage in the thread | Readers validate every entry, skip what does not parse, and re-apply the write-time caps, which also keep four combining marks per character so text cannot paint over the page; live arrivals widen the list to 200 rows at most |
 | Host CSS leaks in or widget CSS leaks out | Shadow DOM; only inherited properties (font, color) cross on purpose |
 
 ### Design Decisions
