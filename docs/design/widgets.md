@@ -150,9 +150,11 @@ reveals the next 50 and moves keyboard focus to the first row it added. New
 comments land at the top and widen the window, so a row the reader already
 sees stays put. The window stops widening at 200 rows, or at its current size
 if the reader opened older pages past that. From then on, a new comment that
-does not fit moves the oldest visible row behind "Show older", and the part of
-a bulk write past the ceiling goes behind the button. The board's count is the
-whole thread.
+does not fit moves the oldest visible row behind "Show older". A bulk write
+fills the window newest first: with 50 rows showing and 160 new comments in
+one render, the window grows to 200, all 160 new comments show, and the 10
+oldest rows that were showing move behind the button. The board's count is
+the whole thread.
 
 ### Identity
 

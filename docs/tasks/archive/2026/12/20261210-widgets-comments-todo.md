@@ -2,7 +2,7 @@
 
 # Widgets: `<yorkie-comments>`
 
-Design: [widgets.md](../../design/widgets.md)
+Design: [widgets.md](../../../../design/widgets.md)
 
 ## Plan
 
