@@ -38,6 +38,7 @@ import {
 } from './format';
 
 export const defaultRpcAddr = 'https://api.yorkie.dev';
+const dashboardUrl = 'https://yorkie.dev/dashboard';
 const announceEvery = 4000;
 const arrivalLasts = 3600;
 const disarmAfter = 12000;
@@ -125,7 +126,8 @@ type Row = {
 };
 
 const shell = `
-<section class="w" data-phase="idle" aria-label="Comments">
+<section class="w" data-phase="idle" aria-labelledby="heading">
+  <h2 class="sr" id="heading">Comments</h2>
   <div class="board">
     <span class="unit">
       <span class="dot" aria-hidden="true"></span>
@@ -139,7 +141,10 @@ const shell = `
         <span class="flaps" data-count="comments" aria-hidden="true"></span>
         <span class="sr" data-sr="comments"></span>
       </span>
-      <span class="status"></span>
+      <span class="end">
+        <span class="status"></span>
+        <button class="again" type="button" hidden>Try again</button>
+      </span>
     </span>
   </div>
   <form class="compose" novalidate>
@@ -151,6 +156,7 @@ const shell = `
       placeholder="Add a comment" aria-describedby="hint"></textarea>
     <button class="post" type="submit">Post</button>
     <p class="hint" id="hint"><span class="keys"></span><span class="left"></span></p>
+    <p class="note" id="note">Your name is shown with your comment and saved in this browser.</p>
     <p class="error" role="alert" hidden></p>
   </form>
   <p class="notice" role="status" tabindex="-1" hidden></p>
@@ -314,6 +320,8 @@ export class YorkieComments extends HTMLElement {
   private form: HTMLFormElement;
   private nameInput: HTMLInputElement;
   private bodyInput: HTMLTextAreaElement;
+  private note: HTMLParagraphElement;
+  private again: HTMLButtonElement;
   private left: HTMLSpanElement;
   private error: HTMLParagraphElement;
   private notice: HTMLParagraphElement;
@@ -370,6 +378,8 @@ export class YorkieComments extends HTMLElement {
     this.form = $('form');
     this.nameInput = $('#name');
     this.bodyInput = $('#body');
+    this.note = $('.note');
+    this.again = $('.again');
     this.left = $('.left');
     this.error = $('.error');
     this.notice = $('.notice');
@@ -399,6 +409,7 @@ export class YorkieComments extends HTMLElement {
     });
     this.bodyInput.addEventListener('input', () => this.updateLeft());
     this.older.addEventListener('click', () => this.showOlder());
+    this.again.addEventListener('click', this.retry);
     this.nameInput.addEventListener('keydown', (event) => {
       if (composing(event)) return;
       if (event.key === 'Enter') {
@@ -436,6 +447,7 @@ export class YorkieComments extends HTMLElement {
     if (!this.nameInput.value) {
       this.nameInput.value = identities.load()?.name ?? '';
     }
+    this.updateNote();
     if (!this.session && this.phase !== 'config') this.observe();
     // Fetch the SDK chunk while the page is idle, so connecting on scroll
     // does not wait for a second round trip. Nothing connects yet.
@@ -562,8 +574,20 @@ export class YorkieComments extends HTMLElement {
     if (this.shadow.activeElement !== this.nameInput) {
       this.nameInput.value = identities.load()?.name ?? '';
     }
+    this.updateNote();
     if (this.loaded) this.scheduleRender();
   };
+
+  /**
+   * `updateNote` shows the note on what happens to the name until a name is
+   * saved in this browser, which only a post does.
+   */
+  private updateNote(): void {
+    const saved = !!identities.load()?.name;
+    this.note.hidden = saved;
+    if (saved) this.nameInput.removeAttribute('aria-describedby');
+    else this.nameInput.setAttribute('aria-describedby', 'note');
+  }
 
   private observe(): void {
     if (this.observer) return;
@@ -598,7 +622,9 @@ export class YorkieComments extends HTMLElement {
         ['code', 'api-key'],
         ['', ' on '],
         ['code', '<yorkie-comments>'],
-        ['', ' to your project’s public key from the Yorkie Dashboard.'],
+        ['', ' to your project’s public key from the '],
+        ['a', 'Yorkie Dashboard'],
+        ['', '.'],
       ]);
       return;
     }
@@ -845,6 +871,7 @@ export class YorkieComments extends HTMLElement {
     this.phase = phase;
     this.w.dataset.phase = phase;
     this.status.textContent = statusText[phase];
+    this.again.hidden = phase !== 'error';
     if (was === 'live' && phase === 'offline') {
       this.say(
         'Connection lost. Comments you post will send when you are back online.',
@@ -861,11 +888,16 @@ export class YorkieComments extends HTMLElement {
     this.form.hidden = true;
     this.list.hidden = true;
     this.notice.replaceChildren(
-      ...parts.map(([tag, text]) =>
-        tag
-          ? el(tag as 'code', undefined, text)
-          : document.createTextNode(text),
-      ),
+      ...parts.map(([tag, text]) => {
+        if (!tag) return document.createTextNode(text);
+        const node = el(tag as 'code' | 'a', undefined, text);
+        if (node instanceof HTMLAnchorElement) {
+          node.href = dashboardUrl;
+          node.target = '_blank';
+          node.rel = 'noopener';
+        }
+        return node;
+      }),
     );
     this.notice.hidden = false;
   }
@@ -1153,7 +1185,8 @@ export class YorkieComments extends HTMLElement {
     }
     row.rx.hidden = bare;
 
-    const mine = !!viewer && view.authorId === viewer;
+    // Nothing to delete until the server has the comment.
+    const mine = !!viewer && view.authorId === viewer && !pending;
     if (mine && !row.del) {
       const del = el('button', 'del', 'Delete');
       del.type = 'button';
@@ -1250,6 +1283,7 @@ export class YorkieComments extends HTMLElement {
     }
     const me = identities.ensure(this.nameInput.value);
     this.nameInput.value = me.name;
+    this.updateNote();
     const id = newId();
     this.pending.set(id, body);
     this.localIds.add(id);

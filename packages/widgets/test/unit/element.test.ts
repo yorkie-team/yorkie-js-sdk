@@ -17,6 +17,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import '../../src/index';
 import { isLightColor, isMac } from '../../src/element';
 import { styles } from '../../src/styles';
+import { identityStorageKey } from '../../src/identity';
 import { bodyMax } from '../../src/thread';
 
 /**
@@ -59,6 +60,50 @@ describe('<yorkie-comments> without a server', () => {
     expect(root.querySelector('.w')!.getAttribute('data-phase')).toBe('config');
     expect(root.querySelector('.notice')!.textContent).toContain('api-key');
     expect((root.querySelector('form') as HTMLFormElement).hidden).toBe(true);
+    const link = root.querySelector('.notice a') as HTMLAnchorElement;
+    expect(link.textContent).toBe('Yorkie Dashboard');
+    expect(link.href).toBe('https://yorkie.dev/dashboard');
+    expect(link.target).toBe('_blank');
+    expect(link.rel).toBe('noopener');
+  });
+
+  it('gives the thread a heading for heading navigation', () => {
+    const root = mount({ theme: 'light' }).shadowRoot!;
+    const section = root.querySelector('.w')!;
+    const heading = section.firstElementChild!;
+    expect(heading.tagName).toBe('H2');
+    expect(heading.textContent).toBe('Comments');
+    expect(section.getAttribute('aria-labelledby')).toBe(heading.id);
+  });
+
+  it('notes where the name goes until a post saves one', () => {
+    localStorage.removeItem(identityStorageKey);
+    window.dispatchEvent(
+      new StorageEvent('storage', { key: identityStorageKey }),
+    );
+    const root = mount({ theme: 'light' }).shadowRoot!;
+    const note = root.querySelector('.note') as HTMLElement;
+    const name = root.querySelector('#name')!;
+    expect(note.hidden).toBe(false);
+    expect(note.textContent).toBe(
+      'Your name is shown with your comment and saved in this browser.',
+    );
+    expect(name.getAttribute('aria-describedby')).toBe('note');
+
+    // Another tab posted under a name.
+    localStorage.setItem(
+      identityStorageKey,
+      JSON.stringify({ id: 'visitor', name: 'mina' }),
+    );
+    window.dispatchEvent(
+      new StorageEvent('storage', { key: identityStorageKey }),
+    );
+    expect(note.hidden).toBe(true);
+    expect(name.hasAttribute('aria-describedby')).toBe(false);
+    localStorage.removeItem(identityStorageKey);
+    window.dispatchEvent(
+      new StorageEvent('storage', { key: identityStorageKey }),
+    );
   });
 
   it('leaves the setup message when rpc-addr arrives later', async () => {
@@ -110,6 +155,17 @@ describe('<yorkie-comments> without a server', () => {
     const node = mount({ 'rpc-addr': 'http://127.0.0.1:1' });
     const root = node.shadowRoot!;
     const phase = () => root.querySelector('.w')!.getAttribute('data-phase');
+    for (let i = 0; i < 200 && phase() !== 'error'; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    expect(phase()).toBe('error');
+    // The board offers its own "Try again" beside the status word.
+    const again = root.querySelector('.board .again') as HTMLButtonElement;
+    expect(again.hidden).toBe(false);
+    expect(again.previousElementSibling!.textContent).toBe('Not connected');
+    again.click();
+    expect(phase()).toBe('connecting');
+    expect(again.hidden).toBe(true);
     for (let i = 0; i < 200 && phase() !== 'error'; i++) {
       await new Promise((resolve) => setTimeout(resolve, 25));
     }

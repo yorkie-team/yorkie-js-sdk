@@ -127,7 +127,10 @@ export const styles = `
 .readers-label {
   color: var(--live);
 }
-.status {
+.end {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.67em;
   margin-left: auto;
 }
 /* Amber is reserved for live: a stale count never sits in live colors. */
@@ -141,6 +144,23 @@ export const styles = `
 }
 .w:not([data-phase='live']) [data-count='readers'] .flap > span {
   opacity: 0.6;
+}
+/* Error phase: a text action beside the status word, in the board's type. */
+.again {
+  min-height: 24px;
+  margin: -6px 0;
+  padding: 0 2px;
+  border: 0;
+  background: none;
+  color: var(--board-fg);
+  letter-spacing: inherit;
+  text-transform: inherit;
+  text-decoration: underline;
+  text-decoration-thickness: var(--hair);
+  text-underline-offset: 3px;
+}
+.board :focus-visible {
+  outline-color: var(--board-fg);
 }
 .flaps {
   display: inline-flex;
@@ -278,6 +298,13 @@ kbd {
 .left.low {
   color: inherit;
 }
+/* What happens to the name, until a post has saved one. */
+.note {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--ink-soft);
+  font: 0.8em/1.4 var(--ui);
+}
 .error {
   grid-column: 1 / -1;
   margin: 0;
@@ -304,6 +331,11 @@ kbd {
 }
 .notice code {
   font: 0.92em var(--mono);
+}
+.notice a {
+  color: inherit;
+  text-decoration-thickness: var(--hair);
+  text-underline-offset: 3px;
 }
 .retry {
   margin-left: 6px;

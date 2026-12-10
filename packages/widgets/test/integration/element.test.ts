@@ -196,6 +196,7 @@ describe('<yorkie-comments> on two pages', () => {
       for (const record of records) removed.push(...record.removedNodes);
     });
     watch.observe(b.querySelector('.rows')!, { childList: true });
+    await waitFor(() => rows(a).every((row) => !row.matches('.pending')));
     const del = rows(a)[0].querySelector('.del') as HTMLButtonElement;
     del.click();
     del.click();
@@ -287,8 +288,13 @@ describe('<yorkie-comments> on two pages', () => {
     body.dispatchEvent(
       new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true }),
     );
-    await waitFor(() => rows(root).length === 1);
+    // Rendered in a microtask: Delete waits until the server has the row.
+    await Promise.resolve();
     const row = rows(root)[0];
+    expect(row.classList.contains('pending')).toBe(true);
+    expect(row.querySelector('.del')).toBeNull();
+    await waitFor(() => !row.classList.contains('pending'));
+    expect(row.querySelector('.del')).not.toBeNull();
     const add = row.querySelector('.add') as HTMLButtonElement;
     const first = row.querySelector('.chip') as HTMLButtonElement;
     const status = root.querySelector('[data-status]')!;
