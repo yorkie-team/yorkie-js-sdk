@@ -434,9 +434,10 @@ kbd {
   position: relative;
   isolation: isolate;
   display: grid;
-  /* The message track stops at a reading measure and the time follows it,
-     instead of drifting to the far edge of a wide column. */
-  grid-template-columns: minmax(0, 120px) minmax(0, 70ch) max-content;
+  /* The message track takes the rest and the body caps itself at a
+     reading measure, so every row's time ends on the same right edge as
+     Post; a 70ch track ended each row's time at its own width. */
+  grid-template-columns: minmax(0, 120px) minmax(0, 1fr) max-content;
   gap: 4px 16px;
   align-items: baseline;
   padding: 14px 0;
