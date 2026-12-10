@@ -101,6 +101,8 @@ type Session = {
   released: boolean;
   // The watch stream's last reported state, kept from before the load.
   streamDown: boolean;
+  // Attached on its own after an epoch mismatch, and not synced since.
+  recovered: boolean;
 };
 
 type Chip = { button: HTMLButtonElement; count: HTMLSpanElement };
@@ -581,7 +583,7 @@ export class YorkieComments extends HTMLElement {
     return this.getAttribute(name)?.trim() || undefined;
   }
 
-  private async connect(): Promise<void> {
+  private async connect(recovered = false): Promise<void> {
     if (this.session || this.phase === 'connecting') return;
     const apiKey = this.attr('api-key');
     const rpcAddr = this.attr('rpc-addr');
@@ -649,6 +651,7 @@ export class YorkieComments extends HTMLElement {
       keepalive: false,
       released: false,
       streamDown: false,
+      recovered,
     };
     this.session = session;
     this.loaded = false;
@@ -676,10 +679,16 @@ export class YorkieComments extends HTMLElement {
           this.setPhase(session.streamDown ? 'offline' : 'live');
         }),
         doc.subscribe('sync', (event) => {
-          if (event.value === sdk.DocSyncStatus.Synced) this.settlePending();
+          if (event.value !== sdk.DocSyncStatus.Synced) return;
+          // A push or pull went through, so the fresh attach worked.
+          session.recovered = false;
+          this.settlePending();
         }),
         doc.subscribe('write-rejected', () => {
           queueMicrotask(() => this.onRejected(session));
+        }),
+        doc.subscribe('epoch-mismatch', () => {
+          queueMicrotask(() => this.onEpochMismatch(session));
         }),
       );
       await session.client.attach(doc);
@@ -749,13 +758,12 @@ export class YorkieComments extends HTMLElement {
   }
 
   /**
-   * `onRejected` handles a write the server refused. The SDK parks the
-   * document after that: nothing syncs until it is attached again, and a
-   * fresh attach drops the refused change. Unsaved comments go back into the
-   * composer before the reconnect clears their rows.
+   * `closeKeepingUnsaved` closes the session for a fresh attach, which drops
+   * changes the server never stored. Unsaved comments go back into the
+   * composer, ahead of any draft, before the close clears their rows. It
+   * returns how many came back.
    */
-  private onRejected(session: Session): void {
-    if (this.session !== session) return;
+  private closeKeepingUnsaved(): number {
     const unsaved = [...this.pending.values()];
     const draft = this.bodyInput.value.trim();
     const active = this.shadow.activeElement;
@@ -767,14 +775,51 @@ export class YorkieComments extends HTMLElement {
     }
     // The list just emptied under a focused chip, Delete or "Show older".
     if (focused) this.bodyInput.focus();
+    return unsaved.length;
+  }
+
+  /**
+   * `onRejected` handles a write the server refused. The SDK parks the
+   * document after that: nothing syncs until it is attached again, and a
+   * fresh attach drops the refused change.
+   */
+  private onRejected(session: Session): void {
+    if (this.session !== session) return;
+    const unsaved = this.closeKeepingUnsaved();
     this.showError(
-      unsaved.length === 0
+      unsaved === 0
         ? 'The server refused the last change, so it wasn’t saved. The thread may be full.'
         : this.bodyInput.value.length > bodyMax
           ? 'The server refused your comments, so they weren’t saved. They’re back in the box but over the length limit; shorten them before posting. The thread may be full.'
           : 'The server refused your comment, so it wasn’t saved. Your text is back in the box; the thread may be full.',
     );
     void this.connect();
+  }
+
+  /**
+   * `onEpochMismatch` handles a thread the server compacted under this
+   * session. The SDK stops syncing after that, so comments still sending
+   * would wait for good: they go back into the composer, and the widget
+   * attaches fresh once on its own. A fresh session that hits it again
+   * before syncing anything waits for "Try again" instead of looping.
+   */
+  private onEpochMismatch(session: Session): void {
+    if (this.session !== session) return;
+    const unsaved = this.closeKeepingUnsaved();
+    if (unsaved > 0) {
+      this.showError(
+        unsaved === 1
+          ? 'The thread reloaded before your comment was sent. Your text is back in the box; post it again.'
+          : 'The thread reloaded before your comments were sent. Your text is back in the box; post it again.',
+      );
+    }
+    if (session.recovered) {
+      this.failure = 'The thread changed on the server.';
+      this.setPhase('error');
+      return;
+    }
+    this.say('The thread changed on the server. Reconnecting.');
+    void this.connect(true);
   }
 
   private retry = () => {

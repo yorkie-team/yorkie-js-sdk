@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 import { afterEach, describe, expect, it } from 'vitest';
-import { Client, Document } from '@yorkie-js/sdk';
+import { Client, DocEventType, Document } from '@yorkie-js/sdk';
 import '../../src/index';
 import { addComment, CommentsRoot } from '../../src/thread';
 
@@ -199,6 +199,50 @@ describe('<yorkie-comments> on two pages', () => {
     watch.disconnect();
     expect(rows(b).map(text)).toEqual(['two', 'one']);
     expect(removed.map((node) => text(node as Element))).toEqual(['three']);
+  });
+
+  it('reattaches once after an epoch mismatch and keeps unsent text', async ({
+    task,
+  }) => {
+    const key = `comments-el-${task.id}-${Date.now()}`.replace(/[^\w.-]/g, '-');
+    const root = mount(key);
+    const phase = () => root.querySelector('.w')!.getAttribute('data-phase');
+    await waitFor(() => phase() === 'live');
+    type Live = { client: Client; doc: Document<CommentsRoot> };
+    const current = () => (root.host as unknown as { session?: Live }).session;
+    // The sync loop publishes this when the server compacted the thread.
+    const mismatch = () =>
+      current()!.doc.publish([
+        { type: DocEventType.EpochMismatch, value: { method: 'PushPull' } },
+      ]);
+
+    const body = root.querySelector('#body') as HTMLTextAreaElement;
+    body.value = 'Sent as the thread was compacted';
+    body.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true }),
+    );
+    expect(body.value).toBe('');
+    const first = current()!;
+    mismatch();
+    await waitFor(() => body.value === 'Sent as the thread was compacted');
+    expect(root.querySelector('.error')!.textContent).toContain(
+      'back in the box',
+    );
+    expect(root.querySelector('[data-status]')!.textContent).toBe(
+      'The thread changed on the server. Reconnecting.',
+    );
+    await waitFor(() => phase() === 'live' && !first.client.isActive());
+    expect(current()).not.toBe(first);
+
+    // The fresh session hits it again before syncing: no second automatic
+    // reconnect, the notice offers "Try again".
+    mismatch();
+    await waitFor(() => phase() === 'error');
+    expect(root.querySelector('.notice')!.textContent).toContain(
+      'The thread changed on the server.',
+    );
+    (root.querySelector('.notice .retry') as HTMLButtonElement).click();
+    await waitFor(() => phase() === 'live');
   });
 
   it('follows a document-key change after connect', async ({ task }) => {
