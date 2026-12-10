@@ -1,0 +1,160 @@
+---
+created: 2026-12-10
+updated: 2026-12-10
+tags: [widgets, web-components, comments, presence]
+---
+
+# Widgets: drop-in realtime widgets for static pages
+
+## Problem
+
+Static pages (plain HTML, Hugo, Astro, Jekyll, GitHub Pages) have no backend.
+To add comments, developers reach for giscus, utterances, or Disqus, which are
+request/response; live updates are paid or absent. Collaboration SDKs with live
+UI (Liveblocks, Ably, Stream) ship React-only components and expect a token
+server. Yorkie can offer live widgets that need only a public API key and one
+script tag.
+
+### Goals
+
+- `@yorkie-js/widgets`: Custom Elements that work from attributes alone, with
+  no build step and no backend.
+- First widget `<yorkie-comments>`: a flat live comment thread with reactions
+  and a "reading now" count.
+- One self-contained ES module on unpkg and jsDelivr (SDK bundled) so the
+  install is one `<script type="module">` tag plus one element.
+- Connect only when the widget scrolls near the viewport; release the
+  connection when the element leaves the DOM.
+- Inherit the host page's font and colors; adapt to light and dark.
+
+### Non-Goals
+
+- Login or verified identity. Visitors are anonymous; the data model leaves an
+  `author` object so a provider can be added later.
+- Moderation, spam filtering, threading, Markdown, or editing.
+- Dashboard integration (snippet generation) and pricing.
+- A React wrapper or framework-specific bindings.
+
+## Design
+
+### Install
+
+```html
+<script type="module"
+  src="https://cdn.jsdelivr.net/npm/@yorkie-js/widgets/dist/yorkie-js-widgets.js"></script>
+<yorkie-comments api-key="PUBLIC_API_KEY"></yorkie-comments>
+```
+
+| Attribute | Default | Meaning |
+|-----------|---------|---------|
+| `api-key` | required for the default `rpc-addr` | Public API key of the Yorkie project |
+| `rpc-addr` | `https://api.yorkie.dev` | Yorkie API address; a self-hosted server may run without keys |
+| `document-key` | derived from the page location | Yorkie document key for this thread |
+| `theme` | `auto` | `light` or `dark` forces the board's scheme; `auto` reads the host's text color |
+
+Without `api-key` and `rpc-addr` the widget shows a setup message instead of
+the thread. Attributes are read when the widget connects.
+
+The derived key is `comments-` plus `location.host + location.pathname`, with
+characters outside `[a-zA-Z0-9-._~]` replaced by `-`, trailing `-` trimmed,
+and the result cut to 120 characters (a short hash suffix keeps long paths
+unique). Query strings and hashes are ignored so one page has one thread.
+
+### Data model
+
+One Yorkie document per thread:
+
+```ts
+type CommentsRoot = {
+  comments: Array<{
+    id: string;                 // random, assigned by the author
+    author: { id: string; name: string };
+    body: string;               // plain text, at most 2,000 characters
+    createdAt: number;          // epoch ms, author clock (stored as a Long)
+    reactions: { [emoji: string]: { [authorId: string]: true } };
+  }>;
+};
+```
+
+- New comments are pushed; the UI shows newest first. The first comment
+  creates `comments`, so a visitor who only reads never writes.
+- `createdAt` exceeds int32, so it is written as a bigint (a Yorkie Long) and
+  read back with `Number()`.
+- Deleting removes the element. The UI drops the row with no tombstone.
+- Reactions are a per-emoji map keyed by author id, so concurrent toggles from
+  different visitors merge without double counting. The four emoji maps are
+  created with the comment: if the first reaction created `reactions[emoji]`,
+  two first reactions at once would each set the key and one would be lost.
+- The fixed reaction set is 👍 🎉 ❤️ 👀.
+
+### Reading now
+
+A Yorkie Channel derived from the document key counts live sessions
+(`Channel.getSessionCount()`). Channels exist for exactly this and cost less
+than document presence. The channel key is `readers-` plus the document key
+with `.` replaced by `-`: a client keeps one attachment per key across
+documents and channels, so the channel cannot reuse the document key, and
+channel keys use `.` as a path separator.
+
+### Identity
+
+`localStorage["yorkie-widgets:identity"] = { id, name }`, created on first post.
+It lets a visitor delete their own comments in this browser. It is a
+convenience, not security: anyone with the API key can write the document.
+The README says so.
+
+### Element lifecycle
+
+1. `connectedCallback`: render the shell from attributes, start an
+   `IntersectionObserver` (rootMargin 200px).
+2. On first intersection: activate a client, attach the document
+   (realtime sync) and the channel, render, subscribe.
+3. Remote changes re-render the list; local posts render at once as pending
+   (dashed rule) and turn synced once the change is pushed.
+4. `disconnectedCallback`: detach, deactivate, disconnect observers. A move
+   within the page keeps the connection. On `pagehide` the client deactivates
+   with `keepalive`, and a page restored from the back/forward cache
+   reconnects.
+
+All UI lives in an open Shadow DOM. Text is set with `textContent`, never
+HTML, so comment bodies cannot inject markup.
+
+### Visual direction
+
+Recorded in the package's surface brief (`.impeccable/surfaces/`): a slim
+split-flap "arrivals board" strip carries the counts; the list inherits the
+host. Board colors are CSS custom properties (`--yorkie-board-bg`, ...) so a
+host can retheme it.
+
+### Risks and Mitigation
+
+| Risk | Mitigation |
+|------|------------|
+| Public key lets anyone write any thread | Project Allowed Origins plus per-document limits on the server; document the trust model. Origin can be forged off-browser, so limits matter more than origin checks |
+| Abuse floods a thread | Body and name length caps in the widget; server-side document size limit |
+| Bundle includes the whole SDK | Measure gzip size in CI output; lazy connect keeps runtime cost low. First build: 876 KB, 218 KB gzip |
+| Two first comments on a new thread at once | Each creates `comments`; the later write wins and the other comment is lost. Lazy creation narrows the window to two first posts within one sync round trip |
+| Host CSS leaks in or widget CSS leaks out | Shadow DOM; only inherited properties (font, color) cross on purpose |
+
+### Design Decisions
+
+| Decision | Reason |
+|----------|--------|
+| Package in this monorepo | Versions and releases with the SDK; same CDN fields as `@yorkie-js/react` |
+| SDK bundled into the CDN file | Keeps the install to one tag |
+| Channel for the reader count | Purpose-built session counting, lighter than presence |
+| Reactions as `emoji → {authorId: true}` | Concurrent toggles merge without duplicates |
+| No tombstones for deleted comments | One message per row; nothing to moderate yet |
+
+## Alternatives Considered
+
+| Alternative | Why not |
+|-------------|---------|
+| Separate repository | Release would drift from the SDK; Dashboard only needs a published URL |
+| Lit | Adds a dependency for one element |
+| Document presence for the count | Heavier than a channel and couples the count to document attach |
+| GitHub login in the first release | Needs an OAuth app and a token exchange server |
+
+## Tasks
+
+- `docs/tasks/active/20261210-widgets-comments-todo.md`
