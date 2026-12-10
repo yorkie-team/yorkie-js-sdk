@@ -41,9 +41,12 @@ the connection when the element leaves the page.
 | `theme`        | `auto`                          | `light`, `dark`, or `auto` (follows the host's text color)     |
 
 The derived key is `comments-` plus the page's host and path and a short hash
-of them, so each page has one thread; query strings, hashes and a trailing
-slash are ignored. Set `document-key` to share
-one thread across URLs or to keep a thread when a page moves.
+of them, so each page has one thread. The URL is normalized first: the host's
+case, a trailing slash or `index.html`, and the spelling of percent-escapes
+(`%7e` and `~`, `%2f` and `%2F`) do not matter, and query strings and hashes
+are ignored. Set `document-key` for anything stricter or looser: pages told
+apart by query string, a page's canonical URL, one thread across URLs, or a
+thread that stays when a page moves.
 
 ## Bundlers and TypeScript
 

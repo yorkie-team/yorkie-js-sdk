@@ -58,13 +58,27 @@ the thread. Attributes are read when the widget connects; if `api-key`,
 `rpc-addr` or `document-key` appear after the setup message is shown (a
 framework setting them late), the widget leaves it and connects.
 
-The derived key is `comments-` plus `location.host + location.pathname`, with
-characters outside `[a-zA-Z0-9-._~]` replaced by `-` and trailing `-` trimmed,
-then `-` and an 8-digit hash of the raw host and path, the whole cut to 120
-characters. The replacement alone would merge `/2024/post` and `/2024-post`;
-the hash keeps them apart and keeps long paths unique after the cut. Trailing
-slashes are dropped before hashing, so `/post` and `/post/` share a thread.
-Query strings and hashes are ignored so one page has one thread.
+The derived key is `comments-` plus `location.host + location.pathname`
+normalized, with characters outside `[a-zA-Z0-9-._~]` replaced by `-` and
+trailing `-` trimmed, then `-` and an 8-digit hash of the normalized host and
+path, the whole cut to 120 characters. Normalizing lets URLs that reach one
+page share a thread:
+
+- The host is lowercased; the port is kept.
+- Percent-escapes take one form (RFC 3986 section 6.2.2): escapes of
+  unreserved characters are decoded (`%7e` becomes `~`) and the rest are
+  uppercased (`%2f` becomes `%2F`). `%2F` is never decoded, so `/a%2Fb` and
+  `/a/b` stay apart. Malformed escapes such as `%zz` are kept as they are.
+- A last `index.html` or `index.htm` segment is dropped, in any case.
+- Trailing slashes are dropped, so `/blog`, `/blog/` and `/blog/index.html`
+  share a thread, and the root path is empty.
+
+The path's case is kept, since servers may treat `/Post` and `/post` as two
+pages. The replacement alone would merge `/2024/post` and `/2024-post`; the
+hash keeps them apart and keeps long paths unique after the cut. Query strings
+and hashes are ignored so one page has one thread. Pages that need a stricter
+or looser rule, such as pages told apart by query string or pages with a
+canonical URL, set `document-key`.
 
 ### Data model
 

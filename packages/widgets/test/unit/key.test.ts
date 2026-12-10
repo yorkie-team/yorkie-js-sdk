@@ -56,6 +56,62 @@ describe('deriveDocumentKey', () => {
     expect(b).toBe(a);
   });
 
+  it('drops a last index.html or index.htm in any case', () => {
+    const at = (pathname: string) =>
+      deriveDocumentKey({ host: 'example.com', pathname });
+    const blog = at('/blog');
+    expect(blog).toBe('comments-example.com-blog' + h('example.com/blog'));
+    expect(at('/blog/')).toBe(blog);
+    expect(at('/blog/index.html')).toBe(blog);
+    expect(at('/blog/INDEX.HTM')).toBe(blog);
+    expect(at('/index.html')).toBe(at('/'));
+    expect(at('/blogindex.html')).not.toBe(blog);
+    expect(at('/index.html/more')).not.toBe(at('/more'));
+  });
+
+  it('lowercases the host and keeps the port', () => {
+    const a = deriveDocumentKey({ host: 'Example.COM:8443', pathname: '/a' });
+    const b = deriveDocumentKey({ host: 'example.com:8443', pathname: '/a' });
+    expect(a).toBe(b);
+    expect(a).not.toBe(
+      deriveDocumentKey({ host: 'example.com', pathname: '/a' }),
+    );
+  });
+
+  it('keeps the case of the path', () => {
+    const a = deriveDocumentKey({ host: 'example.com', pathname: '/Post' });
+    const b = deriveDocumentKey({ host: 'example.com', pathname: '/post' });
+    expect(a).not.toBe(b);
+  });
+
+  it('decodes escapes of unreserved characters', () => {
+    const at = (pathname: string) =>
+      deriveDocumentKey({ host: 'example.com', pathname });
+    expect(at('/%7eme')).toBe(at('/~me'));
+    expect(at('/%7Eme')).toBe(at('/~me'));
+    expect(at('/a%2Db%5fc%2e')).toBe(at('/a-b_c.'));
+    expect(at('/%41')).toBe(at('/A'));
+  });
+
+  it('uppercases other escapes but never decodes %2F', () => {
+    const at = (pathname: string) =>
+      deriveDocumentKey({ host: 'example.com', pathname });
+    expect(at('/a%2fb')).toBe(at('/a%2Fb'));
+    expect(at('/a%2Fb')).not.toBe(at('/a/b'));
+    expect(at('/%e2%9c%93')).toBe(at('/%E2%9C%93'));
+  });
+
+  it('leaves malformed escapes as they are', () => {
+    const at = (pathname: string) =>
+      deriveDocumentKey({ host: 'example.com', pathname });
+    for (const pathname of ['/%zz', '/%', '/a%2', '/%%41', '/%E2%9C']) {
+      expect(() => at(pathname)).not.toThrow();
+      expect(isValidDocumentKey(at(pathname))).toBe(true);
+    }
+    expect(at('/%zz')).toBe('comments-example.com--zz' + h('example.com/%zz'));
+    expect(at('/%%41')).toBe(at('/%A'));
+  });
+
   it('ignores query strings and hashes (only host and pathname are read)', () => {
     const url = new URL('https://example.com:8443/a/b?utm=1#top');
     expect(deriveDocumentKey(url)).toBe(

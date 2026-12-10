@@ -48,20 +48,50 @@ function withHash(prefix: string, body: string, hash: string): string {
 }
 
 /**
- * `deriveDocumentKey` is the thread key for a page: `comments-` plus host and
- * path, with characters outside `[a-zA-Z0-9-._~]` replaced by `-` and trailing
- * `-` trimmed, then `-` and a hash of the raw host and path. The replacement
- * alone would map `/2024/post` and `/2024-post` to one thread; the hash keeps
- * them apart, and keeps long paths unique when the key is cut to 120
- * characters. Trailing slashes are dropped before hashing, so `/post` and
- * `/post/` share a thread. Query strings and hashes are ignored, so one page
- * has one thread.
+ * `normalizePercent` rewrites each `%XX` escape in one form (RFC 3986
+ * section 6.2.2): it decodes escapes of unreserved characters and uppercases
+ * the hex of the rest. `%2F` stays encoded, since a decoded `/` would change
+ * the path. Malformed escapes such as `%zz` are left as they are.
+ */
+function normalizePercent(path: string): string {
+  return path.replace(/%([0-9a-fA-F]{2})/g, (_, hex: string) => {
+    const ch = String.fromCharCode(parseInt(hex, 16));
+    return /[a-zA-Z0-9\-._~]/.test(ch) ? ch : '%' + hex.toUpperCase();
+  });
+}
+
+/**
+ * `normalizeLocation` is the host and path that name a page: the host in
+ * lowercase (the port kept), and the path with percent-escapes in one form,
+ * a last `index.html` or `index.htm` segment dropped (in any case), and
+ * trailing slashes dropped. The root path becomes empty.
+ */
+function normalizeLocation(location: {
+  host: string;
+  pathname: string;
+}): string {
+  const path = normalizePercent(location.pathname)
+    .replace(/(^|\/)index\.html?$/i, '$1')
+    .replace(/\/+$/, '');
+  return location.host.toLowerCase() + path;
+}
+
+/**
+ * `deriveDocumentKey` is the thread key for a page: `comments-` plus the
+ * normalized host and path, with characters outside `[a-zA-Z0-9-._~]`
+ * replaced by `-` and trailing `-` trimmed, then `-` and a hash of the
+ * normalized host and path. Normalizing first lets URLs that reach one page
+ * share a thread: the host's case, a trailing `index.html`, trailing slashes
+ * and the spelling of percent-escapes do not matter. The replacement alone
+ * would map `/2024/post` and `/2024-post` to one thread; the hash keeps them
+ * apart, and keeps long paths unique when the key is cut to 120 characters.
+ * Query strings and hashes are ignored, so one page has one thread.
  */
 export function deriveDocumentKey(location: {
   host: string;
   pathname: string;
 }): string {
-  const raw = location.host + location.pathname.replace(/\/+$/, '');
+  const raw = normalizeLocation(location);
   const flat = raw.replace(/[^a-zA-Z0-9\-._~]/g, '-').replace(/-+$/, '');
   return withHash(keyPrefix, flat, hash32(raw));
 }
