@@ -736,13 +736,14 @@ export class YorkieComments extends HTMLElement {
     if (this.session !== session) return;
     const unsaved = [...this.pending.values()];
     const draft = this.bodyInput.value.trim();
-    const focused = this.list.contains(this.shadow.activeElement);
+    const active = this.shadow.activeElement;
+    const focused = this.list.contains(active) || active === this.older;
     this.close(false);
     if (unsaved.length > 0) {
       this.bodyInput.value = [...unsaved, draft].filter(Boolean).join('\n\n');
       this.updateLeft();
     }
-    // The list just emptied under a focused chip or Delete.
+    // The list just emptied under a focused chip, Delete or "Show older".
     if (focused) this.bodyInput.focus();
     this.showError(
       unsaved.length === 0
@@ -894,6 +895,13 @@ export class YorkieComments extends HTMLElement {
     const seen = new Set(shown.map((view) => view.id));
     for (const [id, row] of this.rows) {
       if (seen.has(id)) continue;
+      // Someone else deleted the row under keyboard focus: keep focus in
+      // the list, as a local delete does.
+      if (row.li.contains(this.shadow.activeElement)) {
+        const next = row.li.nextElementSibling ?? row.li.previousElementSibling;
+        const target = next?.querySelector<HTMLElement>('button:not([hidden])');
+        (target ?? this.bodyInput).focus();
+      }
       row.li.remove();
       this.rows.delete(id);
       this.expanded.delete(id);
@@ -1116,6 +1124,13 @@ export class YorkieComments extends HTMLElement {
   }
 
   private post(): void {
+    // Restored text after a refused write can run past the field's limit;
+    // posting would cut it without a word.
+    if (this.bodyInput.value.length > bodyMax) {
+      this.showError(`Shorten your comment to ${bodyMax} characters first.`);
+      this.bodyInput.focus();
+      return;
+    }
     const body = cleanBody(this.bodyInput.value);
     if (!body) {
       this.showError('Write a comment first.');
@@ -1125,7 +1140,9 @@ export class YorkieComments extends HTMLElement {
     const doc = this.session?.doc;
     if (!doc || !this.loaded) {
       if (this.phase === 'error') {
-        this.retry();
+        // Reconnect without retry's focus move: the visitor is typing.
+        this.close(false);
+        void this.connect();
         this.showError(
           'Comments weren’t connected. Reconnecting now; post again once they load.',
           true,

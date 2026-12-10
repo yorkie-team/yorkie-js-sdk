@@ -105,6 +105,28 @@ describe('<yorkie-comments> without a server', () => {
     expect(status.textContent).toBe('50 characters left.');
   });
 
+  it('leaves the error notice when an attribute changes', async () => {
+    const node = mount({ 'rpc-addr': 'http://127.0.0.1:1' });
+    const root = node.shadowRoot!;
+    const phase = () => root.querySelector('.w')!.getAttribute('data-phase');
+    for (let i = 0; i < 200 && phase() !== 'error'; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    expect(phase()).toBe('error');
+    // Out of view: the observer never fires, so only the reset clears it.
+    const real = globalThis.IntersectionObserver;
+    // `new` on a function that returns an object yields that object.
+    globalThis.IntersectionObserver = function () {
+      return { observe: () => undefined, disconnect: () => undefined };
+    } as unknown as typeof IntersectionObserver;
+    try {
+      node.setAttribute('document-key', 'another-page');
+      expect(phase()).toBe('idle');
+    } finally {
+      globalThis.IntersectionObserver = real;
+    }
+  });
+
   it('counts the body in the units its maxlength uses', async () => {
     const node = mount({});
     await flush();
