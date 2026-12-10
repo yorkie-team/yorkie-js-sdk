@@ -269,6 +269,12 @@ button:disabled {
 kbd {
   font: inherit;
 }
+/* A touch keyboard has no shortcut to name. */
+@media (hover: none) and (pointer: coarse) {
+  .keys {
+    display: none;
+  }
+}
 .left.low {
   color: inherit;
 }
@@ -383,6 +389,20 @@ kbd {
   gap: 8px;
   justify-self: end;
 }
+/* The time line; add leads the time here on rows with no reactions. */
+.line {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+/* The time's baseline is the row's, so the name and time stay aligned. */
+.line > .t {
+  align-self: baseline;
+}
+/* Takes no more height than the time; the 26px target is unchanged. */
+.line > .add {
+  margin-block: -3px;
+}
 .t {
   display: inline-flex;
   gap: 2px;
@@ -470,6 +490,15 @@ kbd {
 .add {
   padding: 3px 6px;
   color: var(--ink-soft);
+}
+/* Emoji fonts differ per OS in size and ascent; a fixed box gives every
+   chip the same height and baseline. */
+.chip .e {
+  display: inline-block;
+  width: 1.25em;
+  height: 1.25em;
+  line-height: 1.25;
+  text-align: center;
 }
 .chip:hover:not([aria-pressed='true']),
 .add:hover {
@@ -568,14 +597,15 @@ kbd {
     grid-column: 1;
     grid-row: 1;
   }
-  /* Time stays top right; Delete ends the reactions line, after the add
-     button, so the visual order matches the tab order. Rows below the name
-     are auto-placed so a hidden "Sending…" line leaves no empty track. */
+  /* The time line stays top right; Delete ends the last line, so the
+     visual order matches the tab order. Rows below the name are
+     auto-placed so a hidden "Sending…" or reactions line leaves no empty
+     track. */
   .side,
   .msg {
     display: contents;
   }
-  .t {
+  .line {
     grid-column: 2;
     grid-row: 1;
     justify-self: end;

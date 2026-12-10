@@ -15,7 +15,8 @@
  */
 import { afterEach, describe, expect, it } from 'vitest';
 import '../../src/index';
-import { isLightColor } from '../../src/element';
+import { isLightColor, isMac } from '../../src/element';
+import { styles } from '../../src/styles';
 import { bodyMax } from '../../src/thread';
 
 /**
@@ -165,6 +166,29 @@ describe('<yorkie-comments> without a server', () => {
     expect(w.classList.contains('dark')).toBe(true);
     node.setAttribute('theme', 'light');
     expect(w.classList.contains('dark')).toBe(false);
+  });
+});
+
+describe('shortcut hint', () => {
+  const nav = (platform: string, data?: string) =>
+    ({
+      platform,
+      userAgentData: data === undefined ? undefined : { platform: data },
+    }) as unknown as Navigator;
+
+  it('names ⌘ only on a Mac, not on iPhone or iPad', () => {
+    expect(isMac(nav('MacIntel'))).toBe(true);
+    expect(isMac(nav('', 'macOS'))).toBe(true);
+    expect(isMac(nav('iPhone'))).toBe(false);
+    expect(isMac(nav('iPad'))).toBe(false);
+    expect(isMac(nav('Win32', 'Windows'))).toBe(false);
+    expect(isMac(nav('Linux armv8l', 'Android'))).toBe(false);
+  });
+
+  it('hides the shortcut on coarse pointers', () => {
+    expect(styles.replace(/\s+/g, ' ')).toContain(
+      '@media (hover: none) and (pointer: coarse) { .keys { display: none; } }',
+    );
   });
 });
 

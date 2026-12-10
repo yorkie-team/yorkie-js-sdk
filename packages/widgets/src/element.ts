@@ -113,9 +113,11 @@ type Row = {
   who: HTMLSpanElement;
   body: HTMLParagraphElement;
   sending: HTMLParagraphElement;
+  rx: HTMLDivElement;
   chips: Map<ReactionEmoji, Chip>;
   add: HTMLButtonElement;
   side: HTMLDivElement;
+  line: HTMLSpanElement;
   time: HTMLTimeElement;
   face: string;
   reactions: CommentView['reactions'];
@@ -234,12 +236,14 @@ const hostThemeAttributes = [
 ];
 
 /**
- * `isMac` decides whether the shortcut hint says ⌘ or Ctrl.
+ * `isMac` decides whether the shortcut hint says ⌘ or Ctrl. iPhone and iPad
+ * are not Macs here: an on-screen keyboard has no ⌘ Enter, and the hint is
+ * hidden on coarse pointers anyway.
  */
-function isMac(): boolean {
-  const nav = navigator as Navigator & { userAgentData?: { platform: string } };
-  const platform = nav.userAgentData?.platform ?? navigator.platform ?? '';
-  return /mac|iphone|ipad/i.test(platform);
+export function isMac(nav: Navigator = navigator): boolean {
+  const data = (nav as Navigator & { userAgentData?: { platform: string } })
+    .userAgentData;
+  return /mac/i.test(data?.platform ?? nav.platform ?? '');
 }
 
 /**
@@ -1039,7 +1043,7 @@ export class YorkieComments extends HTMLElement {
     for (const emoji of reactionEmojis) {
       const button = el('button', 'chip');
       button.type = 'button';
-      const glyph = el('span', undefined, emoji);
+      const glyph = el('span', 'e', emoji);
       glyph.setAttribute('aria-hidden', 'true');
       const count = el('span');
       count.setAttribute('aria-hidden', 'true');
@@ -1066,8 +1070,10 @@ export class YorkieComments extends HTMLElement {
     msg.append(body, sending, rx);
 
     const side = el('div', 'side');
+    const line = el('span', 'line');
     const time = el('time', 't');
-    side.append(time);
+    line.append(time);
+    side.append(line);
     li.append(who, msg, side);
     return {
       id: view.id,
@@ -1075,9 +1081,11 @@ export class YorkieComments extends HTMLElement {
       who,
       body,
       sending,
+      rx,
       chips,
       add,
       side,
+      line,
       time,
       face: '',
       reactions: view.reactions,
@@ -1132,6 +1140,18 @@ export class YorkieComments extends HTMLElement {
       chip.count.textContent = count > 0 ? String(count) : '';
     }
     row.add.setAttribute('aria-expanded', String(expanded));
+    // With no reaction showing, add joins the time line instead of taking a
+    // line of its own. It leads the time, so times stay right-aligned and
+    // the tab order still follows the visual order.
+    const bare = !expanded && view.reactions.every((r) => r.count === 0);
+    const slot = bare ? row.line : row.rx;
+    if (row.add.parentElement !== slot) {
+      const focused = this.shadow.activeElement === row.add;
+      if (bare) row.line.prepend(row.add);
+      else row.rx.append(row.add);
+      if (focused) row.add.focus();
+    }
+    row.rx.hidden = bare;
 
     const mine = !!viewer && view.authorId === viewer;
     if (mine && !row.del) {

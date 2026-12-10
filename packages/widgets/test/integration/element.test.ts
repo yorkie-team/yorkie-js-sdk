@@ -292,9 +292,16 @@ describe('<yorkie-comments> on two pages', () => {
     const add = row.querySelector('.add') as HTMLButtonElement;
     const first = row.querySelector('.chip') as HTMLButtonElement;
     const status = root.querySelector('[data-status]')!;
+    const rx = row.querySelector('.rx') as HTMLElement;
+    // With no reactions, add leads the time line and the reactions line
+    // takes no room.
+    expect(add.parentElement!.className).toBe('line');
+    expect(rx.hidden).toBe(true);
 
     // Opening the picker moves focus to the first choice; Escape returns it.
     add.click();
+    expect(add.parentElement).toBe(rx);
+    expect(rx.hidden).toBe(false);
     expect(add.getAttribute('aria-expanded')).toBe('true');
     expect(add.getAttribute('aria-controls')).toBe(
       row.querySelector('.rx')!.id,
@@ -305,6 +312,7 @@ describe('<yorkie-comments> on two pages', () => {
     );
     expect(add.getAttribute('aria-expanded')).toBe('false');
     expect(root.activeElement).toBe(add);
+    expect(add.parentElement!.className).toBe('line');
 
     // Un-reacting the only reaction moves focus to add before the chip hides.
     add.click();

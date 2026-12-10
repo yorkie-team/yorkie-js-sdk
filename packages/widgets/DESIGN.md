@@ -200,7 +200,8 @@ A single column that fills its container, with container queries rather than vie
 
 - **Board strip:** full column width, wrapping flex. The readers unit sits left; "Comments" and the status word travel as one pair so the status is never alone on a line. Under 480px the strip tightens to 9px 10px padding and 12px gaps so it holds one line at a 358px container.
 - **Composer:** a three-track grid, name (150px), comment (flexible), Post (auto), 8px by 10px gaps, 16px above. Under 560px name and comment take full width and Post shares the third line with the hint.
-- **Rows:** a three-track grid, name (up to 120px), message (flexible), side (auto) for time and Delete, 16px column gap, 14px vertical padding, baseline aligned. Under 480px the time stays top right beside the name, the body spans the row, and Delete closes the reactions line so visual order matches tab order.
+- **Composer hint:** the shortcut ("⌘ Enter to post" on a Mac, "Ctrl+Enter to post" elsewhere) is hidden on touch devices (`hover: none` and `pointer: coarse`); the characters-left countdown keeps the line.
+- **Rows:** a three-track grid, name (up to 120px), message (flexible), side (auto) for the time line and Delete, 16px column gap, 14px vertical padding, baseline aligned on the name and the time. A row with no reactions showing puts the add-reaction chip on the time line, just before the time, instead of on a line of its own; times stay right-aligned and the DOM order follows the visual order. Under 480px the time line stays top right beside the name, the body spans the row, and Delete closes the last line so visual order matches tab order.
 - **Touch targets:** fields, Post and "Show older" are at least 44px tall; chips at least 26px.
 - **Footer:** "Powered by Yorkie", small, right-aligned, last.
 
@@ -240,7 +241,8 @@ One 1em by 1.54em cell per digit (2px corners) with soft-ink separators, right-a
 - **Text actions (Retry, Show older, footer link):** no chrome, soft ink, hairline underline at a 3px offset, full ink on hover.
 
 ### Chips (reactions)
-- **Style:** hairline Ink Soft pill, transparent, label type, emoji plus tabular count.
+- **Style:** hairline Ink Soft pill, transparent, label type, emoji plus tabular count. The emoji sits in a fixed 1.25em box, centered, so every chip is 26px tall with the same baseline whatever the platform's emoji font.
+- **Placement:** chips with a count and the add-reaction chip share the reactions line under the body. With nothing to show, the add-reaction chip moves to the time line, always visible, touch included.
 - **State:** hover washes 8% currentColor; pressed (your reaction) fills with Board Ink and Flap White, and with Flap White and Board Ink on dark hosts. The add-reaction chip carries an inline 16px stroke icon in soft ink and goes to full ink while its picker is open.
 
 ### Rows
