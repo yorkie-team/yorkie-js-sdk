@@ -414,15 +414,6 @@ kbd {
   text-decoration-thickness: var(--hair);
   text-underline-offset: 3px;
 }
-.retry {
-  margin-left: 6px;
-  padding: 2px 0;
-  border: 0;
-  background: none;
-  text-decoration: underline;
-  text-decoration-thickness: var(--hair);
-  text-underline-offset: 3px;
-}
 
 /* Rows */
 .rows {

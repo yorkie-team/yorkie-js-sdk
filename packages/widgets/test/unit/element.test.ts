@@ -178,6 +178,12 @@ describe('<yorkie-comments> without a server', () => {
     const again = root.querySelector('.board .again') as HTMLButtonElement;
     expect(again.hidden).toBe(false);
     expect(again.previousElementSibling!.textContent).toBe('Not connected');
+    // One "Try again" only: the notice explains and names no action.
+    const notice = root.querySelector('.notice')!;
+    expect(notice.querySelector('button')).toBeNull();
+    expect(notice.textContent).toBe(
+      'Couldn’t load comments. Check your connection.',
+    );
     again.click();
     expect(phase()).toBe('connecting');
     expect(again.hidden).toBe(true);
@@ -185,6 +191,8 @@ describe('<yorkie-comments> without a server', () => {
       await new Promise((resolve) => setTimeout(resolve, 25));
     }
     expect(phase()).toBe('error');
+    // A retry that fails again hands focus back to the board's action.
+    expect(root.activeElement).toBe(again);
     // Out of view: the observer never fires, so only the reset clears it.
     const real = globalThis.IntersectionObserver;
     // `new` on a function that returns an object yields that object.

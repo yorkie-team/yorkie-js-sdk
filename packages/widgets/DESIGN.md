@@ -238,7 +238,7 @@ The arrivals board, in two forms.
 - **Full:** Board Ink ground, Flap White figures, board-label type. Holds the live dot (the only amber on the board), "Reading now" with its flap tiles, "Comments" with its flap tiles, and the status word (Live, Connecting, Offline, Not connected, Setup needed) pushed right.
 - **Opening:** a second reader or the first comment opens the full board once, in one authored motion: the board's height grows from the quiet line and a clip opens from a 1px line through its middle, 460ms on the house ease, while the changed digit flips. Reduced motion swaps instantly. The board then stays full for that thread, so a reader leaving never moves the composer; a new `document-key` starts quiet again.
 - **Screen readers:** the counts ("1 reading now.", "0 comments.") and the status word stay in the accessible text in both forms.
-- **Error phase:** a "Try again" text action sits beside the status word (see Buttons).
+- **Error phase:** a "Try again" text action sits beside the status word (see Buttons). It is the only "Try again": the failure notice names the problem and the recovery hint without repeating the action, and a retry that fails again returns focus to it.
 
 ### Flap Tile (signature)
 - **Anatomy:** 1em by 1.45em, 2px corners, upper leaf 8% and lower leaf 4% toward white, a 1px Board Ink gap across the middle behind the figure, never a stroke through it (a line across "0" read as a slashed zero).
@@ -257,7 +257,7 @@ Right-aligned on the time line. The face reads `14:02` today, `DEC 09` earlier t
 ### Buttons
 - **Post:** Board Ink fill, Flap White label, `--yorkie-radius` corners, 44px tall, 0 18px padding. Hover lifts to the upper flap leaf over 160ms. Disabled at 55% opacity. On dark hosts with a dark board it inverts to a Flap White fill with a lifted Board Ink label, so it reads as the primary action and clears 3:1 against the ground without an edge; hover steps 10% toward the board ink. A light board keeps its own fill on dark hosts, where it already stands off the ground.
 - **Delete:** an outline control (hairline Ink Soft border, Ink Text label, `--yorkie-radius` corners, 24px tall). Hover goes to full ink. It fills with Danger only once armed by a first press.
-- **Text actions (Retry, Show older, footer link):** no chrome, Ink Text, hairline underline at a 3px offset, full ink on hover.
+- **Text actions (Show older, footer link):** no chrome, Ink Text, hairline underline at a 3px offset, full ink on hover.
 - **Board "Try again":** in the error phase the strip carries its own text action beside the status word, in board-label type and Flap White with the same hairline underline, 24px tall, its focus ring in Flap White.
 
 ### Chips (reactions)
@@ -269,7 +269,7 @@ Right-aligned on the time line. The face reads `14:02` today, `DEC 09` earlier t
 One message per row. A row the visitor just posted keeps a dashed Ink Soft rule and a "Sending…" line until it syncs, then the rule turns solid Ink Rule and the row arrives like anyone else's, once. An arriving row gets the amber mark, which holds about two seconds and fades over 1.2s: on light hosts a wash inside the row box, flush with the column edge the host aligns everything to; on dark hosts a 2px underline that fades the same way, since a rail at the left edge would cut into the name. A burst of other readers' rows landing within a second (a seed, a bulk write, a catch-up after a reconnect) marks only its newest row; the visitor's own row always gets its arrival. Delete appears on the visitor's own row only once it has synced, so it never sits beside "Sending…". Deleted rows drop out with no tombstone. Focused rows draw their ring inside (-2px offset).
 
 ### Notices
-Connecting, empty, offline and failure notices are Ink Text paragraphs with an Ink Rule bottom hairline and 18px vertical padding. The setup notice (missing API key) is boxed in a dashed Ink Soft hairline at `--yorkie-radius` corners with code in the mono stack, and links "Yorkie Dashboard" in a new tab.
+Connecting, empty, offline and failure notices are Ink Text paragraphs with an Ink Rule bottom hairline and 18px vertical padding. The failure notice ("Couldn’t load comments. Check your connection.") carries no button; the board's "Try again" is the action. The setup notice (missing API key) is boxed in a dashed Ink Soft hairline at `--yorkie-radius` corners with code in the mono stack, and links "Yorkie Dashboard" in a new tab.
 
 ### Composer note
 Until a post saves a name in this browser, one Ink Text label-type line closes the composer: "Your name is shown with your comment and saved in this browser." It describes the name field and disappears after the first named post, so returning visitors see a calmer composer.

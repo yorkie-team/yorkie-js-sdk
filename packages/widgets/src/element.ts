@@ -372,7 +372,7 @@ function failureReason(err: unknown): string {
   if (/unauthenticated|permission|api.?key|forbidden|401|403/i.test(text)) {
     return 'The API key was refused. Check api-key and the project’s allowed origins.';
   }
-  return 'Check your connection and try again.';
+  return 'Check your connection.';
 }
 
 /**
@@ -1088,10 +1088,9 @@ export class YorkieComments extends HTMLElement {
   private renderNotice(): void {
     if (this.phase === 'config') return;
     let text = '';
-    let retry = false;
+    // The action itself is the board's "Try again", beside the status word.
     if (this.phase === 'error') {
       text = `Couldn’t load comments. ${this.failure}`;
-      retry = true;
     } else if (!this.loaded) {
       text = this.phase === 'connecting' ? 'Loading comments…' : '';
     } else if (this.phase === 'offline') {
@@ -1105,14 +1104,8 @@ export class YorkieComments extends HTMLElement {
       this.restoreFocus();
       return;
     }
-    if (this.notice.firstChild?.textContent !== text || retry) {
+    if (this.notice.textContent !== text) {
       this.notice.replaceChildren(document.createTextNode(text));
-      if (retry) {
-        const button = el('button', 'retry', 'Try again');
-        button.type = 'button';
-        button.addEventListener('click', this.retry);
-        this.notice.append(button);
-      }
     }
     this.notice.hidden = false;
     this.restoreFocus();
@@ -1120,14 +1113,13 @@ export class YorkieComments extends HTMLElement {
 
   /**
    * `restoreFocus` keeps focus somewhere sensible after "Try again": on the
-   * notice while loading, on the new "Try again" if it fails again, and on
-   * the comment field once the thread loads.
+   * notice while loading, back on the board's "Try again" if it fails again,
+   * and on the comment field once the thread loads.
    */
   private restoreFocus(): void {
     if (!this.refocus) return;
-    const retry = this.notice.querySelector<HTMLButtonElement>('.retry');
-    if (!this.notice.hidden && retry) {
-      retry.focus();
+    if (!this.again.hidden) {
+      this.again.focus();
       this.refocus = false;
     } else if (!this.notice.hidden) {
       this.notice.focus();

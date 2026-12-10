@@ -293,13 +293,14 @@ describe('<yorkie-comments> on two pages', () => {
     expect(current()).not.toBe(first);
 
     // The fresh session hits it again before syncing: no second automatic
-    // reconnect, the notice offers "Try again".
+    // reconnect, the board offers "Try again" and the notice only explains.
     mismatch();
     await waitFor(() => phase() === 'error');
-    expect(root.querySelector('.notice')!.textContent).toContain(
-      'The thread changed on the server.',
+    expect(root.querySelector('.notice')!.textContent).toBe(
+      'Couldn’t load comments. The thread changed on the server.',
     );
-    (root.querySelector('.notice .retry') as HTMLButtonElement).click();
+    expect(root.querySelector('.notice button')).toBeNull();
+    (root.querySelector('.board .again') as HTMLButtonElement).click();
     await waitFor(() => phase() === 'live');
   });
 
