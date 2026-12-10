@@ -40,7 +40,7 @@ Design: [widgets.md](../../design/widgets.md)
 - [x] Visual: two-leaf flap tiles with UI-face tabular digits (open zero),
       board one line at a 358px container with COMMENTS + status paired
       below that, amber only while live
-- [x] Lazy SDK chunk: entry 14 KB gzip, SDK chunk 204 KB gzip, loaded at
+- [x] Lazy SDK chunk: entry 15 KB gzip, SDK chunk 204 KB gzip, loaded at
       idle; README pins an exact CDN version
 - [x] Type declarations with the tag-name map; widgets in
       `verify-package-exports.mjs`; CI builds widgets first
@@ -54,7 +54,7 @@ Design: [widgets.md](../../design/widgets.md)
 
 ## Decided
 
-- Bundle: keep the SDK bundled, behind a 14 KB entry that lazy-loads it
+- Bundle: keep the SDK bundled, behind a 15 KB entry that lazy-loads it
 - Long threads: newest 50 plus "Show N older comments" (50 at a time)
 - Delete stays two-step (arm, then confirm) with no modal
 

@@ -16,8 +16,10 @@ the people reading the page now.
 <yorkie-comments api-key="YOUR_PUBLIC_API_KEY"></yorkie-comments>
 ```
 
-Pin an exact version in the URL, as above. The entry file is small (about
-14 KB gzip): it defines the element and draws its frame, then loads a second
+Pin an exact version in the URL, as above, and keep the full
+`/dist/yorkie-js-widgets.js` path: jsDelivr's bare package URL serves the
+entry from the package's parent directory, where it cannot find its SDK
+chunk. The entry file is small (about 15 KB gzip): it defines the element and draws its frame, then loads a second
 file with `@yorkie-js/sdk` (about 204 KB gzip) from next to itself while the
 page is idle. A range URL such as `@0` or no version at all can serve an
 entry from one release and, after a CDN cache refresh, ask for a chunk only
@@ -49,7 +51,9 @@ one thread across URLs or to keep a thread when a page moves.
 element the same way. The package ships type declarations: `YorkieComments`,
 `defaultRpcAddr`, `deriveDocumentKey`, `isValidDocumentKey`, and an
 `HTMLElementTagNameMap` entry, so `document.querySelector('yorkie-comments')`
-is typed.
+is typed. The import defines a Custom Element, so it runs in the browser
+only: with server rendering (Astro frontmatter, a Next.js server
+component), import it from client code.
 
 ## Styling
 

@@ -42,7 +42,7 @@ script tag.
 
 ```html
 <script type="module"
-  src="https://cdn.jsdelivr.net/npm/@yorkie-js/widgets@0.7.30/dist/yorkie-js-widgets.js"></script>
+  src="https://cdn.jsdelivr.net/npm/@yorkie-js/widgets@<version>/dist/yorkie-js-widgets.js"></script>
 <yorkie-comments api-key="PUBLIC_API_KEY"></yorkie-comments>
 ```
 
@@ -176,8 +176,9 @@ host can retheme it.
 |------|------------|
 | Public key lets anyone write any thread | Project Allowed Origins plus per-document limits on the server; document the trust model. Origin can be forged off-browser, so limits matter more than origin checks |
 | Abuse floods a thread | Body and name length caps in the widget; server-side document size limit |
-| Bundle includes the whole SDK | The entry (45 KB, 14 KB gzip) renders the shell with no SDK; a hashed chunk with the SDK (829 KB, 204 KB gzip, via deep imports that skip devtools and the global) loads at idle. First build was one 876 KB file, 218 KB gzip |
+| Bundle includes the whole SDK | The entry (50 KB, 15 KB gzip) renders the shell with no SDK; a hashed chunk with the SDK (829 KB, 204 KB gzip, via deep imports that skip devtools and the global) loads at idle. First build was one 876 KB file, 218 KB gzip |
 | A CDN range URL mixes releases | The entry imports its chunk by relative, hashed name; the README tells hosts to pin an exact version |
+| jsDelivr's bare package URL serves the entry from the package's parent directory, so the chunk 404s | The README tells hosts to keep the full `/dist/yorkie-js-widgets.js` path |
 | A hostile writer stores garbage in the thread | Readers validate every entry, skip what does not parse, and re-apply the write-time caps |
 | Host CSS leaks in or widget CSS leaks out | Shadow DOM; only inherited properties (font, color) cross on purpose |
 
@@ -186,7 +187,7 @@ host can retheme it.
 | Decision | Reason |
 |----------|--------|
 | Package in this monorepo | Versions and releases with the SDK; same CDN fields as `@yorkie-js/react` |
-| SDK bundled, in a lazy chunk | Keeps the install to one tag while the first render costs about 14 KB gzip |
+| SDK bundled, in a lazy chunk | Keeps the install to one tag while the first render costs about 15 KB gzip |
 | Channel for the reader count | Purpose-built session counting, lighter than presence |
 | One root key per comment | No container is created concurrently, so two first comments both survive |
 | Reactions as `emoji → {authorId: true}` | Concurrent toggles merge without duplicates |

@@ -63,7 +63,7 @@ open-source, self-hostable server.
 - First release: anonymous visitors only. A visitor picks a display name that
   is stored in the browser; login (for example GitHub) is a later addition, and
   the data model leaves room for it.
-- No moderation backend yet. Visitors can edit or delete only their own
+- No moderation backend yet. Visitors can delete only their own
   comments, identified by a browser-local identity; this is a courtesy, not
   security, and the docs must say so.
 - Undecided: moderation and spam controls beyond server limits, comment
