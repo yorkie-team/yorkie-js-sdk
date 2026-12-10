@@ -42,7 +42,7 @@ export const styles = `
      1.3:1 on filled controls. The 2px offset keeps the ring clear of the
      near-black Post button. */
   --focus: var(--yorkie-focus, #16181b);
-  --danger: #b42318;
+  --danger: var(--yorkie-danger, #b42318);
   --danger-ink: #fff;
   --hair: 1px;
   --ease: cubic-bezier(0.16, 1, 0.3, 1);
@@ -57,7 +57,7 @@ export const styles = `
 .w.dark {
   --board-bg: color-mix(in srgb, var(--yorkie-board-bg, #16181b), #fff 9%);
   --focus: var(--yorkie-focus, #f1f0ea);
-  --danger: #ff8a7a;
+  --danger: var(--yorkie-danger, #ff8a7a);
   --danger-ink: #16181b;
 }
 @media (min-resolution: 2dppx) {
@@ -266,13 +266,17 @@ button:disabled {
   font: 600 0.94em/1 var(--ui);
   transition: background-color 160ms var(--ease);
 }
-.w.dark .post {
-  /* The lifted fill sits close to a dark ground; give the control an edge
-     that clears 3:1 against both. */
-  box-shadow: inset 0 0 0 1px #8b8d92;
-}
 .post:hover:not(:disabled) {
   background: var(--tile);
+}
+/* On a dark host the lifted board ink sits too close to the ground and
+   read as a secondary control; Post takes the flap white instead. */
+.w.dark .post {
+  background: var(--board-fg);
+  color: var(--board-bg);
+}
+.w.dark .post:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--board-fg), var(--board-bg) 10%);
 }
 .post:disabled {
   opacity: 0.55;
@@ -545,7 +549,7 @@ kbd {
 .w.dark .chip[aria-pressed='true'] {
   border-color: var(--board-fg);
   background: var(--board-fg);
-  color: var(--yorkie-board-bg, #16181b);
+  color: var(--board-bg);
 }
 .add[aria-expanded='true'] {
   color: inherit;

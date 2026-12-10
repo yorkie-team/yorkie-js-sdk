@@ -13,7 +13,6 @@ colors:
   ink-rule: "color-mix(in srgb, currentColor 18%, transparent)"
   danger: "#b42318"
   danger-dark: "#ff8a7a"
-  post-edge-dark: "#8b8d92"
 typography:
   board-label:
     fontFamily: "ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif"
@@ -106,6 +105,11 @@ components:
     height: "44px"
   button-post-hover:
     backgroundColor: "{colors.flap-leaf-upper}"
+  button-post-dark:
+    backgroundColor: "{colors.flap-white}"
+    textColor: "{colors.board-ink-lifted}"
+  button-post-dark-hover:
+    backgroundColor: "color-mix(in srgb, #f1f0ea, #16181b 10%)"
   reaction-chip:
     backgroundColor: "transparent"
     typography: "{typography.label}"
@@ -115,6 +119,9 @@ components:
   reaction-chip-pressed:
     backgroundColor: "{colors.board-ink}"
     textColor: "{colors.flap-white}"
+  reaction-chip-pressed-dark:
+    backgroundColor: "{colors.flap-white}"
+    textColor: "{colors.board-ink-lifted}"
   button-delete:
     backgroundColor: "transparent"
     textColor: "{colors.ink-soft}"
@@ -151,7 +158,7 @@ A near-black board with off-white flap figures and one amber signal, set on what
 
 ### Primary
 - **Board Ink** (`board-ink`): The strip's ground, an arriving row's time tiles, the Post button and the pressed reaction chip. Host-overridable through `--yorkie-board-bg`. In dark hosts it lifts toward white (`board-ink-lifted`) so the strip stays a visible object instead of dissolving into the page.
-- **Flap White** (`flap-white`): Figures and labels on the board and on every dark tile. Overridable through `--yorkie-board-fg`. In dark hosts it also becomes the pressed-chip fill and the focus ink.
+- **Flap White** (`flap-white`): Figures and labels on the board and on every dark tile. Overridable through `--yorkie-board-fg`. In dark hosts it also becomes the Post fill, the pressed-chip fill and the focus ink, with lifted Board Ink as the label on those fills.
 
 ### Secondary
 - **Signal Amber** (`signal-amber`): The live dot, the "Reading now" label, an arriving row's mark and text selection (40%). On light hosts the mark is a wash, 18% fading to transparent at 60% width; on dark hosts, where that wash reads as a brown smudge, it is a 2px inset rail. Overridable through `--yorkie-board-live`.
@@ -161,7 +168,7 @@ A near-black board with off-white flap figures and one amber signal, set on what
 - **Board Muted** (`board-muted`): Status text, "Reading now" label and the hollow dot ring whenever the widget is not live.
 - **Ink Soft** (`ink-soft`): Placeholders, hints, field borders, the add-reaction and Delete outlines, pending row rules, the "Powered by Yorkie" link. Resolves against the host's text color.
 - **Ink Rule** (`ink-rule`): Row and notice separators. Resolves against the host's text color.
-- **Danger** (`danger`, `danger-dark` in dark hosts): Error text and the armed Delete fill, with white or board-ink figures respectively.
+- **Danger** (`danger`, `danger-dark` in dark hosts): Error text and the armed Delete fill, with white or board-ink figures respectively. Overridable through `--yorkie-danger`, which then applies to both themes.
 
 ### Named Rules
 **The Amber Means Live Rule.** Signal amber appears only while the connection phase is live. In connecting, offline, error and setup phases the dot turns hollow, the labels go to Board Muted and the reader count dims to 60%. A stale count never sits in live colors.
@@ -207,7 +214,7 @@ A single column that fills its container, with container queries rather than vie
 
 ## Elevation & Depth
 
-Flat. There are no drop shadows. Depth comes from the board's fill against the host ground and from the flap tile's two leaves split by a 1px gap. The only `box-shadow` values are inset edges: a 1.5px ring that draws the hollow offline dot and a 1px `post-edge-dark` edge that keeps the Post button above 3:1 against a dark ground.
+Flat. There are no drop shadows. Depth comes from the board's fill against the host ground and from the flap tile's two leaves split by a 1px gap. The only `box-shadow` values are inset edges: a 1.5px ring that draws the hollow offline dot and the 2px amber rail that marks an arriving row on dark hosts.
 
 ### Named Rules
 **The Flat Board Rule.** Surfaces never float. If a control needs an edge, it gets an inset hairline, not a shadow.
@@ -236,7 +243,7 @@ One 1em by 1.54em cell per digit (2px corners) with soft-ink separators, right-a
 - **Focus:** 2px focus ring at a 1px offset; the caret uses the focus ink.
 
 ### Buttons
-- **Post:** Board Ink fill, Flap White label, 4px corners, 44px tall, 0 18px padding. Hover lifts to the upper flap leaf over 160ms. Disabled at 55% opacity. In dark hosts it gains the inset `post-edge-dark` edge.
+- **Post:** Board Ink fill, Flap White label, 4px corners, 44px tall, 0 18px padding. Hover lifts to the upper flap leaf over 160ms. Disabled at 55% opacity. On dark hosts it inverts to a Flap White fill with a lifted Board Ink label, so it reads as the primary action and clears 3:1 against the ground without an edge; hover steps 10% toward the board ink.
 - **Delete:** an outline control (hairline Ink Soft border, soft label, 4px corners, 24px tall). Hover goes to full ink. It fills with Danger only once armed by a first press.
 - **Text actions (Retry, Show older, footer link):** no chrome, soft ink, hairline underline at a 3px offset, full ink on hover.
 - **Board "Try again":** in the error phase the strip carries its own text action beside the status word, in board-label type and Flap White with the same hairline underline, 24px tall, its focus ring in Flap White.
@@ -244,7 +251,7 @@ One 1em by 1.54em cell per digit (2px corners) with soft-ink separators, right-a
 ### Chips (reactions)
 - **Style:** hairline Ink Soft pill, transparent, label type, emoji plus tabular count. The emoji sits in a fixed 1.25em box, centered, so every chip is 26px tall with the same baseline whatever the platform's emoji font.
 - **Placement:** chips with a count and the add-reaction chip share the reactions line under the body. With nothing to show, the add-reaction chip moves to the time line, always visible, touch included.
-- **State:** hover washes 8% currentColor; pressed (your reaction) fills with Board Ink and Flap White, and with Flap White and Board Ink on dark hosts. The add-reaction chip carries an inline 16px stroke icon in soft ink and goes to full ink while its picker is open.
+- **State:** hover washes 8% currentColor; pressed (your reaction) fills with Board Ink and Flap White, and with Flap White and lifted Board Ink on dark hosts. The add-reaction chip carries an inline 16px stroke icon in soft ink and goes to full ink while its picker is open.
 
 ### Rows
 One message per row. A row the visitor just posted keeps a dashed Ink Soft rule and a "Sending…" line until it syncs, then the rule turns solid Ink Rule and the row arrives like anyone else's, once. An arriving row gets the amber mark, which holds about two seconds and fades over 1.2s: on light hosts a wash that reaches 8px into the left gutter with 2px corners so it clears the name, on dark hosts a 2px rail in that gutter. Delete appears on the visitor's own row only once it has synced, so it never sits beside "Sending…". Deleted rows drop out with no tombstone. Focused rows draw their ring inside (-2px offset).
@@ -264,7 +271,8 @@ Motion is limited to the flips, the arrival mark and its settle, and 160ms color
 ## Do's and Don'ts
 
 ### Do:
-- **Do** theme the board only through `--yorkie-board-bg`, `--yorkie-board-fg`, `--yorkie-board-live`, `--yorkie-focus`, `--yorkie-ui-font` and `--yorkie-mono-font`, or the `theme` attribute.
+- **Do** theme the widget only through `--yorkie-board-bg`, `--yorkie-board-fg`, `--yorkie-board-live`, `--yorkie-focus`, `--yorkie-danger`, `--yorkie-ui-font` and `--yorkie-mono-font`, or the `theme` attribute.
+- **Do** derive every dark-host value from those tokens (the lifted board ink, flap white); never a raw hex or the unlifted `--yorkie-board-bg`.
 - **Do** derive every color below the board from `currentColor` in the three inks: full, soft (66%) and rule (18%).
 - **Do** draw rules as one device pixel (`--hair`: 1px, 0.5px at 2dppx).
 - **Do** keep a pending row dashed until it syncs, then solid.

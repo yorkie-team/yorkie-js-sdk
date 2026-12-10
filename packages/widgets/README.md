@@ -70,10 +70,11 @@ counter strip at the top owns its colors, which you can change from the host:
 
 ```css
 yorkie-comments {
-  --yorkie-board-bg: #16181b; /* strip and time tiles */
-  --yorkie-board-fg: #f1f0ea; /* digits and labels */
+  --yorkie-board-bg: #16181b; /* strip, Post, arriving time tiles */
+  --yorkie-board-fg: #f1f0ea; /* digits and labels; Post on dark hosts */
   --yorkie-board-live: #f2b01e; /* live dot and arrivals */
   --yorkie-focus: #16181b; /* focus ring, both themes; #f1f0ea on dark */
+  --yorkie-danger: #b42318; /* errors, armed Delete; #ff8a7a on dark */
   --yorkie-ui-font: system-ui, sans-serif; /* labels, buttons, digit tiles */
   --yorkie-mono-font: ui-monospace, monospace; /* code in the setup message */
 }
