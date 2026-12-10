@@ -13,15 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import {
-  Channel,
-  Client,
-  Document,
-  DocEventType,
-  DocSyncStatus,
-  StreamConnectionStatus,
-} from '@yorkie-js/sdk';
-import pkg from '../package.json';
+import type { Channel, Client, Document } from '@yorkie-js/sdk';
 import { styles } from './styles';
 import { IdentityStore, identityStorageKey, nameMax, newId } from './identity';
 import { channelKeyFor, deriveDocumentKey, isValidDocumentKey } from './key';
@@ -54,6 +46,35 @@ const pageSize = 50;
 
 // One identity per browser, shared by every widget on the page.
 const identities = new IdentityStore();
+
+type Sdk = typeof import('./sdk');
+let sdkLoad: Promise<Sdk> | undefined;
+
+/**
+ * `loadSdk` fetches the SDK chunk once per page. The entry file renders the
+ * shell without it; a failed load is forgotten so "Try again" refetches.
+ */
+export function loadSdk(): Promise<Sdk> {
+  if (!sdkLoad) {
+    sdkLoad = import('./sdk').catch((err) => {
+      sdkLoad = undefined;
+      throw err;
+    });
+  }
+  return sdkLoad;
+}
+
+/**
+ * `whenIdle` runs `task` once the browser is idle, or soon where it cannot
+ * tell.
+ */
+function whenIdle(task: () => void): void {
+  if (typeof requestIdleCallback === 'function') {
+    requestIdleCallback(task, { timeout: 3000 });
+  } else {
+    setTimeout(task, 200);
+  }
+}
 
 type Phase = 'idle' | 'connecting' | 'live' | 'offline' | 'error' | 'config';
 
@@ -257,6 +278,7 @@ export class YorkieComments extends HTMLElement {
   private observer?: IntersectionObserver;
   private media?: MediaQueryList;
   private phase: Phase = 'idle';
+  private connectRun = 0;
   private loaded = false;
   private failure = '';
   private rows = new Map<string, Row>();
@@ -343,6 +365,13 @@ export class YorkieComments extends HTMLElement {
     window.addEventListener('storage', this.onStorage);
     this.nameInput.value = identities.load()?.name ?? '';
     if (!this.session && this.phase !== 'config') this.observe();
+    // Fetch the SDK chunk while the page is idle, so connecting on scroll
+    // does not wait for a second round trip. Nothing connects yet.
+    whenIdle(() => {
+      if (this.isConnected && this.phase !== 'config') {
+        loadSdk().catch(() => undefined);
+      }
+    });
   }
 
   /**
@@ -446,7 +475,7 @@ export class YorkieComments extends HTMLElement {
   }
 
   private async connect(): Promise<void> {
-    if (this.session) return;
+    if (this.session || this.phase === 'connecting') return;
     const apiKey = this.attr('api-key');
     const rpcAddr = this.attr('rpc-addr');
     if (!apiKey && !rpcAddr) {
@@ -472,11 +501,27 @@ export class YorkieComments extends HTMLElement {
       return;
     }
 
+    const run = ++this.connectRun;
+    this.failure = '';
+    this.setPhase('connecting');
+    let sdk: Sdk;
+    try {
+      sdk = await loadSdk();
+    } catch (err) {
+      if (run !== this.connectRun) return;
+      console.warn('[yorkie-comments]', err);
+      this.failure = 'The widget’s code didn’t load. Check your connection.';
+      this.setPhase('error');
+      return;
+    }
+    // Closed or retried while the chunk loaded.
+    if (run !== this.connectRun || this.session) return;
+
     const session: Session = {
-      client: new Client({
+      client: new sdk.Client({
         rpcAddr: rpcAddr ?? defaultRpcAddr,
         apiKey,
-        userAgent: `${pkg.name}/${pkg.version}`,
+        userAgent: sdk.userAgent,
       }),
       unsubs: [],
       connecting: true,
@@ -486,21 +531,19 @@ export class YorkieComments extends HTMLElement {
     };
     this.session = session;
     this.loaded = false;
-    this.failure = '';
-    this.setPhase('connecting');
 
     try {
       await session.client.activate();
       if (session.closed) return;
 
-      const doc = new Document<CommentsRoot>(documentKey);
+      const doc = new sdk.Document<CommentsRoot>(documentKey);
       session.doc = doc;
       session.unsubs.push(
         doc.subscribe((event) => {
           if (
-            event.type === DocEventType.RemoteChange ||
-            event.type === DocEventType.LocalChange ||
-            event.type === DocEventType.Snapshot
+            event.type === sdk.DocEventType.RemoteChange ||
+            event.type === sdk.DocEventType.LocalChange ||
+            event.type === sdk.DocEventType.Snapshot
           ) {
             this.scheduleRender();
           }
@@ -508,13 +551,13 @@ export class YorkieComments extends HTMLElement {
         doc.subscribe('connection', (event) => {
           if (!this.loaded) return;
           this.setPhase(
-            event.value === StreamConnectionStatus.Connected
+            event.value === sdk.StreamConnectionStatus.Connected
               ? 'live'
               : 'offline',
           );
         }),
         doc.subscribe('sync', (event) => {
-          if (event.value === DocSyncStatus.Synced) this.settlePending();
+          if (event.value === sdk.DocSyncStatus.Synced) this.settlePending();
         }),
         doc.subscribe('write-rejected', () => {
           this.showError(
@@ -528,7 +571,7 @@ export class YorkieComments extends HTMLElement {
       this.setPhase(navigator.onLine === false ? 'offline' : 'live');
       this.render(true);
 
-      const channel = new Channel(channelKeyFor(documentKey));
+      const channel = new sdk.Channel(channelKeyFor(documentKey));
       session.channel = channel;
       session.unsubs.push(
         channel.subscribe('presence', (event) =>
@@ -551,8 +594,12 @@ export class YorkieComments extends HTMLElement {
   }
 
   private close(keepalive: boolean): void {
+    this.connectRun++;
     const session = this.session;
-    if (!session) return;
+    if (!session) {
+      if (this.phase === 'connecting') this.setPhase('idle');
+      return;
+    }
     this.session = undefined;
     session.closed = true;
     session.keepalive = keepalive;

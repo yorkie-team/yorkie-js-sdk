@@ -21,8 +21,9 @@ script tag.
   no build step and no backend.
 - First widget `<yorkie-comments>`: a flat live comment thread with reactions
   and a "reading now" count.
-- One self-contained ES module on unpkg and jsDelivr (SDK bundled) so the
-  install is one `<script type="module">` tag plus one element.
+- A small ES module entry on unpkg and jsDelivr, with the SDK bundled in a
+  chunk it loads itself, so the install is one `<script type="module">` tag
+  plus one element.
 - Connect only when the widget scrolls near the viewport; release the
   connection when the element leaves the DOM.
 - Inherit the host page's font and colors; adapt to light and dark.
@@ -41,7 +42,7 @@ script tag.
 
 ```html
 <script type="module"
-  src="https://cdn.jsdelivr.net/npm/@yorkie-js/widgets/dist/yorkie-js-widgets.js"></script>
+  src="https://cdn.jsdelivr.net/npm/@yorkie-js/widgets@0.7.30/dist/yorkie-js-widgets.js"></script>
 <yorkie-comments api-key="PUBLIC_API_KEY"></yorkie-comments>
 ```
 
@@ -136,9 +137,11 @@ earlier tab's comments stop showing Delete there. That is accepted.
 ### Element lifecycle
 
 1. `connectedCallback`: render the shell from attributes, start an
-   `IntersectionObserver` (rootMargin 200px).
-2. On first intersection: activate a client, attach the document
-   (realtime sync) and the channel, render, subscribe.
+   `IntersectionObserver` (rootMargin 200px), and when the browser is idle
+   start loading the SDK chunk (`import('./sdk')`), so the scroll-time
+   connect does not wait for a second round trip.
+2. On first intersection: await the chunk, activate a client, attach the
+   document (realtime sync) and the channel, render, subscribe.
 3. Remote changes re-render the list; local posts render at once as pending
    (dashed rule) and turn synced once the change is pushed.
 4. `disconnectedCallback`: detach, deactivate, disconnect observers. A move
@@ -162,7 +165,8 @@ host can retheme it.
 |------|------------|
 | Public key lets anyone write any thread | Project Allowed Origins plus per-document limits on the server; document the trust model. Origin can be forged off-browser, so limits matter more than origin checks |
 | Abuse floods a thread | Body and name length caps in the widget; server-side document size limit |
-| Bundle includes the whole SDK | Measure gzip size in CI output; lazy connect keeps runtime cost low. First build: 876 KB, 218 KB gzip |
+| Bundle includes the whole SDK | The entry (45 KB, 14 KB gzip) renders the shell with no SDK; a hashed chunk with the SDK (829 KB, 204 KB gzip, via deep imports that skip devtools and the global) loads at idle. First build was one 876 KB file, 218 KB gzip |
+| A CDN range URL mixes releases | The entry imports its chunk by relative, hashed name; the README tells hosts to pin an exact version |
 | A hostile writer stores garbage in the thread | Readers validate every entry, skip what does not parse, and re-apply the write-time caps |
 | Host CSS leaks in or widget CSS leaks out | Shadow DOM; only inherited properties (font, color) cross on purpose |
 
@@ -171,7 +175,7 @@ host can retheme it.
 | Decision | Reason |
 |----------|--------|
 | Package in this monorepo | Versions and releases with the SDK; same CDN fields as `@yorkie-js/react` |
-| SDK bundled into the CDN file | Keeps the install to one tag |
+| SDK bundled, in a lazy chunk | Keeps the install to one tag while the first render costs about 14 KB gzip |
 | Channel for the reader count | Purpose-built session counting, lighter than presence |
 | One root key per comment | No container is created concurrently, so two first comments both survive |
 | Reactions as `emoji → {authorId: true}` | Concurrent toggles merge without duplicates |

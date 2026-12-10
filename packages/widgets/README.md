@@ -10,15 +10,21 @@ the people reading the page now.
 ```html
 <script
   type="module"
-  src="https://cdn.jsdelivr.net/npm/@yorkie-js/widgets/dist/yorkie-js-widgets.js"
+  src="https://cdn.jsdelivr.net/npm/@yorkie-js/widgets@0.7.30/dist/yorkie-js-widgets.js"
 ></script>
 
 <yorkie-comments api-key="YOUR_PUBLIC_API_KEY"></yorkie-comments>
 ```
 
-The file is one ES module with `@yorkie-js/sdk` bundled in. unpkg serves the
-same file at `https://unpkg.com/@yorkie-js/widgets`. Get a public API key from
-your project in the [Yorkie Dashboard](https://yorkie.dev/dashboard).
+Pin an exact version in the URL, as above. The entry file is small (about
+14 KB gzip): it defines the element and draws its frame, then loads a second
+file with `@yorkie-js/sdk` (about 204 KB gzip) from next to itself while the
+page is idle. A range URL such as `@0` or no version at all can serve an
+entry from one release and, after a CDN cache refresh, ask for a chunk only
+an older or newer release has. unpkg serves the same files at
+`https://unpkg.com/@yorkie-js/widgets@0.7.30/dist/yorkie-js-widgets.js`. Get a
+public API key from your project in the
+[Yorkie Dashboard](https://yorkie.dev/dashboard).
 
 The widget connects when it scrolls within 200px of the viewport, and releases
 the connection when the element leaves the page.
@@ -84,7 +90,7 @@ There is no moderation yet.
 ```sh
 docker compose -f docker/docker-compose.yml up --build -d  # local server
 pnpm widgets dev          # dev page at http://localhost:5173 (?key=, ?theme=)
-pnpm widgets build        # dist/yorkie-js-widgets.js
+pnpm widgets build        # dist/yorkie-js-widgets.js and its SDK chunk
 pnpm widgets test:unit    # no server needed
 pnpm widgets test         # unit and integration, against the server
 ```

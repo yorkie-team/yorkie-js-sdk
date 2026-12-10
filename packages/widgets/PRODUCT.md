@@ -9,11 +9,12 @@ web
 ## Stack
 
 Dependency-free Web Components: standard Custom Elements with Shadow DOM,
-using only `@yorkie-js/sdk`, built by Vite into one self-contained file that a
-static page loads with a single `<script>` tag. The package lives at
+using only `@yorkie-js/sdk`, built by Vite into a small entry file (the
+element and its shell) plus a hashed SDK chunk the entry loads on demand, so
+a static page still loads it with a single `<script>` tag. The package lives at
 `packages/widgets` (`@yorkie-js/widgets`) and ships through unpkg and jsDelivr
-like `@yorkie-js/react`. Unlike the react package, the CDN bundle includes the
-SDK so the install stays one tag.
+like `@yorkie-js/react`. Unlike the react package, the SDK is bundled in, so
+the install stays one tag.
 
 ## Users
 

@@ -5,9 +5,11 @@ import { fileURLToPath } from 'url';
 const root = path.dirname(fileURLToPath(import.meta.url));
 
 /**
- * One self-contained ES module for `<script type="module">`. Unlike
- * `@yorkie-js/react`, the SDK is bundled in, so the install stays one tag.
- * `index.html` is the dev page; `vite build` in library mode ignores it.
+ * A small ES entry for `<script type="module">` that defines the element and
+ * renders its shell, plus one hashed chunk with the SDK that the entry
+ * imports on demand. Unlike `@yorkie-js/react`, the SDK is bundled in, so the
+ * install stays one tag. `index.html` is the dev page; `vite build` in library
+ * mode ignores it.
  */
 export default defineConfig({
   root,
@@ -18,7 +20,7 @@ export default defineConfig({
       fileName: () => 'yorkie-js-widgets.js',
     },
     rollupOptions: {
-      output: { inlineDynamicImports: true },
+      output: { chunkFileNames: '[name]-[hash].js' },
     },
     target: 'es2020',
     outDir: 'dist',
