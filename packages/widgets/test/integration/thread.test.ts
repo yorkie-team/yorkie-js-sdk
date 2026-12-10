@@ -104,4 +104,50 @@ describe('comments thread across two clients', () => {
       await c2.deactivate();
     }
   });
+
+  it('keeps both first comments posted at once on a new thread', async ({
+    task,
+  }) => {
+    const key = `comments-${task.id}-${Date.now()}`.replace(/[^\w.-]/g, '-');
+    const c1 = new Client({ rpcAddr });
+    const c2 = new Client({ rpcAddr });
+    await c1.activate();
+    await c2.activate();
+    const d1 = new Document<CommentsRoot>(key);
+    const d2 = new Document<CommentsRoot>(key);
+    try {
+      const opts = { syncMode: SyncMode.Manual };
+      await c1.attach(d1, opts);
+      await c2.attach(d2, opts);
+
+      // Neither client has seen the other's write when it posts.
+      d1.update((root) =>
+        addComment(root, {
+          id: 'first-a',
+          author: { id: 'ana', name: 'ana' },
+          body: 'First!',
+          createdAt: 1765375320000,
+        }),
+      );
+      d2.update((root) =>
+        addComment(root, {
+          id: 'first-b',
+          author: { id: 'jkim', name: 'jkim' },
+          body: 'Also first.',
+          createdAt: 1765375320000,
+        }),
+      );
+      await c1.sync();
+      await c2.sync();
+      await c1.sync();
+
+      const ids = (doc: Document<CommentsRoot>) =>
+        readComments(doc.getRoot()).map((v) => v.id);
+      expect(ids(d1)).toEqual(['first-b', 'first-a']);
+      expect(ids(d2)).toEqual(['first-b', 'first-a']);
+    } finally {
+      await c1.deactivate();
+      await c2.deactivate();
+    }
+  });
 });

@@ -13,11 +13,28 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import type { JSONArray, JSONObject } from '@yorkie-js/sdk';
+import type { JSONObject } from '@yorkie-js/sdk';
+import { cleanName } from './identity';
 
 export const bodyMax = 2000;
 export const reactionEmojis = ['👍', '🎉', '❤️', '👀'] as const;
 export type ReactionEmoji = (typeof reactionEmojis)[number];
+
+/**
+ * `commentPrefix` starts every comment key on the document root. Each comment
+ * lives under its own key, so no shared container is ever created: two first
+ * comments on a new thread write different keys and both survive.
+ */
+export const commentPrefix = 'c_';
+
+/**
+ * `maxTime` is the largest epoch-ms magnitude a `Date` accepts. A stored
+ * time beyond it reads as unknown instead of breaking `toISOString`.
+ */
+export const maxTime = 8.64e15;
+
+// Comment ids become object keys, which must not contain `.`.
+const idPattern = /^[A-Za-z0-9_-]{1,64}$/;
 
 /**
  * `CommentData` is one comment as stored in the thread document. `createdAt`
@@ -33,12 +50,14 @@ export type CommentData = {
 };
 
 /**
- * `CommentsRoot` is the root of a thread document.
+ * `CommentsRoot` is the root of a thread document: one entry per comment,
+ * keyed `c_<id>`.
  */
-export type CommentsRoot = { comments: JSONArray<CommentData> };
+export type CommentsRoot = { [key: `c_${string}`]: CommentData };
 
 /**
  * `CommentView` is a comment as the list renders it for one viewer.
+ * `createdAt` is NaN when the stored time is missing or out of range.
  */
 export type CommentView = {
   id: string;
@@ -84,8 +103,29 @@ export function emptyReactions(): Record<string, Record<string, true>> {
 }
 
 /**
- * `addComment` appends a comment; the list shows newest first. The first
- * comment creates the array, so a visitor who only reads never writes.
+ * `keyOf` is the root key of a comment.
+ */
+function keyOf(commentId: string): `c_${string}` {
+  return `${commentPrefix}${commentId}`;
+}
+
+/**
+ * `entryOf` returns the stored comment for `commentId`, or undefined when
+ * the id is not a valid key or the entry is not an object.
+ */
+function entryOf(
+  root: CommentsRoot,
+  commentId: string,
+): JSONObject<CommentData> | undefined {
+  if (typeof commentId !== 'string' || !idPattern.test(commentId)) return;
+  const entry = (root as Record<string, unknown>)[keyOf(commentId)];
+  return isRecord(entry) ? (entry as JSONObject<CommentData>) : undefined;
+}
+
+/**
+ * `addComment` stores a comment under its own key on the root. It reports
+ * whether the comment was written; an invalid id or an id already in use
+ * writes nothing.
  */
 export function addComment(
   root: CommentsRoot,
@@ -95,17 +135,26 @@ export function addComment(
     body: string;
     createdAt: number;
   },
-): void {
-  if (!root.comments) {
-    (root as { comments: Array<CommentData> }).comments = [];
-  }
-  root.comments.push({
+): boolean {
+  if (!idPattern.test(comment.id)) return false;
+  const key = keyOf(comment.id);
+  if ((root as Record<string, unknown>)[key] !== undefined) return false;
+  const body = cleanBody(comment.body);
+  if (!body || typeof comment.author?.id !== 'string') return false;
+  const createdAt = Number.isFinite(comment.createdAt)
+    ? Math.floor(comment.createdAt)
+    : Date.now();
+  root[key] = {
     id: comment.id,
-    author: { id: comment.author.id, name: comment.author.name },
-    body: comment.body,
-    createdAt: BigInt(Math.floor(comment.createdAt)),
+    author: {
+      id: comment.author.id,
+      name: cleanName(String(comment.author.name ?? '')),
+    },
+    body,
+    createdAt: BigInt(createdAt),
     reactions: emptyReactions(),
-  });
+  };
+  return true;
 }
 
 /**
@@ -117,19 +166,17 @@ export function removeComment(
   commentId: string,
   authorId: string,
 ): boolean {
-  if (!root.comments) return false;
-  for (let i = 0; i < root.comments.length; i++) {
-    const comment = root.comments[i];
-    if (comment?.id === commentId && comment.author?.id === authorId) {
-      root.comments.splice(i, 1);
-      return true;
-    }
-  }
-  return false;
+  const entry = entryOf(root, commentId);
+  if (!entry) return false;
+  const author = isRecord(entry.author) ? entry.author : undefined;
+  if (author?.id !== authorId) return false;
+  delete (root as Record<string, unknown>)[keyOf(commentId)];
+  return true;
 }
 
 /**
- * `toggleReaction` adds or removes `authorId`'s `emoji` on a comment.
+ * `toggleReaction` adds or removes `authorId`'s `emoji` on a comment. It
+ * ignores unknown emoji and missing or malformed comments.
  */
 export function toggleReaction(
   root: CommentsRoot,
@@ -137,7 +184,9 @@ export function toggleReaction(
   emoji: ReactionEmoji,
   authorId: string,
 ): void {
-  const comment = root.comments?.find((c) => c?.id === commentId);
+  if (!reactionEmojis.includes(emoji) || typeof authorId !== 'string') return;
+  if (!authorId || authorId.includes('.')) return;
+  const comment = entryOf(root, commentId);
   if (!comment) return;
   if (!isRecord(comment.reactions)) {
     comment.reactions = emptyReactions();
@@ -157,54 +206,99 @@ export function toggleReaction(
 }
 
 /**
- * `readComments` turns the root into views, newest first. Malformed entries
- * (written by another client version or by hand) are skipped.
+ * `readComments` turns the root into views, newest first (by `createdAt`,
+ * then id). It never throws: any entry that is not a well-formed comment
+ * (written by another client version, by hand, or by a hostile script) is
+ * skipped, and names and bodies get the same caps as when they are written.
  */
 export function readComments(
-  root: Partial<CommentsRoot> | undefined,
+  root: unknown,
   viewerId?: string,
 ): Array<CommentView> {
   const views: Array<CommentView> = [];
-  const list = root?.comments;
-  if (!list) return views;
-  for (const comment of list as Iterable<CommentData>) {
-    if (!isRecord(comment) || typeof comment.id !== 'string') continue;
-    if (typeof comment.body !== 'string') continue;
-    const author = isRecord(comment.author) ? comment.author : undefined;
-    const reactions = isRecord(comment.reactions) ? comment.reactions : {};
-    views.push({
-      id: comment.id,
-      authorId: typeof author?.id === 'string' ? author.id : '',
-      authorName:
-        typeof author?.name === 'string' && author.name ? author.name : '',
-      body: comment.body,
-      createdAt: toMillis(comment.createdAt),
-      reactions: reactionEmojis.map((emoji) => {
-        const people = isRecord(reactions[emoji]) ? reactions[emoji] : {};
-        const ids = Object.keys(people);
-        return {
-          emoji,
-          count: ids.length,
-          mine: !!viewerId && ids.includes(viewerId),
-        };
-      }),
-    });
+  let keys: Array<string>;
+  try {
+    keys = isRecord(root) ? Object.keys(root) : [];
+  } catch {
+    return views;
   }
-  return views.reverse();
+  const seen = new Set<string>();
+  for (const key of keys) {
+    try {
+      if (!key.startsWith(commentPrefix)) continue;
+      const view = toView(
+        key.slice(commentPrefix.length),
+        (root as Record<string, unknown>)[key],
+        viewerId,
+      );
+      if (!view || seen.has(view.id)) continue;
+      seen.add(view.id);
+      views.push(view);
+    } catch {
+      // A proxy that throws on read is as good as malformed.
+    }
+  }
+  const order = (t: number) => (Number.isNaN(t) ? -Infinity : t);
+  return views.sort((a, b) => {
+    const dt = order(b.createdAt) - order(a.createdAt);
+    if (dt) return dt;
+    return a.id < b.id ? 1 : a.id > b.id ? -1 : 0;
+  });
 }
 
 /**
- * `toMillis` reads a stored time (a Long comes back as a bigint).
+ * `toView` validates one stored comment and turns it into a view.
  */
-function toMillis(value: unknown): number {
-  if (typeof value === 'bigint') return Number(value);
-  if (typeof value === 'number' && Number.isFinite(value)) return value;
-  return 0;
+function toView(
+  id: string,
+  comment: unknown,
+  viewerId: string | undefined,
+): CommentView | undefined {
+  if (!idPattern.test(id) || !isRecord(comment) || comment.id !== id) return;
+  const author = comment.author;
+  if (!isRecord(author)) return;
+  if (typeof author.id !== 'string' || typeof author.name !== 'string') return;
+  if (typeof comment.body !== 'string') return;
+  const at = comment.createdAt;
+  if (typeof at !== 'number' && typeof at !== 'bigint') return;
+  const body = cleanBody(comment.body);
+  if (!body) return;
+  const reactions = isRecord(comment.reactions) ? comment.reactions : {};
+  return {
+    id,
+    authorId: author.id,
+    authorName: cleanName(author.name),
+    body,
+    createdAt: toMillis(at),
+    reactions: reactionEmojis.map((emoji) => {
+      const people = isRecord(reactions[emoji]) ? reactions[emoji] : {};
+      const ids = Object.keys(people);
+      return {
+        emoji,
+        count: ids.length,
+        mine: !!viewerId && ids.includes(viewerId),
+      };
+    }),
+  };
+}
+
+/**
+ * `toMillis` reads a stored time (a Long comes back as a bigint). A time a
+ * `Date` cannot hold reads as NaN, which the list shows as unknown.
+ */
+export function toMillis(value: unknown): number {
+  const n =
+    typeof value === 'bigint'
+      ? Number(value)
+      : typeof value === 'number'
+        ? value
+        : NaN;
+  return Number.isFinite(n) && Math.abs(n) <= maxTime ? n : NaN;
 }
 
 /**
  * `isRecord` reports whether a value is an object (or a Yorkie proxy of one).
  */
 function isRecord(value: unknown): value is Record<string, any> {
-  return typeof value === 'object' && value !== null;
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }

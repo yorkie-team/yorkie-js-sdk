@@ -619,6 +619,9 @@ export class YorkieComments extends HTMLElement {
       this.pending.delete(id);
       this.expanded.delete(id);
     }
+    for (const id of this.localIds) {
+      if (!seen.has(id)) this.localIds.delete(id);
+    }
     this.setCount('comments', views.length);
     this.renderNotice();
     if (arrived.length) this.announce(arrived);
@@ -668,7 +671,9 @@ export class YorkieComments extends HTMLElement {
   }
 
   private updateRow(row: Row, view: CommentView, viewer?: string): void {
-    row.who.textContent = displayName(view.authorName);
+    const name = displayName(view.authorName);
+    if (row.who.textContent !== name) row.who.textContent = name;
+    if (row.body.textContent !== view.body) row.body.textContent = view.body;
 
     const pending = this.pending.has(view.id);
     row.li.classList.toggle('pending', pending);

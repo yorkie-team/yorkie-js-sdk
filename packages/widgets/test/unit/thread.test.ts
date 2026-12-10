@@ -104,16 +104,150 @@ describe('thread model', () => {
     expect(readComments(doc.getRoot()).map((v) => v.id)).toEqual(['c2']);
   });
 
-  it('skips malformed entries', () => {
+  it('stores each comment under its own root key', () => {
+    const doc = thread();
+    post(doc, 'c1', 'ana');
+    expect(Object.keys(doc.getRoot())).toEqual(['c_c1']);
+    let added = true;
+    doc.update((root) => {
+      added = addComment(root, {
+        id: 'c1',
+        author: { id: 'jkim', name: 'jkim' },
+        body: 'reuses an id',
+        createdAt: 1,
+      });
+    });
+    expect(added).toBe(false);
+    doc.update((root) => {
+      added = addComment(root, {
+        id: 'a.b',
+        author: { id: 'jkim', name: 'jkim' },
+        body: 'dot in the id',
+        createdAt: 1,
+      });
+    });
+    expect(added).toBe(false);
+    expect(readComments(doc.getRoot()).map((v) => v.body)).toEqual([
+      'body of c1',
+    ]);
+  });
+
+  it('orders by time, then by id', () => {
+    const at = (id: string, createdAt: number) => ({
+      id,
+      author: { id: 'a', name: 'a' },
+      body: id,
+      createdAt,
+      reactions: {},
+    });
     const views = readComments({
-      comments: [
-        { id: 'ok', body: 'fine', author: { id: 'a', name: '' } },
-        { body: 'no id' },
-        null,
-        { id: 'no-body' },
-      ],
-    } as any);
+      c_b: at('b', 5),
+      c_a: at('a', 5),
+      c_c: at('c', 9),
+      c_d: at('d', -1e17),
+    });
+    expect(views.map((v) => v.id)).toEqual(['c', 'b', 'a', 'd']);
+    expect(views[3].createdAt).toBeNaN();
+  });
+
+  it('skips malformed and hostile entries without throwing', () => {
+    const good = {
+      id: 'ok',
+      author: { id: 'a', name: 'ana' },
+      body: 'fine',
+      createdAt: 1,
+      reactions: { '👍': { x: true }, '🎉': 'junk', '❤️': null },
+    };
+    const throwing = new Proxy(
+      {},
+      {
+        get() {
+          throw new Error('boom');
+        },
+        ownKeys: () => ['id'],
+        getOwnPropertyDescriptor: () => ({
+          enumerable: true,
+          configurable: true,
+        }),
+      },
+    );
+    const root = {
+      c_ok: good,
+      comments: [good],
+      c_null: null,
+      c_str: 'text',
+      c_arr: [1, 2],
+      c_noid: { ...good, id: undefined },
+      c_mismatch: { ...good, id: 'other' },
+      c_noauthor: { ...good, id: 'noauthor', author: 'ana' },
+      c_noname: { ...good, id: 'noname', author: { id: 'a' } },
+      c_numid: { ...good, id: 'numid', author: { id: 7, name: 'x' } },
+      c_nobody: { ...good, id: 'nobody', body: 42 },
+      c_blank: { ...good, id: 'blank', body: ' \u200b\n ' },
+      c_notime: { ...good, id: 'notime', createdAt: '2026-12-10' },
+      'c_a.b': { ...good, id: 'a.b' },
+      c_throws: throwing,
+    };
+    let views: ReturnType<typeof readComments> = [];
+    expect(() => {
+      views = readComments(root);
+    }).not.toThrow();
     expect(views.map((v) => v.id)).toEqual(['ok']);
-    expect(views[0].createdAt).toBe(0);
+    expect(views[0].reactions.map((r) => r.count)).toEqual([1, 0, 0, 0]);
+    for (const junk of [undefined, null, 'x', 1, [], { comments: 'x' }]) {
+      expect(readComments(junk)).toEqual([]);
+    }
+  });
+
+  it('caps names and bodies when reading, not only when writing', () => {
+    const [view] = readComments({
+      c_x: {
+        id: 'x',
+        author: { id: 'a', name: '\u202eevil' + 'n'.repeat(100) },
+        body: 'b\u2066'.repeat(3000),
+        createdAt: 10n,
+        reactions: {},
+      },
+    });
+    expect(view.authorName.startsWith('evil')).toBe(true);
+    expect([...view.authorName].length).toBe(40);
+    expect([...view.body].length).toBe(bodyMax);
+    expect(view.body.includes('\u2066')).toBe(false);
+    expect(view.createdAt).toBe(10);
+  });
+
+  it('reads out-of-range times as unknown', () => {
+    const at = (createdAt: unknown) =>
+      readComments({
+        c_x: {
+          id: 'x',
+          author: { id: 'a', name: 'a' },
+          body: 'b',
+          createdAt,
+          reactions: {},
+        },
+      })[0].createdAt;
+    expect(at(-1e17)).toBeNaN();
+    expect(at(-(10n ** 17n))).toBeNaN();
+    expect(at(10n ** 400n)).toBeNaN();
+    expect(at(Infinity)).toBeNaN();
+    expect(at(8.64e15)).toBe(8.64e15);
+  });
+
+  it('ignores mutations on missing or malformed comments', () => {
+    const doc = thread();
+    post(doc, 'c1', 'ana');
+    expect(() =>
+      doc.update((root) => {
+        toggleReaction(root, 'nope', '👍', 'ana');
+        toggleReaction(root, 'a.b', '👍', 'ana');
+        toggleReaction(root, 'c1', '🙃' as any, 'ana');
+        toggleReaction(root, 'c1', '👍', 'x.y');
+        removeComment(root, 'nope', 'ana');
+        removeComment(root, '', 'ana');
+      }),
+    ).not.toThrow();
+    const [view] = readComments(doc.getRoot());
+    expect(view.reactions.map((r) => r.count)).toEqual([0, 0, 0, 0]);
   });
 });

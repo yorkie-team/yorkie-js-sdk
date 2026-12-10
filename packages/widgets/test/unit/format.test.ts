@@ -50,6 +50,13 @@ describe('timeFace', () => {
     );
   });
 
+  it('gives unknown and out-of-range times an empty face', () => {
+    for (const ms of [NaN, Infinity, -1e17, 8.64e15 + 1]) {
+      expect(timeFace(ms, now)).toEqual({ tiles: [], iso: '', label: '' });
+    }
+    expect(timeFace(-8.64e15, now).tiles.join('')).toMatch(/^-?\d+$/);
+  });
+
   it('reads a future time as now', () => {
     expect(timeFace(now + 3_600_000, now).tiles.join('')).toBe('15:30');
   });

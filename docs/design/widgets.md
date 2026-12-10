@@ -62,30 +62,42 @@ unique). Query strings and hashes are ignored so one page has one thread.
 
 ### Data model
 
-One Yorkie document per thread:
+One Yorkie document per thread. Each comment sits directly on the root under
+its own key:
 
 ```ts
 type CommentsRoot = {
-  comments: Array<{
+  [key: `c_${string}`]: {       // `c_` + the comment id
     id: string;                 // random, assigned by the author
     author: { id: string; name: string };
     body: string;               // plain text, at most 2,000 characters
     createdAt: number;          // epoch ms, author clock (stored as a Long)
     reactions: { [emoji: string]: { [authorId: string]: true } };
-  }>;
+  };
 };
 ```
 
-- New comments are pushed; the UI shows newest first. The first comment
-  creates `comments`, so a visitor who only reads never writes.
+- No shared container is ever created. An earlier draft kept an array under
+  `root.comments`, created by the first post; two first posts at once each
+  created the array, last writer won, and one comment was lost. Distinct
+  keys merge, so concurrent first comments both survive. A visitor who only
+  reads still never writes.
+- The UI orders by `createdAt`, newest first, then by id so every reader
+  sees the same order.
 - `createdAt` exceeds int32, so it is written as a bigint (a Yorkie Long) and
-  read back with `Number()`.
-- Deleting removes the element. The UI drops the row with no tombstone.
+  read back with `Number()`. A time outside what a `Date` holds
+  (|t| > 8.64e15) reads as unknown and renders with no time tiles.
+- Deleting removes the key. The UI drops the row with no tombstone.
 - Reactions are a per-emoji map keyed by author id, so concurrent toggles from
   different visitors merge without double counting. The four emoji maps are
   created with the comment: if the first reaction created `reactions[emoji]`,
   two first reactions at once would each set the key and one would be lost.
 - The fixed reaction set is 👍 🎉 ❤️ 👀.
+- Anyone with the API key can write anything. Reading is defensive: an entry
+  that is not an object with string `id` (matching its key), `author.id`,
+  `author.name` and `body` and a numeric `createdAt` is skipped, names and
+  bodies get the same length caps and unsafe-character filter as on write,
+  and a malformed entry never stops the rest of the thread from rendering.
 
 ### Reading now
 
@@ -133,7 +145,7 @@ host can retheme it.
 | Public key lets anyone write any thread | Project Allowed Origins plus per-document limits on the server; document the trust model. Origin can be forged off-browser, so limits matter more than origin checks |
 | Abuse floods a thread | Body and name length caps in the widget; server-side document size limit |
 | Bundle includes the whole SDK | Measure gzip size in CI output; lazy connect keeps runtime cost low. First build: 876 KB, 218 KB gzip |
-| Two first comments on a new thread at once | Each creates `comments`; the later write wins and the other comment is lost. Lazy creation narrows the window to two first posts within one sync round trip |
+| A hostile writer stores garbage in the thread | Readers validate every entry, skip what does not parse, and re-apply the write-time caps |
 | Host CSS leaks in or widget CSS leaks out | Shadow DOM; only inherited properties (font, color) cross on purpose |
 
 ### Design Decisions
@@ -143,6 +155,7 @@ host can retheme it.
 | Package in this monorepo | Versions and releases with the SDK; same CDN fields as `@yorkie-js/react` |
 | SDK bundled into the CDN file | Keeps the install to one tag |
 | Channel for the reader count | Purpose-built session counting, lighter than presence |
+| One root key per comment | No container is created concurrently, so two first comments both survive |
 | Reactions as `emoji → {authorId: true}` | Concurrent toggles merge without duplicates |
 | No tombstones for deleted comments | One message per row; nothing to moderate yet |
 

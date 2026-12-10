@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import type { ReactionEmoji } from './thread';
+import { maxTime, type ReactionEmoji } from './thread';
 
 /**
  * `digits` splits a count into flap tiles, padded to at least `min` digits.
@@ -47,9 +47,13 @@ export type TimeFace = { tiles: Array<string>; iso: string; label: string };
 /**
  * `timeFace` formats a comment time like an arrivals board: `14:02` for
  * today, `DEC 09` for earlier this year, and the year before that. A time in
- * the future (a fast author clock) reads as now.
+ * the future (a fast author clock) reads as now. An unknown or out-of-range
+ * time gets an empty face rather than throwing.
  */
 export function timeFace(ms: number, now: number = Date.now()): TimeFace {
+  if (!Number.isFinite(ms) || Math.abs(ms) > maxTime) {
+    return { tiles: [], iso: '', label: '' };
+  }
   const at = new Date(Math.min(ms, now));
   const today = new Date(now);
   const pad = (n: number) => String(n).padStart(2, '0');
