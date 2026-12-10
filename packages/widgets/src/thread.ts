@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 import type { JSONObject } from '@yorkie-js/sdk';
-import { cleanName, idPattern } from './identity';
+import { cleanName, idPattern, markRun } from './identity';
 
 export const bodyMax = 2000;
 export const reactionEmojis = ['👍', '🎉', '❤️', '👀'] as const;
@@ -69,7 +69,7 @@ export type CommentView = {
 // marks, line and paragraph separators, bidi controls, and the BOM.
 const unsafe =
   // eslint-disable-next-line no-control-regex
-  /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u061c\u200b\u200e\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g;
+  /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u061c\u115f\u1160\u180e\u200b\u200e\u200f\u2028-\u202e\u2060-\u2069\u3164\ufeff\uffa0]/g;
 
 /**
  * `cleanBody` normalizes line breaks, strips unsafe characters, collapses
@@ -85,6 +85,7 @@ export function cleanBody(raw: string): string | undefined {
     .replace(/[\ud800-\udbff]$/, '') // a pair the cut split
     .replace(/\r\n?/g, '\n')
     .replace(unsafe, '')
+    .replace(markRun, '$1')
     .replace(/[^\S\n]+/g, ' ')
     .replace(/ *\n */g, '\n')
     .replace(/\n{3,}/g, '\n\n')

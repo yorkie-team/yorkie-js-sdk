@@ -32,19 +32,34 @@ export const nameMax = 40;
 export const idPattern = /^[A-Za-z0-9_-]{1,64}$/;
 
 // Control characters, zero-width space, direction marks (the Arabic letter
-// mark too), the word joiner and invisible operators, line and paragraph
+// mark too), the word joiner and invisible operators, the soft hyphen,
+// Hangul fillers and other blank letters, line and paragraph
 // separators, bidi embeddings and isolates, and the BOM. Zero-width
 // (non-)joiners stay: compound emoji and some scripts need them.
 const unsafe =
   // eslint-disable-next-line no-control-regex
-  /[\u0000-\u001f\u007f-\u009f\u061c\u200b\u200e\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g;
+  /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u115f\u1160\u180e\u200b\u200e\u200f\u2028-\u202e\u2060-\u2069\u3164\ufeff\uffa0]/g;
+
+/**
+ * `markRun` matches combining marks past the fourth on one base character.
+ * Unbounded runs ("Zalgo" text) stack far above and below the line and
+ * paint over the host page; four covers real scripts (Vietnamese, Thai,
+ * pointed Hebrew).
+ */
+export const markRun = /(\p{M}{4})\p{M}+/gu;
 
 /**
  * `cleanName` strips unsafe characters, collapses blanks and cuts the name to
  * `nameMax` code points.
  */
 export function cleanName(raw: string): string {
-  const flat = raw.replace(unsafe, '').replace(/\s+/g, ' ').trim();
+  const flat = raw
+    .slice(0, nameMax * 4) // a stored name can be any size
+    .replace(/[\ud800-\udbff]$/, '')
+    .replace(unsafe, '')
+    .replace(markRun, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
   return [...flat].slice(0, nameMax).join('').trim();
 }
 

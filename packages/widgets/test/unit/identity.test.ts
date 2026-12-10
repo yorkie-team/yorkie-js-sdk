@@ -137,6 +137,10 @@ describe('IdentityStore', () => {
 describe('cleanName', () => {
   it('collapses blanks, strips control characters and caps the length', () => {
     expect(cleanName('mi\u2060na\u061c')).toBe('mina');
+    expect(cleanName('\u3164')).toBe('');
+    expect(cleanName('a' + '\u0301'.repeat(30))).toBe('a' + '\u0301'.repeat(4));
+    // A stored name is cut before cleaning; only its head counts.
+    expect(cleanName(' '.repeat(nameMax * 4) + 'tail')).toBe('');
     expect(cleanName(' a\u0000b\u202e c \n d ')).toBe('ab c d');
     expect([...cleanName('🙂'.repeat(60))].length).toBe(nameMax);
   });

@@ -53,6 +53,14 @@ describe('cleanBody', () => {
     expect(cleanBody('a\u061cb\u2060c\u2064')).toBe('abc');
   });
 
+  it('caps combining marks so a body cannot paint over the page', () => {
+    expect(cleanBody('a' + '\u0301'.repeat(1999))).toBe(
+      'a' + '\u0301'.repeat(4),
+    );
+    // Vietnamese in NFD keeps both marks.
+    expect(cleanBody('Vie\u0323\u0302t')).toBe('Vie\u0323\u0302t');
+  });
+
   it('caps the body', () => {
     expect([...cleanBody('x'.repeat(bodyMax + 50))!].length).toBe(bodyMax);
   });
