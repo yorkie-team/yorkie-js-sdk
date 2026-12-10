@@ -32,8 +32,9 @@ the connection when the element leaves the page.
 | `document-key` | derived from the page location  | Thread key: 4-120 characters from `a-z A-Z 0-9 - . _ ~`        |
 | `theme`        | `auto`                          | `light`, `dark`, or `auto` (follows the host's text color)     |
 
-The derived key is `comments-` plus the page's host and path, so each page has
-one thread; query strings and hashes are ignored. Set `document-key` to share
+The derived key is `comments-` plus the page's host and path and a short hash
+of them, so each page has one thread; query strings, hashes and a trailing
+slash are ignored. Set `document-key` to share
 one thread across URLs or to keep a thread when a page moves.
 
 ## Styling

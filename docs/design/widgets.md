@@ -56,9 +56,12 @@ Without `api-key` and `rpc-addr` the widget shows a setup message instead of
 the thread. Attributes are read when the widget connects.
 
 The derived key is `comments-` plus `location.host + location.pathname`, with
-characters outside `[a-zA-Z0-9-._~]` replaced by `-`, trailing `-` trimmed,
-and the result cut to 120 characters (a short hash suffix keeps long paths
-unique). Query strings and hashes are ignored so one page has one thread.
+characters outside `[a-zA-Z0-9-._~]` replaced by `-` and trailing `-` trimmed,
+then `-` and an 8-digit hash of the raw host and path, the whole cut to 120
+characters. The replacement alone would merge `/2024/post` and `/2024-post`;
+the hash keeps them apart and keeps long paths unique after the cut. Trailing
+slashes are dropped before hashing, so `/post` and `/post/` share a thread.
+Query strings and hashes are ignored so one page has one thread.
 
 ### Data model
 
@@ -104,9 +107,11 @@ type CommentsRoot = {
 A Yorkie Channel derived from the document key counts live sessions
 (`Channel.getSessionCount()`). Channels exist for exactly this and cost less
 than document presence. The channel key is `readers-` plus the document key
-with `.` replaced by `-`: a client keeps one attachment per key across
-documents and channels, so the channel cannot reuse the document key, and
-channel keys use `.` as a path separator.
+with `.` replaced by `-`, then `-` and a hash of the document key, cut to 120
+characters: a client keeps one attachment per key across documents and
+channels, so the channel cannot reuse the document key; channel keys use `.`
+as a path separator; and the hash keeps `a.b` and `a-b` apart and lets a
+120-character document key fit.
 
 ### Identity
 

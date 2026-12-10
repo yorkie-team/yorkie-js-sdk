@@ -23,31 +23,51 @@ import {
 } from '../../src/key';
 
 describe('deriveDocumentKey', () => {
-  it('prefixes host and path and replaces disallowed characters', () => {
+  const h = (raw: string) => '-' + hash32(raw);
+
+  it('prefixes host and path, replaces disallowed characters, adds a hash', () => {
     expect(
       deriveDocumentKey({
         host: 'blog.example.com',
         pathname: '/posts/hello world',
       }),
-    ).toBe('comments-blog.example.com-posts-hello-world');
+    ).toBe(
+      'comments-blog.example.com-posts-hello-world' +
+        h('blog.example.com/posts/hello world'),
+    );
   });
 
-  it('trims trailing dashes so /post and /post/ share a thread', () => {
+  it('keeps /2024/post and /2024-post apart', () => {
+    const a = deriveDocumentKey({
+      host: 'example.com',
+      pathname: '/2024/post',
+    });
+    const b = deriveDocumentKey({
+      host: 'example.com',
+      pathname: '/2024-post',
+    });
+    expect(a).not.toBe(b);
+  });
+
+  it('drops trailing slashes so /post and /post/ share a thread', () => {
     const a = deriveDocumentKey({ host: 'example.com', pathname: '/post/' });
     const b = deriveDocumentKey({ host: 'example.com', pathname: '/post' });
-    expect(a).toBe('comments-example.com-post');
+    expect(a).toBe('comments-example.com-post' + h('example.com/post'));
     expect(b).toBe(a);
   });
 
   it('ignores query strings and hashes (only host and pathname are read)', () => {
     const url = new URL('https://example.com:8443/a/b?utm=1#top');
-    expect(deriveDocumentKey(url)).toBe('comments-example.com-8443-a-b');
+    expect(deriveDocumentKey(url)).toBe(
+      'comments-example.com-8443-a-b' + h('example.com:8443/a/b'),
+    );
   });
 
   it('keeps unreserved characters and replaces percent-escapes', () => {
-    expect(
-      deriveDocumentKey({ host: 'x.io', pathname: '/~me/a_b.c/%E2%9C%93' }),
-    ).toBe('comments-x.io-~me-a_b.c--E2-9C-93');
+    const pathname = '/~me/a_b.c/%E2%9C%93';
+    expect(deriveDocumentKey({ host: 'x.io', pathname })).toBe(
+      'comments-x.io-~me-a_b.c--E2-9C-93' + h('x.io' + pathname),
+    );
   });
 
   it('cuts long paths to 120 characters and keeps them apart by hash', () => {
@@ -57,7 +77,7 @@ describe('deriveDocumentKey', () => {
     expect(a.length).toBeLessThanOrEqual(documentKeyMax);
     expect(b.length).toBeLessThanOrEqual(documentKeyMax);
     expect(a).not.toBe(b);
-    expect(a.endsWith('-' + hash32('example.com' + long + 'a'))).toBe(true);
+    expect(a.endsWith(h('example.com' + long + 'a'))).toBe(true);
     expect(isValidDocumentKey(a)).toBe(true);
   });
 
@@ -83,9 +103,26 @@ describe('isValidDocumentKey', () => {
 describe('channelKeyFor', () => {
   it('differs from the document key and has no path separator', () => {
     expect(channelKeyFor('comments-blog.example.com-a')).toBe(
-      'readers-comments-blog-example-com-a',
+      'readers-comments-blog-example-com-a-' +
+        hash32('comments-blog.example.com-a'),
     );
     expect(channelKeyFor('my-thread')).not.toBe('my-thread');
+  });
+
+  it('keeps a.b and a-b apart', () => {
+    expect(channelKeyFor('thread.a.b')).not.toBe(channelKeyFor('thread-a-b'));
+  });
+
+  it('fits 120 characters for document keys of 113 to 120', () => {
+    const seen = new Set<string>();
+    for (let n = 113; n <= documentKeyMax; n++) {
+      const key = channelKeyFor('k'.repeat(n));
+      expect(key.length).toBeLessThanOrEqual(documentKeyMax);
+      expect(isValidDocumentKey(key)).toBe(true);
+      expect(key.includes('.')).toBe(false);
+      seen.add(key);
+    }
+    expect(seen.size).toBe(documentKeyMax - 113 + 1);
   });
 });
 

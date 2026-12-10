@@ -38,26 +38,32 @@ export function hash32(input: string): string {
 }
 
 /**
+ * `withHash` joins `prefix`, `body` and `-` plus `hash`, cutting `body` so the
+ * result fits in `documentKeyMax` characters.
+ */
+function withHash(prefix: string, body: string, hash: string): string {
+  const suffix = '-' + hash;
+  const room = documentKeyMax - prefix.length - suffix.length;
+  return prefix + body.slice(0, room).replace(/-+$/, '') + suffix;
+}
+
+/**
  * `deriveDocumentKey` is the thread key for a page: `comments-` plus host and
  * path, with characters outside `[a-zA-Z0-9-._~]` replaced by `-` and trailing
- * `-` trimmed. Query strings and hashes are ignored, so one page has one
- * thread. A key over 120 characters is cut and ends with a hash of the full
- * host and path, so long paths stay unique.
+ * `-` trimmed, then `-` and a hash of the raw host and path. The replacement
+ * alone would map `/2024/post` and `/2024-post` to one thread; the hash keeps
+ * them apart, and keeps long paths unique when the key is cut to 120
+ * characters. Trailing slashes are dropped before hashing, so `/post` and
+ * `/post/` share a thread. Query strings and hashes are ignored, so one page
+ * has one thread.
  */
 export function deriveDocumentKey(location: {
   host: string;
   pathname: string;
 }): string {
-  const raw = location.host + location.pathname;
-  const key = (keyPrefix + raw.replace(/[^a-zA-Z0-9\-._~]/g, '-')).replace(
-    /-+$/,
-    '',
-  );
-  if (key.length <= documentKeyMax) return key;
-  const suffix = '-' + hash32(raw);
-  return (
-    key.slice(0, documentKeyMax - suffix.length).replace(/-+$/, '') + suffix
-  );
+  const raw = location.host + location.pathname.replace(/\/+$/, '');
+  const flat = raw.replace(/[^a-zA-Z0-9\-._~]/g, '-').replace(/-+$/, '');
+  return withHash(keyPrefix, flat, hash32(raw));
 }
 
 /**
@@ -75,8 +81,14 @@ export function isValidDocumentKey(key: string): boolean {
  * `channelKeyFor` is the "reading now" channel key for a thread. A client
  * keeps one attachment per key across documents and channels, so the channel
  * cannot reuse the document key; and channel keys use `.` as a path
- * separator, so dots become `-` to keep one flat channel per thread.
+ * separator, so dots become `-` to keep one flat channel per thread. A hash
+ * of the document key keeps `a.b` and `a-b` apart and lets a 120-character
+ * document key still fit the 120-character limit.
  */
 export function channelKeyFor(documentKey: string): string {
-  return 'readers-' + documentKey.replace(/\./g, '-');
+  return withHash(
+    'readers-',
+    documentKey.replace(/\./g, '-'),
+    hash32(documentKey),
+  );
 }
