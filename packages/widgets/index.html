@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Why local edits never wait — a host page for yorkie-comments</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --page: #fbfaf7;
+        --text: #1c1d1f;
+        --muted: #5f636a;
+        --rule: #e3e0d8;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --page: #121315;
+          --text: #e7e5df;
+          --muted: #a3a6ad;
+          --rule: #2b2d31;
+        }
+      }
+      body {
+        margin: 0;
+        background: var(--page);
+        color: var(--text);
+        font: 18px/1.6 Charter, 'Bitstream Charter', Georgia, serif;
+      }
+      main {
+        max-width: 720px;
+        margin: 0 auto;
+        padding: 56px 16px 96px;
+      }
+      h1 {
+        font-size: 2rem;
+        line-height: 1.2;
+        margin: 0 0 24px;
+        text-wrap: balance;
+      }
+      p {
+        margin: 0 0 18px;
+      }
+      .end {
+        margin-top: 28px;
+        padding-top: 14px;
+        border-top: 1px solid var(--rule);
+        color: var(--muted);
+        font-size: 15px;
+      }
+      yorkie-comments {
+        margin-top: 36px;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <article>
+        <h1>Why a local edit never waits for the server</h1>
+        <p>
+          A collaborative editor feels instant only if typing never blocks on
+          the network. Each keystroke becomes an operation that is applied to
+          the local replica first and sent to the server afterwards.
+        </p>
+        <p>
+          The server does not approve the edit. It assigns an order, and every
+          replica converges on the same document once it has seen the same set
+          of operations, whatever order they arrived in.
+        </p>
+        <p>
+          That is why the replica never waits for the server before applying a
+          local change. The operation lands in the local document first, and
+          the round trip only decides its final order.
+        </p>
+        <p>
+          In the next post we will look at how tombstones are collected once
+          every replica has seen a deletion.
+        </p>
+        <div class="end">Posted 9 December 2026 · 7 min read</div>
+      </article>
+      <yorkie-comments></yorkie-comments>
+    </main>
+    <script type="module">
+      // Dev page: point the widget at the local server (no key needed) or at
+      // the address and key from `.env`. `?key=` picks a thread.
+      const widget = document.querySelector('yorkie-comments');
+      const env = import.meta.env;
+      const params = new URLSearchParams(location.search);
+      // `?bare` leaves the widget unconfigured, to see the setup message.
+      if (!params.has('bare')) {
+        widget.setAttribute(
+          'rpc-addr',
+          env.VITE_YORKIE_API_ADDR || 'http://localhost:8080',
+        );
+      }
+      if (env.VITE_YORKIE_API_KEY) {
+        widget.setAttribute('api-key', env.VITE_YORKIE_API_KEY);
+      }
+      if (params.get('key')) widget.setAttribute('document-key', params.get('key'));
+      if (params.get('theme')) widget.setAttribute('theme', params.get('theme'));
+      await import('./src/index.ts');
+    </script>
+  </body>
+</html>

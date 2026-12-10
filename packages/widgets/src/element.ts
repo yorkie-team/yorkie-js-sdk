@@ -1,0 +1,901 @@
+/*
+ * Copyright 2026 The Yorkie Authors. All rights reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+import {
+  Channel,
+  Client,
+  Document,
+  DocEventType,
+  DocSyncStatus,
+  StreamConnectionStatus,
+} from '@yorkie-js/sdk';
+import pkg from '../package.json';
+import { styles } from './styles';
+import { IdentityStore, nameMax, newId } from './identity';
+import { channelKeyFor, deriveDocumentKey, isValidDocumentKey } from './key';
+import {
+  addComment,
+  bodyMax,
+  cleanBody,
+  CommentsRoot,
+  CommentView,
+  reactionEmojis,
+  ReactionEmoji,
+  readComments,
+  removeComment,
+  toggleReaction,
+} from './thread';
+import {
+  announcement,
+  digits,
+  displayName,
+  reactionLabel,
+  timeFace,
+} from './format';
+
+export const defaultRpcAddr = 'https://api.yorkie.dev';
+const announceEvery = 4000;
+const arrivalLasts = 3600;
+const disarmAfter = 4000;
+
+// One identity per browser, shared by every widget on the page.
+const identities = new IdentityStore();
+
+type Phase = 'idle' | 'connecting' | 'live' | 'offline' | 'error' | 'config';
+
+const statusText: Record<Phase, string> = {
+  idle: '',
+  connecting: 'Connecting',
+  live: 'Live',
+  offline: 'Offline',
+  error: 'Not connected',
+  config: 'Setup needed',
+};
+
+type Session = {
+  client: Client;
+  doc?: Document<CommentsRoot>;
+  channel?: Channel;
+  unsubs: Array<() => void>;
+  connecting: boolean;
+  closed: boolean;
+  keepalive: boolean;
+  released: boolean;
+};
+
+type Chip = { button: HTMLButtonElement; count: HTMLSpanElement };
+
+type Row = {
+  li: HTMLLIElement;
+  who: HTMLSpanElement;
+  body: HTMLParagraphElement;
+  sending: HTMLParagraphElement;
+  chips: Map<ReactionEmoji, Chip>;
+  add: HTMLButtonElement;
+  side: HTMLDivElement;
+  time: HTMLTimeElement;
+  face: string;
+  del?: HTMLButtonElement;
+};
+
+const shell = `
+<section class="w" data-phase="idle" aria-label="Comments">
+  <div class="board">
+    <span class="unit">
+      <span class="dot" aria-hidden="true"></span>
+      <span class="readers-label" aria-hidden="true">Reading now</span>
+      <span class="flaps" data-count="readers" aria-hidden="true"></span>
+      <span class="sr" data-sr="readers"></span>
+    </span>
+    <span class="unit">
+      <span aria-hidden="true">Comments</span>
+      <span class="flaps" data-count="comments" aria-hidden="true"></span>
+      <span class="sr" data-sr="comments"></span>
+    </span>
+    <span class="status"></span>
+  </div>
+  <form class="compose" novalidate>
+    <label class="sr" for="name">Your name</label>
+    <input id="name" name="name" maxlength="${nameMax}" autocomplete="nickname"
+      placeholder="Your name" spellcheck="false">
+    <label class="sr" for="body">Comment</label>
+    <textarea id="body" name="body" maxlength="${bodyMax}" rows="1"
+      placeholder="Add a comment" aria-describedby="hint"></textarea>
+    <button class="post" type="submit">Post</button>
+    <p class="hint" id="hint"><span class="keys"></span><span class="left" aria-live="polite"></span></p>
+    <p class="error" role="alert" hidden></p>
+  </form>
+  <p class="notice" hidden></p>
+  <ol class="rows" aria-label="Comments, newest first"></ol>
+  <p class="foot"><a href="https://yorkie.dev" target="_blank" rel="noopener">Powered by Yorkie</a></p>
+  <div class="sr" data-live aria-live="polite" aria-atomic="true"></div>
+</section>`;
+
+const addIcon = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor"
+  stroke-width="1.4" stroke-linecap="round" aria-hidden="true" focusable="false">
+  <path d="M13.5 8.5A5.5 5.5 0 1 1 7.5 2.5"/>
+  <path d="M5.4 9.6c.6.9 1.5 1.4 2.6 1.4s2-.5 2.6-1.4"/>
+  <path d="M5.8 6.3h.01M10.2 6.3h.01" stroke-width="1.9"/>
+  <path d="M12.5 1v4.5M10.25 3.25h4.5"/>
+</svg>`;
+
+let shellTemplate: HTMLTemplateElement | undefined;
+let iconTemplate: HTMLTemplateElement | undefined;
+
+/**
+ * `fromTemplate` clones static markup, parsing it once per kind.
+ */
+function fromTemplate(html: string, cache: 'shell' | 'icon'): DocumentFragment {
+  let tpl = cache === 'shell' ? shellTemplate : iconTemplate;
+  if (!tpl) {
+    tpl = document.createElement('template');
+    // Static markup only: nothing a visitor typed ever reaches innerHTML.
+    tpl.innerHTML = html;
+    if (cache === 'shell') shellTemplate = tpl;
+    else iconTemplate = tpl;
+  }
+  return tpl.content.cloneNode(true) as DocumentFragment;
+}
+
+/**
+ * `el` creates an element with an optional class and text content.
+ */
+function el<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  className?: string,
+  text?: string,
+): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+/**
+ * `isLightColor` reports whether a computed CSS color is light, which means
+ * the host page is dark.
+ */
+export function isLightColor(color: string): boolean {
+  const nums = color.match(/-?[\d.]+/g)?.map(Number);
+  if (!nums || nums.length < 3) return false;
+  const scale = color.startsWith('color(') ? 255 : 1;
+  const [r, g, b] = nums.map((n) => n * scale);
+  return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255 > 0.6;
+}
+
+/**
+ * `isMac` decides whether the shortcut hint says ⌘ or Ctrl.
+ */
+function isMac(): boolean {
+  const nav = navigator as Navigator & { userAgentData?: { platform: string } };
+  const platform = nav.userAgentData?.platform ?? navigator.platform ?? '';
+  return /mac|iphone|ipad/i.test(platform);
+}
+
+/**
+ * `failureReason` turns a connect error into a recovery hint.
+ */
+function failureReason(err: unknown): string {
+  const text = String((err as { message?: string })?.message ?? err);
+  if (/unauthenticated|permission|api.?key|forbidden|401|403/i.test(text)) {
+    return 'The API key was refused. Check api-key and the project’s allowed origins.';
+  }
+  return 'Check your connection and try again.';
+}
+
+/**
+ * `release` detaches and deactivates a session's client once.
+ */
+async function release(session: Session): Promise<void> {
+  if (session.released) return;
+  session.released = true;
+  const { client } = session;
+  if (!client.isActive()) return;
+  if (session.keepalive) {
+    await client.deactivate({ keepalive: true }).catch(() => undefined);
+    return;
+  }
+  if (session.doc) await client.detach(session.doc).catch(() => undefined);
+  if (session.channel) {
+    await client.detach(session.channel).catch(() => undefined);
+  }
+  await client.deactivate().catch(() => undefined);
+}
+
+/**
+ * `YorkieComments` is the `<yorkie-comments>` element: a live comment thread
+ * with reactions and a "reading now" count for the page it sits on.
+ *
+ * Attributes: `api-key` (the project's public key), `rpc-addr` (defaults to
+ * Yorkie's hosted API), `document-key` (defaults to one derived from the page
+ * location) and `theme` (`light`, `dark` or `auto`). Attributes are read when
+ * the widget connects, the first time it scrolls within 200px of the viewport.
+ */
+export class YorkieComments extends HTMLElement {
+  /**
+   * `observedAttributes` lists the attributes followed after connect.
+   */
+  static get observedAttributes(): Array<string> {
+    return ['theme'];
+  }
+
+  private shadow: ShadowRoot;
+  private w: HTMLElement;
+  private form: HTMLFormElement;
+  private nameInput: HTMLInputElement;
+  private bodyInput: HTMLTextAreaElement;
+  private left: HTMLSpanElement;
+  private error: HTMLParagraphElement;
+  private notice: HTMLParagraphElement;
+  private list: HTMLOListElement;
+  private live: HTMLDivElement;
+  private status: HTMLSpanElement;
+
+  private session?: Session;
+  private observer?: IntersectionObserver;
+  private media?: MediaQueryList;
+  private phase: Phase = 'idle';
+  private loaded = false;
+  private failure = '';
+  private rows = new Map<string, Row>();
+  private pending = new Set<string>();
+  private localIds = new Set<string>();
+  private expanded = new Set<string>();
+  private counts: Record<'readers' | 'comments', number> = {
+    readers: -1,
+    comments: -1,
+  };
+  private renderQueued = false;
+  private announceQueue: Array<string> = [];
+  private announceTimer?: ReturnType<typeof setTimeout>;
+
+  constructor() {
+    super();
+    this.shadow = this.attachShadow({ mode: 'open' });
+    const style = document.createElement('style');
+    style.textContent = styles;
+    this.shadow.append(style, fromTemplate(shell, 'shell'));
+    const $ = <T extends Element>(selector: string) =>
+      this.shadow.querySelector(selector) as T;
+    this.w = $('.w');
+    this.form = $('form');
+    this.nameInput = $('#name');
+    this.bodyInput = $('#body');
+    this.left = $('.left');
+    this.error = $('.error');
+    this.notice = $('.notice');
+    this.list = $('.rows');
+    this.live = $('[data-live]');
+    this.status = $('.status');
+    $<HTMLSpanElement>('.keys').textContent = isMac()
+      ? '⌘ Enter to post'
+      : 'Ctrl+Enter to post';
+
+    this.form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      this.post();
+    });
+    this.bodyInput.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+        event.preventDefault();
+        this.post();
+      }
+    });
+    this.bodyInput.addEventListener('input', () => this.updateLeft());
+    this.nameInput.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        this.bodyInput.focus();
+      }
+    });
+    this.renderCount('readers');
+    this.renderCount('comments');
+  }
+
+  /**
+   * `connectedCallback` renders the shell and waits for the widget to near
+   * the viewport before connecting.
+   */
+  connectedCallback(): void {
+    this.applyScheme();
+    this.media = window.matchMedia?.('(prefers-color-scheme: dark)');
+    this.media?.addEventListener?.('change', this.onScheme);
+    window.addEventListener('pagehide', this.onPageHide);
+    window.addEventListener('pageshow', this.onPageShow);
+    window.addEventListener('offline', this.onOffline);
+    window.addEventListener('online', this.onOnline);
+    this.nameInput.value = identities.load()?.name ?? '';
+    if (!this.session && this.phase !== 'config') this.observe();
+  }
+
+  /**
+   * `disconnectedCallback` releases the connection once the element has
+   * left the document (a move within the page keeps it).
+   */
+  disconnectedCallback(): void {
+    this.observer?.disconnect();
+    this.observer = undefined;
+    this.media?.removeEventListener?.('change', this.onScheme);
+    window.removeEventListener('pagehide', this.onPageHide);
+    window.removeEventListener('pageshow', this.onPageShow);
+    window.removeEventListener('offline', this.onOffline);
+    window.removeEventListener('online', this.onOnline);
+    queueMicrotask(() => {
+      if (this.isConnected) {
+        if (!this.session && this.phase !== 'config') this.observe();
+        return;
+      }
+      this.close(false);
+    });
+  }
+
+  /**
+   * `attributeChangedCallback` follows `theme` changes.
+   */
+  attributeChangedCallback(): void {
+    this.applyScheme();
+  }
+
+  private onScheme = () => this.applyScheme();
+
+  private onPageHide = () => this.close(true);
+
+  private onPageShow = (event: PageTransitionEvent) => {
+    if (event.persisted && this.isConnected && !this.session) {
+      void this.connect();
+    }
+  };
+
+  private onOffline = () => {
+    if (this.loaded) this.setPhase('offline');
+  };
+
+  private onOnline = () => {
+    if (this.loaded && this.phase === 'offline') this.setPhase('live');
+  };
+
+  private observe(): void {
+    if (this.observer) return;
+    if (typeof IntersectionObserver === 'undefined') {
+      void this.connect();
+      return;
+    }
+    this.observer = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((entry) => entry.isIntersecting)) return;
+        this.observer?.disconnect();
+        this.observer = undefined;
+        void this.connect();
+      },
+      { rootMargin: '200px' },
+    );
+    this.observer.observe(this);
+  }
+
+  private attr(name: string): string | undefined {
+    return this.getAttribute(name)?.trim() || undefined;
+  }
+
+  private async connect(): Promise<void> {
+    if (this.session) return;
+    const apiKey = this.attr('api-key');
+    const rpcAddr = this.attr('rpc-addr');
+    if (!apiKey && !rpcAddr) {
+      this.showConfig([
+        ['strong', 'Comments need an API key. '],
+        ['', 'Set '],
+        ['code', 'api-key'],
+        ['', ' on '],
+        ['code', '<yorkie-comments>'],
+        ['', ' to your project’s public key from the Yorkie Dashboard.'],
+      ]);
+      return;
+    }
+    const documentKey =
+      this.attr('document-key') ?? deriveDocumentKey(window.location);
+    if (!isValidDocumentKey(documentKey)) {
+      this.showConfig([
+        ['strong', 'This document-key is not valid. '],
+        ['', 'Use 4 to 120 characters from a–z, A–Z, 0–9 and '],
+        ['code', '- . _ ~'],
+        ['', '.'],
+      ]);
+      return;
+    }
+
+    const session: Session = {
+      client: new Client({
+        rpcAddr: rpcAddr ?? defaultRpcAddr,
+        apiKey,
+        userAgent: `${pkg.name}/${pkg.version}`,
+      }),
+      unsubs: [],
+      connecting: true,
+      closed: false,
+      keepalive: false,
+      released: false,
+    };
+    this.session = session;
+    this.loaded = false;
+    this.failure = '';
+    this.setPhase('connecting');
+
+    try {
+      await session.client.activate();
+      if (session.closed) return;
+
+      const doc = new Document<CommentsRoot>(documentKey);
+      session.doc = doc;
+      session.unsubs.push(
+        doc.subscribe((event) => {
+          if (
+            event.type === DocEventType.RemoteChange ||
+            event.type === DocEventType.LocalChange ||
+            event.type === DocEventType.Snapshot
+          ) {
+            this.scheduleRender();
+          }
+        }),
+        doc.subscribe('connection', (event) => {
+          if (!this.loaded) return;
+          this.setPhase(
+            event.value === StreamConnectionStatus.Connected
+              ? 'live'
+              : 'offline',
+          );
+        }),
+        doc.subscribe('sync', (event) => {
+          if (event.value === DocSyncStatus.Synced) this.settlePending();
+        }),
+        doc.subscribe('write-rejected', () => {
+          this.showError(
+            'The server refused the last change, so it was not saved. The thread may be full.',
+          );
+        }),
+      );
+      await session.client.attach(doc);
+      if (session.closed) return;
+      this.loaded = true;
+      this.setPhase(navigator.onLine === false ? 'offline' : 'live');
+      this.render(true);
+
+      const channel = new Channel(channelKeyFor(documentKey));
+      session.channel = channel;
+      session.unsubs.push(
+        channel.subscribe('presence', (event) =>
+          this.setCount('readers', event.count),
+        ),
+      );
+      await session.client.attach(channel);
+      if (session.closed) return;
+      this.setCount('readers', Math.max(1, channel.getSessionCount()));
+    } catch (err) {
+      if (session.closed) return;
+      console.warn('[yorkie-comments]', err);
+      if (this.loaded) return; // The thread works; only the count is missing.
+      this.failure = failureReason(err);
+      this.setPhase('error');
+    } finally {
+      session.connecting = false;
+      if (session.closed) void release(session);
+    }
+  }
+
+  private close(keepalive: boolean): void {
+    const session = this.session;
+    if (!session) return;
+    this.session = undefined;
+    session.closed = true;
+    session.keepalive = keepalive;
+    for (const unsub of session.unsubs.splice(0)) unsub();
+    if (!session.connecting) void release(session);
+    this.loaded = false;
+    this.pending.clear();
+    this.setPhase('idle');
+  }
+
+  private retry = () => {
+    this.close(false);
+    void this.connect();
+  };
+
+  private applyScheme(): void {
+    const theme = this.getAttribute('theme');
+    const dark =
+      theme === 'dark' ||
+      (theme !== 'light' && isLightColor(getComputedStyle(this).color));
+    this.w.classList.toggle('dark', dark);
+  }
+
+  private setPhase(phase: Phase): void {
+    const was = this.phase;
+    this.phase = phase;
+    this.w.dataset.phase = phase;
+    this.status.textContent = statusText[phase];
+    if (was === 'live' && phase === 'offline') {
+      this.say(
+        'Connection lost. Comments you post will send when you are back online.',
+      );
+    } else if (was === 'offline' && phase === 'live') {
+      this.say('Back online.');
+    }
+    this.renderNotice();
+    if (was !== phase && this.loaded) this.scheduleRender();
+  }
+
+  private showConfig(parts: Array<[string, string]>): void {
+    this.setPhase('config');
+    this.form.hidden = true;
+    this.list.hidden = true;
+    this.notice.replaceChildren(
+      ...parts.map(([tag, text]) =>
+        tag
+          ? el(tag as 'code', undefined, text)
+          : document.createTextNode(text),
+      ),
+    );
+    this.notice.hidden = false;
+  }
+
+  private renderNotice(): void {
+    if (this.phase === 'config') return;
+    let text = '';
+    let retry = false;
+    if (this.phase === 'error') {
+      text = `Couldn’t load comments. ${this.failure}`;
+      retry = true;
+    } else if (!this.loaded) {
+      text = this.phase === 'connecting' ? 'Loading comments…' : '';
+    } else if (this.phase === 'offline') {
+      text = 'You’re offline. Comments you post will send when you reconnect.';
+    } else if (this.rows.size === 0) {
+      text =
+        'No comments yet. Say something, and everyone reading now will see it.';
+    }
+    if (!text) {
+      this.notice.hidden = true;
+      return;
+    }
+    this.notice.replaceChildren(document.createTextNode(text));
+    if (retry) {
+      const button = el('button', 'retry', 'Try again');
+      button.type = 'button';
+      button.addEventListener('click', this.retry);
+      this.notice.append(button);
+    }
+    this.notice.hidden = false;
+  }
+
+  private scheduleRender(): void {
+    if (this.renderQueued) return;
+    this.renderQueued = true;
+    queueMicrotask(() => {
+      this.renderQueued = false;
+      this.render(false);
+    });
+  }
+
+  private render(initial: boolean): void {
+    const doc = this.session?.doc;
+    if (!doc || !this.loaded) return;
+    const viewer = identities.load()?.id;
+    const views = readComments(doc.getRoot(), viewer);
+    const seen = new Set<string>();
+    const arrived: Array<string> = [];
+
+    views.forEach((view, index) => {
+      seen.add(view.id);
+      let row = this.rows.get(view.id);
+      if (!row) {
+        row = this.createRow(view);
+        this.rows.set(view.id, row);
+        if (!initial && !this.localIds.has(view.id)) {
+          const li = row.li;
+          li.classList.add('arrived');
+          setTimeout(() => li.classList.remove('arrived'), arrivalLasts);
+          arrived.push(displayName(view.authorName));
+        }
+      }
+      this.updateRow(row, view, viewer);
+      const at = this.list.children[index];
+      if (at !== row.li) this.list.insertBefore(row.li, at ?? null);
+    });
+    for (const [id, row] of this.rows) {
+      if (seen.has(id)) continue;
+      row.li.remove();
+      this.rows.delete(id);
+      this.pending.delete(id);
+      this.expanded.delete(id);
+    }
+    this.setCount('comments', views.length);
+    this.renderNotice();
+    if (arrived.length) this.announce(arrived);
+  }
+
+  private createRow(view: CommentView): Row {
+    const li = el('li', 'row');
+    const who = el('span', 'who');
+    const msg = el('div', 'msg');
+    const body = el('p', 'body', view.body);
+    const sending = el('p', 'sending');
+    sending.hidden = true;
+    const rx = el('div', 'rx');
+    rx.setAttribute('role', 'group');
+    rx.setAttribute('aria-label', 'Reactions');
+
+    const chips = new Map<ReactionEmoji, Chip>();
+    for (const emoji of reactionEmojis) {
+      const button = el('button', 'chip');
+      button.type = 'button';
+      const glyph = el('span', undefined, emoji);
+      glyph.setAttribute('aria-hidden', 'true');
+      const count = el('span');
+      count.setAttribute('aria-hidden', 'true');
+      button.append(glyph, count);
+      button.addEventListener('click', () => this.react(view.id, emoji));
+      rx.append(button);
+      chips.set(emoji, { button, count });
+    }
+    const add = el('button', 'add');
+    add.type = 'button';
+    add.setAttribute('aria-label', 'Add reaction');
+    add.append(fromTemplate(addIcon, 'icon'));
+    add.addEventListener('click', () => {
+      if (this.expanded.has(view.id)) this.expanded.delete(view.id);
+      else this.expanded.add(view.id);
+      this.scheduleRender();
+    });
+    rx.append(add);
+    msg.append(body, sending, rx);
+
+    const side = el('div', 'side');
+    const time = el('time', 't');
+    side.append(time);
+    li.append(who, msg, side);
+    return { li, who, body, sending, chips, add, side, time, face: '' };
+  }
+
+  private updateRow(row: Row, view: CommentView, viewer?: string): void {
+    row.who.textContent = displayName(view.authorName);
+
+    const pending = this.pending.has(view.id);
+    row.li.classList.toggle('pending', pending);
+    row.sending.hidden = !pending;
+    row.sending.textContent =
+      this.phase === 'offline' ? 'Waiting for connection…' : 'Sending…';
+
+    const face = timeFace(view.createdAt);
+    const faceKey = face.tiles.join('');
+    if (faceKey !== row.face) {
+      row.face = faceKey;
+      row.time.dateTime = face.iso;
+      row.time.title = face.label;
+      const tiles = el('span');
+      tiles.setAttribute('aria-hidden', 'true');
+      tiles.style.display = 'contents';
+      face.tiles.forEach((ch, i) => {
+        if (ch === ':') tiles.append(el('i', undefined, ':'));
+        else if (ch === ' ') tiles.append(el('i', 'gap'));
+        else {
+          const tile = el('b', undefined, ch);
+          tile.style.setProperty('--i', String(i));
+          tiles.append(tile);
+        }
+      });
+      row.time.replaceChildren(tiles, el('span', 'sr', face.label));
+    }
+
+    const expanded = this.expanded.has(view.id);
+    for (const { emoji, count, mine } of view.reactions) {
+      const chip = row.chips.get(emoji)!;
+      chip.button.hidden = count === 0 && !expanded;
+      chip.button.setAttribute('aria-pressed', String(mine));
+      chip.button.setAttribute('aria-label', reactionLabel(emoji, count, mine));
+      chip.count.textContent = count > 0 ? String(count) : '';
+    }
+    row.add.setAttribute('aria-expanded', String(expanded));
+
+    const mine = !!viewer && view.authorId === viewer;
+    if (mine && !row.del) {
+      const del = el('button', 'del', 'Delete');
+      del.type = 'button';
+      del.addEventListener('click', () => this.deleteComment(view.id, del));
+      del.addEventListener('blur', () => this.disarm(del));
+      row.side.append(del);
+      row.del = del;
+    } else if (!mine && row.del) {
+      row.del.remove();
+      row.del = undefined;
+    }
+  }
+
+  private renderCount(kind: 'readers' | 'comments'): void {
+    const flaps = this.shadow.querySelector(`[data-count="${kind}"]`)!;
+    const value = this.counts[kind];
+    const faces = value < 0 ? ['–', '–'] : digits(value);
+    while (flaps.children.length > faces.length)
+      flaps.lastElementChild!.remove();
+    while (flaps.children.length < faces.length) {
+      const flap = el('span', 'flap');
+      flap.append(el('span'));
+      flaps.prepend(flap);
+    }
+    faces.forEach((face, i) => {
+      const flap = flaps.children[i] as HTMLElement;
+      const digit = flap.firstElementChild as HTMLElement;
+      if (digit.textContent === face) return;
+      const animate = digit.textContent !== '' && digit.textContent !== '–';
+      digit.textContent = face;
+      if (!animate) return;
+      flap.classList.remove('flip');
+      void flap.offsetWidth; // Restart the flip when digits change quickly.
+      flap.classList.add('flip');
+    });
+    const sr = this.shadow.querySelector(`[data-sr="${kind}"]`)!;
+    if (value < 0) sr.textContent = '';
+    else if (kind === 'readers') sr.textContent = `${value} reading now.`;
+    else sr.textContent = value === 1 ? '1 comment.' : `${value} comments.`;
+  }
+
+  private setCount(kind: 'readers' | 'comments', value: number): void {
+    if (this.counts[kind] === value) return;
+    this.counts[kind] = value;
+    this.renderCount(kind);
+  }
+
+  private settlePending(): void {
+    const doc = this.session?.doc;
+    if (!doc || this.pending.size === 0 || doc.hasLocalChanges()) return;
+    this.pending.clear();
+    this.scheduleRender();
+  }
+
+  private post(): void {
+    const body = cleanBody(this.bodyInput.value);
+    if (!body) {
+      this.showError('Write a comment first.');
+      this.bodyInput.focus();
+      return;
+    }
+    const doc = this.session?.doc;
+    if (!doc || !this.loaded) {
+      this.showError('Comments aren’t connected yet. Try again in a moment.');
+      return;
+    }
+    const me = identities.ensure(this.nameInput.value);
+    this.nameInput.value = me.name;
+    const id = newId();
+    this.pending.add(id);
+    this.localIds.add(id);
+    try {
+      doc.update(
+        (root) =>
+          addComment(root, {
+            id,
+            author: { id: me.id, name: me.name },
+            body,
+            createdAt: Date.now(),
+          }),
+        'post a comment',
+      );
+    } catch (err) {
+      this.pending.delete(id);
+      console.warn('[yorkie-comments]', err);
+      this.showError(
+        'Couldn’t post your comment. Your text is still here; try again.',
+      );
+      return;
+    }
+    this.bodyInput.value = '';
+    this.updateLeft();
+    this.showError('');
+  }
+
+  private react(commentId: string, emoji: ReactionEmoji): void {
+    const doc = this.session?.doc;
+    if (!doc || !this.loaded) return;
+    const me = identities.ensure();
+    try {
+      doc.update(
+        (root) => toggleReaction(root, commentId, emoji, me.id),
+        'toggle a reaction',
+      );
+    } catch (err) {
+      console.warn('[yorkie-comments]', err);
+      this.showError('Couldn’t save your reaction. Try again.');
+      return;
+    }
+    this.expanded.delete(commentId);
+    // A chip that drops to zero hides; keep focus in the row.
+    queueMicrotask(() => {
+      const row = this.rows.get(commentId);
+      const chip = row?.chips.get(emoji)?.button;
+      if (row && chip?.hidden && this.shadow.activeElement === chip) {
+        row.add.focus();
+      }
+    });
+  }
+
+  private deleteComment(commentId: string, button: HTMLButtonElement): void {
+    if (!button.hasAttribute('data-armed')) {
+      button.setAttribute('data-armed', '');
+      button.textContent = 'Confirm';
+      button.setAttribute('aria-label', 'Confirm delete');
+      setTimeout(() => this.disarm(button), disarmAfter);
+      return;
+    }
+    const doc = this.session?.doc;
+    const me = identities.load();
+    if (!doc || !me) return;
+    const row = this.rows.get(commentId);
+    const next = row?.li.nextElementSibling ?? row?.li.previousElementSibling;
+    try {
+      doc.update(
+        (root) => removeComment(root, commentId, me.id),
+        'delete a comment',
+      );
+    } catch (err) {
+      console.warn('[yorkie-comments]', err);
+      this.showError('Couldn’t delete the comment. Try again.');
+      return;
+    }
+    queueMicrotask(() => {
+      const target = next?.querySelector<HTMLElement>('button:not([hidden])');
+      (target ?? this.bodyInput).focus();
+    });
+  }
+
+  private disarm(button: HTMLButtonElement): void {
+    if (!button.hasAttribute('data-armed')) return;
+    button.removeAttribute('data-armed');
+    button.textContent = 'Delete';
+    button.removeAttribute('aria-label');
+  }
+
+  private updateLeft(): void {
+    const left = bodyMax - [...this.bodyInput.value].length;
+    this.left.textContent =
+      left <= 200 ? `${Math.max(0, left)} characters left` : '';
+    this.left.classList.toggle('low', left <= 50);
+  }
+
+  private showError(text: string): void {
+    this.error.textContent = text;
+    this.error.hidden = !text;
+  }
+
+  private say(text: string): void {
+    this.live.textContent = text;
+  }
+
+  private announce(names: Array<string>): void {
+    this.announceQueue.push(...names);
+    if (!this.announceTimer) this.flushAnnouncements();
+  }
+
+  private flushAnnouncements(): void {
+    const text = announcement(this.announceQueue);
+    this.announceQueue = [];
+    if (!text) {
+      this.announceTimer = undefined;
+      return;
+    }
+    this.say(text);
+    this.announceTimer = setTimeout(() => {
+      this.announceTimer = undefined;
+      if (this.announceQueue.length) this.flushAnnouncements();
+    }, announceEvery);
+  }
+}

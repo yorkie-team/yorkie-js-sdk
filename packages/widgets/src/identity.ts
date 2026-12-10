@@ -1,0 +1,119 @@
+/*
+ * Copyright 2026 The Yorkie Authors. All rights reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+/**
+ * `Identity` is a visitor's browser-local identity. It lets a visitor delete
+ * their own comments and toggle their own reactions in this browser. It is a
+ * convenience, not authentication: anyone with the API key can write the
+ * thread.
+ */
+export type Identity = { id: string; name: string };
+
+export const identityStorageKey = 'yorkie-widgets:identity';
+export const nameMax = 40;
+
+// Control characters, zero-width space, direction marks, line and paragraph
+// separators, bidi embeddings and isolates, and the BOM. Zero-width
+// (non-)joiners stay: compound emoji and some scripts need them.
+const unsafe =
+  // eslint-disable-next-line no-control-regex
+  /[\u0000-\u001f\u007f-\u009f\u200b\u200e\u200f\u2028-\u202e\u2066-\u2069\ufeff]/g;
+
+/**
+ * `cleanName` strips unsafe characters, collapses blanks and cuts the name to
+ * `nameMax` code points.
+ */
+export function cleanName(raw: string): string {
+  const flat = raw.replace(unsafe, '').replace(/\s+/g, ' ').trim();
+  return [...flat].slice(0, nameMax).join('').trim();
+}
+
+/**
+ * `newId` is a random identifier for a visitor or a comment.
+ */
+export function newId(): string {
+  if (typeof crypto !== 'undefined' && crypto.randomUUID) {
+    return crypto.randomUUID();
+  }
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+}
+
+/**
+ * `IdentityStore` keeps the visitor's identity in `localStorage` and falls
+ * back to memory when storage is blocked (private windows, sandboxed frames,
+ * cleared site data), so the widget works either way.
+ */
+export class IdentityStore {
+  private memory: Identity | undefined;
+
+  constructor(private storage: () => Storage | undefined = defaultStorage) {}
+
+  /**
+   * `load` returns the stored identity, or undefined before the first post.
+   */
+  public load(): Identity | undefined {
+    if (this.memory) return this.memory;
+    try {
+      const raw = this.storage()?.getItem(identityStorageKey);
+      if (!raw) return undefined;
+      const value = JSON.parse(raw);
+      if (typeof value?.id === 'string' && value.id) {
+        this.memory = {
+          id: value.id,
+          name: typeof value.name === 'string' ? cleanName(value.name) : '',
+        };
+      }
+    } catch {
+      // Unreadable or malformed storage: behave as a first visit.
+    }
+    return this.memory;
+  }
+
+  /**
+   * `ensure` returns the identity, creating it on first use. A non-empty
+   * `name` replaces the stored name.
+   */
+  public ensure(name?: string): Identity {
+    const current = this.load();
+    const cleaned = name === undefined ? undefined : cleanName(name);
+    const next: Identity = {
+      id: current?.id ?? newId(),
+      name: cleaned ? cleaned : (current?.name ?? ''),
+    };
+    if (!current || current.name !== next.name) this.save(next);
+    return next;
+  }
+
+  private save(identity: Identity): void {
+    this.memory = identity;
+    try {
+      this.storage()?.setItem(identityStorageKey, JSON.stringify(identity));
+    } catch {
+      // Storage full or blocked: the identity lives for this page view.
+    }
+  }
+}
+
+/**
+ * `defaultStorage` is `localStorage`, or undefined where reading it throws.
+ */
+function defaultStorage(): Storage | undefined {
+  try {
+    return typeof localStorage === 'undefined' ? undefined : localStorage;
+  } catch {
+    return undefined;
+  }
+}
