@@ -16,7 +16,7 @@ pnpm sdk test                # Run all SDK tests (waits for the server first)
 pnpm sdk test test/integration/tree_test.ts  # Specific test file
 ```
 
-Package filters: `pnpm sdk`, `pnpm react`, `pnpm schema`, `pnpm prosemirror`, `pnpm devtools`
+Package filters: `pnpm sdk`, `pnpm react`, `pnpm schema`, `pnpm prosemirror`, `pnpm widgets`, `pnpm devtools`
 
 ## After Making Changes
 
@@ -55,6 +55,7 @@ pnpm sdk test      # plus the integration suites, with the server above running
 - **`sdk`** (`@yorkie-js/sdk`) — Core: client, documents, CRDTs, protobuf API
 - **`react`** (`@yorkie-js/react`) — React hooks/providers
 - **`prosemirror`** (`@yorkie-js/prosemirror`) — ProseMirror binding
+- **`widgets`** (`@yorkie-js/widgets`) — Drop-in Custom Elements (`<yorkie-comments>`), one CDN file with the SDK bundled
 - **`schema`** (`@yorkie-js/schema`) — ANTLR-based schema validation (`antlr/YorkieSchema.g4`)
 - **`devtools`** (`@yorkie-js/devtools`) — Chrome extension (Plasmo)
 

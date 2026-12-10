@@ -19,6 +19,7 @@
     "devtools": "pnpm --filter=@yorkie-js/devtools",
     "react": "pnpm --filter=@yorkie-js/react",
     "prosemirror": "pnpm --filter=@yorkie-js/prosemirror",
+    "widgets": "pnpm --filter=@yorkie-js/widgets",
     "schema": "pnpm --filter=@yorkie-js/schema",
     "vanilla-codemirror6": "pnpm --filter=vanilla-codemirror6",
     "vanilla-quill": "pnpm --filter=vanilla-quill",
