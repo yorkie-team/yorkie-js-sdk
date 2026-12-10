@@ -63,14 +63,16 @@ function normalizePercent(path: string): string {
 /**
  * `normalizeLocation` is the host and path that name a page: the host in
  * lowercase (the port kept), and the path with percent-escapes in one form,
- * a last `index.html` or `index.htm` segment dropped (in any case), and
- * trailing slashes dropped. The root path becomes empty.
+ * trailing slashes dropped, then a last `index.html` or `index.htm` segment
+ * (in any case) and the slashes before it. The root path becomes empty.
  */
 function normalizeLocation(location: {
   host: string;
   pathname: string;
 }): string {
+  // Slashes go first too, or `/blog/index.html/` keeps its index segment.
   const path = normalizePercent(location.pathname)
+    .replace(/\/+$/, '')
     .replace(/(^|\/)index\.html?$/i, '$1')
     .replace(/\/+$/, '');
   return location.host.toLowerCase() + path;

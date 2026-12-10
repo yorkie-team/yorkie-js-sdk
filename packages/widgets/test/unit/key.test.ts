@@ -64,7 +64,10 @@ describe('deriveDocumentKey', () => {
     expect(at('/blog/')).toBe(blog);
     expect(at('/blog/index.html')).toBe(blog);
     expect(at('/blog/INDEX.HTM')).toBe(blog);
+    expect(at('/blog/index.html/')).toBe(blog);
+    expect(at('/blog/index.html//')).toBe(blog);
     expect(at('/index.html')).toBe(at('/'));
+    expect(at('/index.html/')).toBe(at('/'));
     expect(at('/blogindex.html')).not.toBe(blog);
     expect(at('/index.html/more')).not.toBe(at('/more'));
   });

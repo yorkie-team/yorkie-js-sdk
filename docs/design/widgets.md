@@ -69,9 +69,10 @@ page share a thread:
   unreserved characters are decoded (`%7e` becomes `~`) and the rest are
   uppercased (`%2f` becomes `%2F`). `%2F` is never decoded, so `/a%2Fb` and
   `/a/b` stay apart. Malformed escapes such as `%zz` are kept as they are.
-- A last `index.html` or `index.htm` segment is dropped, in any case.
-- Trailing slashes are dropped, so `/blog`, `/blog/` and `/blog/index.html`
-  share a thread, and the root path is empty.
+- Trailing slashes are dropped, then a last `index.html` or `index.htm`
+  segment (in any case) and the slashes before it. So `/blog`, `/blog/`,
+  `/blog/index.html` and `/blog/index.html/` share a thread, and the root
+  path is empty.
 
 The path's case is kept, since servers may treat `/Post` and `/post` as two
 pages. The replacement alone would merge `/2024/post` and `/2024-post`; the
