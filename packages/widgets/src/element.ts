@@ -43,6 +43,9 @@ const arrivalLasts = 3600;
 const disarmAfter = 12000;
 const stallAfter = 10000;
 const pageSize = 50;
+// Live arrivals widen the window at most this far, so one bulk write of
+// thousands of comments cannot render them all in an open tab.
+const arrivalCeiling = 4 * pageSize;
 
 // One identity per browser, shared by every widget on the page.
 const identities = new IdentityStore();
@@ -871,7 +874,10 @@ export class YorkieComments extends HTMLElement {
       for (const view of views) {
         if (!this.known.has(view.id)) fresh.add(view.id);
       }
-      this.limit += fresh.size;
+      this.limit = Math.max(
+        this.limit,
+        Math.min(this.limit + fresh.size, arrivalCeiling),
+      );
     }
     this.known = new Set(views.map((view) => view.id));
     const shown = views.slice(0, this.limit);

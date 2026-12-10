@@ -94,6 +94,35 @@ describe('<yorkie-comments> on two pages', () => {
     expect(chip.getAttribute('aria-pressed')).toBe('true');
   });
 
+  it('caps how far a bulk write widens an open thread', async ({ task }) => {
+    const key = `comments-el-${task.id}-${Date.now()}`.replace(/[^\w.-]/g, '-');
+    const root = mount(key);
+    await waitFor(
+      () => root.querySelector('.w')!.getAttribute('data-phase') === 'live',
+    );
+    const client = new Client({ rpcAddr });
+    await client.activate();
+    const doc = new Document<CommentsRoot>(key);
+    await client.attach(doc);
+    doc.update((r) => {
+      for (let i = 1; i <= 250; i++) {
+        addComment(r, {
+          id: `bulk-${i}`,
+          author: { id: 'seed', name: 'seed' },
+          body: `bulk ${i}`,
+          createdAt: Date.now() + i,
+        });
+      }
+    });
+    await client.sync();
+    await client.deactivate();
+
+    const older = root.querySelector('.older') as HTMLButtonElement;
+    await waitFor(() => !older.hidden);
+    expect(rows(root)).toHaveLength(200);
+    expect(older.textContent).toBe('Show 50 older comments');
+  });
+
   it('shows the newest 50 and reveals older ones on request', async ({
     task,
   }) => {
