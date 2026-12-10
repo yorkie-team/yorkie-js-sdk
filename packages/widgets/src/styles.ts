@@ -377,6 +377,22 @@ kbd {
   animation-delay: calc(var(--i, 0) * 70ms);
 }
 
+.older {
+  display: block;
+  min-height: 44px;
+  margin: 0;
+  padding: 10px 0;
+  border: 0;
+  background: none;
+  color: var(--ink-soft);
+  text-decoration: underline;
+  text-decoration-thickness: var(--hair);
+  text-underline-offset: 3px;
+}
+.older:hover {
+  color: inherit;
+}
+
 /* Reactions */
 .rx {
   display: flex;

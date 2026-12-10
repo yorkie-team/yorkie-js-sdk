@@ -49,6 +49,7 @@ export const defaultRpcAddr = 'https://api.yorkie.dev';
 const announceEvery = 4000;
 const arrivalLasts = 3600;
 const disarmAfter = 4000;
+const pageSize = 50;
 
 // One identity per browser, shared by every widget on the page.
 const identities = new IdentityStore();
@@ -119,6 +120,7 @@ const shell = `
   </form>
   <p class="notice" hidden></p>
   <ol class="rows" aria-label="Comments, newest first"></ol>
+  <button class="older" type="button" hidden></button>
   <p class="foot"><a href="https://yorkie.dev" target="_blank" rel="noopener">Powered by Yorkie</a></p>
   <div class="sr" data-live aria-live="polite" aria-atomic="true"></div>
 </section>`;
@@ -240,6 +242,7 @@ export class YorkieComments extends HTMLElement {
   private error: HTMLParagraphElement;
   private notice: HTMLParagraphElement;
   private list: HTMLOListElement;
+  private older: HTMLButtonElement;
   private live: HTMLDivElement;
   private status: HTMLSpanElement;
 
@@ -253,6 +256,8 @@ export class YorkieComments extends HTMLElement {
   private pending = new Set<string>();
   private localIds = new Set<string>();
   private expanded = new Set<string>();
+  private known = new Set<string>();
+  private limit = pageSize;
   private counts: Record<'readers' | 'comments', number> = {
     readers: -1,
     comments: -1,
@@ -277,6 +282,7 @@ export class YorkieComments extends HTMLElement {
     this.error = $('.error');
     this.notice = $('.notice');
     this.list = $('.rows');
+    this.older = $('.older');
     this.live = $('[data-live]');
     this.status = $('.status');
     $<HTMLSpanElement>('.keys').textContent = isMac()
@@ -294,6 +300,7 @@ export class YorkieComments extends HTMLElement {
       }
     });
     this.bodyInput.addEventListener('input', () => this.updateLeft());
+    this.older.addEventListener('click', () => this.showOlder());
     this.nameInput.addEventListener('keydown', (event) => {
       if (event.key === 'Enter') {
         event.preventDefault();
@@ -540,6 +547,9 @@ export class YorkieComments extends HTMLElement {
     this.list.replaceChildren();
     this.rows.clear();
     this.expanded.clear();
+    this.known.clear();
+    this.limit = pageSize;
+    this.older.hidden = true;
     this.setCount('readers', -1);
     this.setCount('comments', -1);
     this.setPhase('idle');
@@ -631,20 +641,38 @@ export class YorkieComments extends HTMLElement {
     if (!doc || !this.loaded) return;
     const viewer = identities.load()?.id;
     const views = readComments(doc.getRoot(), viewer);
+
+    // Comments that landed since the last render. They join the top without
+    // pushing a row the reader already sees into "older".
+    const fresh = new Set<string>();
+    if (initial) {
+      this.limit = pageSize;
+    } else {
+      for (const view of views) {
+        if (!this.known.has(view.id)) fresh.add(view.id);
+      }
+      this.limit += fresh.size;
+    }
+    this.known = new Set(views.map((view) => view.id));
+    const shown = views.slice(0, this.limit);
+
     const seen = new Set<string>();
     const arrived: Array<string> = [];
-
-    views.forEach((view, index) => {
+    for (const view of views) {
+      if (fresh.has(view.id) && !this.localIds.has(view.id)) {
+        arrived.push(displayName(view.authorName));
+      }
+    }
+    shown.forEach((view, index) => {
       seen.add(view.id);
       let row = this.rows.get(view.id);
       if (!row) {
         row = this.createRow(view);
         this.rows.set(view.id, row);
-        if (!initial && !this.localIds.has(view.id)) {
+        if (fresh.has(view.id) && !this.localIds.has(view.id)) {
           const li = row.li;
           li.classList.add('arrived');
           setTimeout(() => li.classList.remove('arrived'), arrivalLasts);
-          arrived.push(displayName(view.authorName));
         }
       }
       this.updateRow(row, view, viewer);
@@ -655,19 +683,39 @@ export class YorkieComments extends HTMLElement {
       if (seen.has(id)) continue;
       row.li.remove();
       this.rows.delete(id);
-      this.pending.delete(id);
       this.expanded.delete(id);
     }
-    for (const id of this.localIds) {
-      if (!seen.has(id)) this.localIds.delete(id);
+    for (const id of this.pending) {
+      if (!this.known.has(id)) this.pending.delete(id);
     }
+    for (const id of this.localIds) {
+      if (!this.known.has(id)) this.localIds.delete(id);
+    }
+    const hidden = views.length - shown.length;
+    const next = Math.min(pageSize, hidden);
+    this.older.hidden = hidden === 0;
+    this.older.textContent =
+      next === 1 ? 'Show 1 older comment' : `Show ${next} older comments`;
     this.setCount('comments', views.length);
     this.renderNotice();
     if (arrived.length) this.announce(arrived);
   }
 
+  /**
+   * `showOlder` reveals the next page of older comments and moves focus to
+   * the first of them, so a keyboard user continues where the list grew.
+   */
+  private showOlder(): void {
+    const first = this.list.children.length;
+    this.limit += pageSize;
+    this.render(false);
+    const row = this.list.children[first] as HTMLElement | undefined;
+    row?.focus();
+  }
+
   private createRow(view: CommentView): Row {
     const li = el('li', 'row');
+    li.tabIndex = -1;
     const who = el('span', 'who');
     const msg = el('div', 'msg');
     const body = el('p', 'body', view.body);

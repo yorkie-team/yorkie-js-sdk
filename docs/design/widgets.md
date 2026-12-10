@@ -115,6 +115,14 @@ channels, so the channel cannot reuse the document key; channel keys use `.`
 as a path separator; and the hash keeps `a.b` and `a-b` apart and lets a
 120-character document key fit.
 
+### Long threads
+
+The list renders the newest 50 comments. Below them, "Show N older comments"
+reveals the next 50 and moves keyboard focus to the first row it added. New
+comments still land at the top and widen the window, so a row the reader
+already sees never slides into "older". The board's count is the whole
+thread.
+
 ### Identity
 
 `localStorage["yorkie-widgets:identity"] = { id, name }`, created on first post.

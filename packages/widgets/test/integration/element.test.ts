@@ -14,7 +14,9 @@
  * limitations under the License.
  */
 import { afterEach, describe, expect, it } from 'vitest';
+import { Client, Document } from '@yorkie-js/sdk';
 import '../../src/index';
+import { addComment, CommentsRoot } from '../../src/thread';
 
 const rpcAddr = process.env.TEST_RPC_ADDR || 'http://127.0.0.1:8080';
 
@@ -90,5 +92,47 @@ describe('<yorkie-comments> on two pages', () => {
     });
     // Both widgets share this browser's identity, so both mark it as own.
     expect(chip.getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('shows the newest 50 and reveals older ones on request', async ({
+    task,
+  }) => {
+    const key = `comments-el-${task.id}-${Date.now()}`.replace(/[^\w.-]/g, '-');
+    const client = new Client({ rpcAddr });
+    await client.activate();
+    const doc = new Document<CommentsRoot>(key);
+    await client.attach(doc);
+    doc.update((root) => {
+      for (let i = 1; i <= 55; i++) {
+        addComment(root, {
+          id: `old-${i}`,
+          author: { id: 'seed', name: 'seed' },
+          body: `comment ${i}`,
+          createdAt: 1765375320000 + i * 1000,
+        });
+      }
+    });
+    await client.sync();
+    await client.deactivate();
+
+    const root = mount(key);
+    await waitFor(() => rows(root).length === 50);
+    const older = root.querySelector('.older') as HTMLButtonElement;
+    expect(older.hidden).toBe(false);
+    expect(older.textContent).toBe('Show 5 older comments');
+    expect(rows(root)[0].querySelector('.body')!.textContent).toBe(
+      'comment 55',
+    );
+    expect(root.querySelector('[data-sr="comments"]')!.textContent).toBe(
+      '55 comments.',
+    );
+
+    older.click();
+    expect(rows(root)).toHaveLength(55);
+    expect(older.hidden).toBe(true);
+    expect(root.activeElement).toBe(rows(root)[50]);
+    expect(rows(root)[50].querySelector('.body')!.textContent).toBe(
+      'comment 5',
+    );
   });
 });
