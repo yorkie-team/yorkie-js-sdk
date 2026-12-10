@@ -307,7 +307,8 @@ export class YorkieComments extends HTMLElement {
   private loaded = false;
   private failure = '';
   private rows = new Map<string, Row>();
-  private pending = new Set<string>();
+  // Posted but not yet pushed: id to the body as posted.
+  private pending = new Map<string, string>();
   private localIds = new Set<string>();
   private expanded = new Set<string>();
   private known = new Set<string>();
@@ -730,19 +731,22 @@ export class YorkieComments extends HTMLElement {
    */
   private onRejected(session: Session): void {
     if (this.session !== session) return;
-    const unsaved = [...this.pending]
-      .map((id) => this.rows.get(id)?.body.textContent ?? '')
-      .filter(Boolean);
+    const unsaved = [...this.pending.values()];
     const draft = this.bodyInput.value.trim();
+    const focused = this.list.contains(this.shadow.activeElement);
     this.close(false);
     if (unsaved.length > 0) {
       this.bodyInput.value = [...unsaved, draft].filter(Boolean).join('\n\n');
       this.updateLeft();
     }
+    // The list just emptied under a focused chip or Delete.
+    if (focused) this.bodyInput.focus();
     this.showError(
-      unsaved.length > 0
-        ? 'The server refused your comment, so it wasn’t saved. Your text is back in the box; the thread may be full.'
-        : 'The server refused the last change, so it wasn’t saved. The thread may be full.',
+      unsaved.length === 0
+        ? 'The server refused the last change, so it wasn’t saved. The thread may be full.'
+        : this.bodyInput.value.length > bodyMax
+          ? 'The server refused your comments, so they weren’t saved. They’re back in the box but over the length limit; shorten them before posting. The thread may be full.'
+          : 'The server refused your comment, so it wasn’t saved. Your text is back in the box; the thread may be full.',
     );
     void this.connect();
   }
@@ -903,7 +907,7 @@ export class YorkieComments extends HTMLElement {
       const at = this.list.children[index];
       if (at !== row.li) this.list.insertBefore(row.li, at ?? null);
     });
-    for (const id of this.pending) {
+    for (const id of this.pending.keys()) {
       if (!this.known.has(id)) this.pending.delete(id);
     }
     for (const id of this.localIds) {
@@ -1128,7 +1132,7 @@ export class YorkieComments extends HTMLElement {
     const me = identities.ensure(this.nameInput.value);
     this.nameInput.value = me.name;
     const id = newId();
-    this.pending.add(id);
+    this.pending.set(id, body);
     this.localIds.add(id);
     try {
       doc.update(
