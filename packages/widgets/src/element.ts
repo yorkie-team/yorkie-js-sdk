@@ -303,6 +303,7 @@ export class YorkieComments extends HTMLElement {
   private leftBand = Infinity;
   private refocus = false;
   private rxSeq = 0;
+  private errorUntilLoad = false;
 
   constructor() {
     super();
@@ -560,14 +561,13 @@ export class YorkieComments extends HTMLElement {
           if (event.value === sdk.DocSyncStatus.Synced) this.settlePending();
         }),
         doc.subscribe('write-rejected', () => {
-          this.showError(
-            'The server refused the last change, so it was not saved. The thread may be full.',
-          );
+          queueMicrotask(() => this.onRejected(session));
         }),
       );
       await session.client.attach(doc);
       if (session.closed) return;
       this.loaded = true;
+      if (this.errorUntilLoad) this.showError('');
       this.setPhase(navigator.onLine === false ? 'offline' : 'live');
       this.render(true);
 
@@ -618,7 +618,33 @@ export class YorkieComments extends HTMLElement {
     this.older.hidden = true;
     this.setCount('readers', -1);
     this.setCount('comments', -1);
+    this.showError('');
     this.setPhase('idle');
+  }
+
+  /**
+   * `onRejected` handles a write the server refused. The SDK parks the
+   * document after that: nothing syncs until it is attached again, and a
+   * fresh attach drops the refused change. Unsaved comments go back into the
+   * composer before the reconnect clears their rows.
+   */
+  private onRejected(session: Session): void {
+    if (this.session !== session) return;
+    const unsaved = [...this.pending]
+      .map((id) => this.rows.get(id)?.body.textContent ?? '')
+      .filter(Boolean);
+    const draft = this.bodyInput.value.trim();
+    this.close(false);
+    if (unsaved.length > 0) {
+      this.bodyInput.value = [...unsaved, draft].filter(Boolean).join('\n\n');
+      this.updateLeft();
+    }
+    this.showError(
+      unsaved.length > 0
+        ? 'The server refused your comment, so it wasn’t saved. Your text is back in the box; the thread may be full.'
+        : 'The server refused the last change, so it wasn’t saved. The thread may be full.',
+    );
+    void this.connect();
   }
 
   private retry = () => {
@@ -990,6 +1016,7 @@ export class YorkieComments extends HTMLElement {
         this.retry();
         this.showError(
           'Comments weren’t connected. Reconnecting now; post again once they load.',
+          true,
         );
         return;
       }
@@ -1125,9 +1152,14 @@ export class YorkieComments extends HTMLElement {
     this.leftBand = band;
   }
 
-  private showError(text: string): void {
+  /**
+   * `showError` shows `text` under the composer. With `untilLoad`, the
+   * message clears once the thread loads.
+   */
+  private showError(text: string, untilLoad = false): void {
     this.error.textContent = text;
     this.error.hidden = !text;
+    this.errorUntilLoad = untilLoad;
   }
 
   /**
