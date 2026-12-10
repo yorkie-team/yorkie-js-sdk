@@ -252,22 +252,37 @@ function failureReason(err: unknown): string {
 }
 
 /**
- * `release` detaches and deactivates a session's client once.
+ * `settle` waits for `task` and ignores its failure, including a throw
+ * before it returns a promise: `detach` throws at once for a document whose
+ * attach never finished.
+ */
+async function settle(task: () => Promise<unknown>): Promise<void> {
+  try {
+    await task();
+  } catch {
+    // The caller goes on to the next step of the teardown.
+  }
+}
+
+/**
+ * `release` detaches and deactivates a session's client once. A failed
+ * detach never skips the deactivate, and a refused deactivate falls back to
+ * a keepalive one, which stops the client's loops and streams locally.
  */
 async function release(session: Session): Promise<void> {
   if (session.released) return;
   session.released = true;
-  const { client } = session;
+  const { client, doc, channel, keepalive } = session;
   if (!client.isActive()) return;
-  if (session.keepalive) {
-    await client.deactivate({ keepalive: true }).catch(() => undefined);
-    return;
+  if (!keepalive) {
+    if (doc) await settle(() => client.detach(doc));
+    if (channel) await settle(() => client.detach(channel));
   }
-  if (session.doc) await client.detach(session.doc).catch(() => undefined);
-  if (session.channel) {
-    await client.detach(session.channel).catch(() => undefined);
+  try {
+    await client.deactivate({ keepalive });
+  } catch {
+    await settle(() => client.deactivate({ keepalive: true }));
   }
-  await client.deactivate().catch(() => undefined);
 }
 
 /**
@@ -615,6 +630,9 @@ export class YorkieComments extends HTMLElement {
         rpcAddr: rpcAddr ?? defaultRpcAddr,
         apiKey,
         userAgent: sdk.userAgent,
+        // pagehide closes the session already. The SDK's own unload listener
+        // would keep every client a reconnect replaces alive with the page.
+        deactivateOnUnload: false,
       });
     } catch (err) {
       // A synchronous throw would otherwise leave "connecting" for good.
@@ -713,6 +731,10 @@ export class YorkieComments extends HTMLElement {
     this.pending.clear();
     this.stalled.clear();
     this.stallAnnounced = false;
+    // Arrivals queued from this thread are stale once it closes.
+    this.announceQueue = [];
+    clearTimeout(this.announceTimer);
+    this.announceTimer = undefined;
     // A reconnect renders from scratch; never show the last session's rows.
     this.list.replaceChildren();
     this.rows.clear();
