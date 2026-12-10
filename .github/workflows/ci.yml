@@ -43,6 +43,7 @@ jobs:
           pnpm sdk build
           pnpm react build
           pnpm prosemirror build
+          pnpm widgets build
 
       - name: Verify published package exports
         run: pnpm verify:exports
@@ -149,6 +150,12 @@ jobs:
         run: |
           pnpm react build
           pnpm react test
+
+      # Runs against the server started for the SDK tests above.
+      - name: Build and Test Widgets
+        run: |
+          pnpm widgets build
+          pnpm widgets test
 
       - name: Build and Test Schema
         run: |

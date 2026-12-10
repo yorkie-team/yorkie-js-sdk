@@ -15,6 +15,7 @@ This is a pnpm monorepo. See each package's README for details:
 - [packages/sdk/](packages/sdk/README.md) — Core SDK (`@yorkie-js/sdk`): client, documents, CRDTs
 - [packages/react/](packages/react/README.md) — React hooks and providers (`@yorkie-js/react`)
 - [packages/prosemirror/](packages/prosemirror/README.md) — ProseMirror binding (`@yorkie-js/prosemirror`)
+- [packages/widgets/](packages/widgets/README.md) — Drop-in realtime widgets for static pages (`@yorkie-js/widgets`)
 - [packages/schema/](packages/schema/README.md) — Schema validation (`@yorkie-js/schema`)
 - [packages/devtools/](packages/devtools/README.md) — Chrome devtools extension (`@yorkie-js/devtools`)
 - [examples/](examples/README.md) — Sample apps using the SDK

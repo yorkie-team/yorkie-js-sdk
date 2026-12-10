@@ -1,0 +1,47 @@
+{
+  "name": "@yorkie-js/widgets",
+  "version": "0.7.30",
+  "description": "Drop-in realtime widgets for static pages, powered by Yorkie",
+  "type": "module",
+  "unpkg": "./dist/yorkie-js-widgets.js",
+  "jsdelivr": "./dist/yorkie-js-widgets.js",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "publishConfig": {
+    "access": "public",
+    "main": "./dist/yorkie-js-widgets.js",
+    "module": "./dist/yorkie-js-widgets.js",
+    "types": "./dist/yorkie-js-widgets.d.ts",
+    "exports": {
+      ".": {
+        "types": "./dist/yorkie-js-widgets.d.ts",
+        "unpkg": "./dist/yorkie-js-widgets.js",
+        "import": "./dist/yorkie-js-widgets.js",
+        "default": "./dist/yorkie-js-widgets.js"
+      },
+      "./package.json": "./package.json"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "sideEffects": true,
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview",
+    "lint": "eslint . --fix --max-warnings=0 --ext .ts --flag v10_config_lookup_from_file",
+    "test": "pnpm wait:yorkie && vitest run",
+    "test:unit": "vitest run test/unit",
+    "wait:yorkie": "bash ../../scripts/wait-for-yorkie.sh"
+  },
+  "devDependencies": {
+    "@yorkie-js/sdk": "workspace:*",
+    "jsdom": "^27.2.0",
+    "typescript": "^5.9.3",
+    "vite": "^7.3.7",
+    "vite-plugin-dts": "^4.5.4",
+    "vitest": "^4.1.12"
+  }
+}

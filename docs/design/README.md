@@ -15,6 +15,7 @@ New design documents should be based on [TEMPLATE.md](TEMPLATE.md).
 - [One Live Element per createdAt](element-identity.md): Why a client can stop syncing for good after an undo, what closes the paths that get it there, and why the root cause needs a wire change
 - [React Chat Example](react-chat-example.md): A Slack-like example on a workspace Document plus one Document per channel; presence rail, per-person reactions, threads, and a real offline toggle
 - [Recovering from a Write Denial](write-denial-recovery.md): Report a `PermissionDenied` push as `auth-error`, and re-anchor the document in place with `Client.resync` instead of re-creating the client
+- [Widgets](widgets.md): Drop-in realtime Custom Elements for static pages, starting with `<yorkie-comments>`; one script tag, a public key, no backend
 - [Offline Local Persistence](offline-local-persistence.md): Persist a document and its un-pushed changes to IndexedDB so a reload survives, on top of a server-side stable actor; why rebase-on-restore is rejected
 
 ## Guidelines
