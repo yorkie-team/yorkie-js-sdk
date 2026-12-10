@@ -48,7 +48,8 @@ import {
 export const defaultRpcAddr = 'https://api.yorkie.dev';
 const announceEvery = 4000;
 const arrivalLasts = 3600;
-const disarmAfter = 4000;
+const disarmAfter = 12000;
+const stallAfter = 10000;
 const pageSize = 50;
 
 // One identity per browser, shared by every widget on the page.
@@ -79,6 +80,7 @@ type Session = {
 type Chip = { button: HTMLButtonElement; count: HTMLSpanElement };
 
 type Row = {
+  id: string;
   li: HTMLLIElement;
   who: HTMLSpanElement;
   body: HTMLParagraphElement;
@@ -88,6 +90,7 @@ type Row = {
   side: HTMLDivElement;
   time: HTMLTimeElement;
   face: string;
+  reactions: CommentView['reactions'];
   del?: HTMLButtonElement;
 };
 
@@ -115,13 +118,14 @@ const shell = `
     <textarea id="body" name="body" maxlength="${bodyMax}" rows="1"
       placeholder="Add a comment" aria-describedby="hint"></textarea>
     <button class="post" type="submit">Post</button>
-    <p class="hint" id="hint"><span class="keys"></span><span class="left" aria-live="polite"></span></p>
+    <p class="hint" id="hint"><span class="keys"></span><span class="left"></span></p>
     <p class="error" role="alert" hidden></p>
   </form>
-  <p class="notice" hidden></p>
+  <p class="notice" role="status" tabindex="-1" hidden></p>
   <ol class="rows" aria-label="Comments, newest first"></ol>
   <button class="older" type="button" hidden></button>
   <p class="foot"><a href="https://yorkie.dev" target="_blank" rel="noopener">Powered by Yorkie</a></p>
+  <div class="sr" data-status aria-live="polite" aria-atomic="true"></div>
   <div class="sr" data-live aria-live="polite" aria-atomic="true"></div>
 </section>`;
 
@@ -244,6 +248,7 @@ export class YorkieComments extends HTMLElement {
   private list: HTMLOListElement;
   private older: HTMLButtonElement;
   private live: HTMLDivElement;
+  private statusLive: HTMLDivElement;
   private status: HTMLSpanElement;
 
   private session?: Session;
@@ -265,6 +270,15 @@ export class YorkieComments extends HTMLElement {
   private renderQueued = false;
   private announceQueue: Array<string> = [];
   private announceTimer?: ReturnType<typeof setTimeout>;
+  private disarmTimers = new Map<
+    HTMLButtonElement,
+    ReturnType<typeof setTimeout>
+  >();
+  private stalled = new Set<string>();
+  private stallAnnounced = false;
+  private leftBand = Infinity;
+  private refocus = false;
+  private rxSeq = 0;
 
   constructor() {
     super();
@@ -284,6 +298,7 @@ export class YorkieComments extends HTMLElement {
     this.list = $('.rows');
     this.older = $('.older');
     this.live = $('[data-live]');
+    this.statusLive = $('[data-status]');
     this.status = $('.status');
     $<HTMLSpanElement>('.keys').textContent = isMac()
       ? '⌘ Enter to post'
@@ -543,6 +558,8 @@ export class YorkieComments extends HTMLElement {
     if (!session.connecting) void release(session);
     this.loaded = false;
     this.pending.clear();
+    this.stalled.clear();
+    this.stallAnnounced = false;
     // A reconnect renders from scratch; never show the last session's rows.
     this.list.replaceChildren();
     this.rows.clear();
@@ -556,6 +573,7 @@ export class YorkieComments extends HTMLElement {
   }
 
   private retry = () => {
+    this.refocus = true;
     this.close(false);
     void this.connect();
   };
@@ -615,16 +633,39 @@ export class YorkieComments extends HTMLElement {
     }
     if (!text) {
       this.notice.hidden = true;
+      this.restoreFocus();
       return;
     }
-    this.notice.replaceChildren(document.createTextNode(text));
-    if (retry) {
-      const button = el('button', 'retry', 'Try again');
-      button.type = 'button';
-      button.addEventListener('click', this.retry);
-      this.notice.append(button);
+    if (this.notice.firstChild?.textContent !== text || retry) {
+      this.notice.replaceChildren(document.createTextNode(text));
+      if (retry) {
+        const button = el('button', 'retry', 'Try again');
+        button.type = 'button';
+        button.addEventListener('click', this.retry);
+        this.notice.append(button);
+      }
     }
     this.notice.hidden = false;
+    this.restoreFocus();
+  }
+
+  /**
+   * `restoreFocus` keeps focus somewhere sensible after "Try again": on the
+   * notice while loading, on the new "Try again" if it fails again, and on
+   * the comment field once the thread loads.
+   */
+  private restoreFocus(): void {
+    if (!this.refocus) return;
+    const retry = this.notice.querySelector<HTMLButtonElement>('.retry');
+    if (!this.notice.hidden && retry) {
+      retry.focus();
+      this.refocus = false;
+    } else if (!this.notice.hidden) {
+      this.notice.focus();
+    } else if (this.loaded) {
+      this.bodyInput.focus();
+      this.refocus = false;
+    }
   }
 
   private scheduleRender(): void {
@@ -722,8 +763,17 @@ export class YorkieComments extends HTMLElement {
     const sending = el('p', 'sending');
     sending.hidden = true;
     const rx = el('div', 'rx');
+    rx.id = `rx-${++this.rxSeq}`;
     rx.setAttribute('role', 'group');
     rx.setAttribute('aria-label', 'Reactions');
+    rx.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape' || !this.expanded.has(view.id)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      this.expanded.delete(view.id);
+      this.render(false);
+      this.rows.get(view.id)?.add.focus();
+    });
 
     const chips = new Map<ReactionEmoji, Chip>();
     for (const emoji of reactionEmojis) {
@@ -741,11 +791,16 @@ export class YorkieComments extends HTMLElement {
     const add = el('button', 'add');
     add.type = 'button';
     add.setAttribute('aria-label', 'Add reaction');
+    add.setAttribute('aria-controls', rx.id);
     add.append(fromTemplate(addIcon, 'icon'));
     add.addEventListener('click', () => {
-      if (this.expanded.has(view.id)) this.expanded.delete(view.id);
-      else this.expanded.add(view.id);
-      this.scheduleRender();
+      const open = !this.expanded.has(view.id);
+      if (open) this.expanded.add(view.id);
+      else this.expanded.delete(view.id);
+      this.render(false);
+      // Opening moves focus to the first choice; Escape brings it back.
+      if (open)
+        this.rows.get(view.id)?.chips.get(reactionEmojis[0])?.button.focus();
     });
     rx.append(add);
     msg.append(body, sending, rx);
@@ -754,7 +809,19 @@ export class YorkieComments extends HTMLElement {
     const time = el('time', 't');
     side.append(time);
     li.append(who, msg, side);
-    return { li, who, body, sending, chips, add, side, time, face: '' };
+    return {
+      id: view.id,
+      li,
+      who,
+      body,
+      sending,
+      chips,
+      add,
+      side,
+      time,
+      face: '',
+      reactions: view.reactions,
+    };
   }
 
   private updateRow(row: Row, view: CommentView, viewer?: string): void {
@@ -766,7 +833,11 @@ export class YorkieComments extends HTMLElement {
     row.li.classList.toggle('pending', pending);
     row.sending.hidden = !pending;
     row.sending.textContent =
-      this.phase === 'offline' ? 'Waiting for connection…' : 'Sending…';
+      this.phase === 'offline'
+        ? 'Waiting for connection…'
+        : this.stalled.has(view.id)
+          ? 'Still sending. Check your connection.'
+          : 'Sending…';
 
     const face = timeFace(view.createdAt);
     const faceKey = face.tiles.join('');
@@ -790,6 +861,7 @@ export class YorkieComments extends HTMLElement {
     }
 
     const expanded = this.expanded.has(view.id);
+    row.reactions = view.reactions;
     for (const { emoji, count, mine } of view.reactions) {
       const chip = row.chips.get(emoji)!;
       chip.button.hidden = count === 0 && !expanded;
@@ -851,6 +923,8 @@ export class YorkieComments extends HTMLElement {
     const doc = this.session?.doc;
     if (!doc || this.pending.size === 0 || doc.hasLocalChanges()) return;
     this.pending.clear();
+    this.stalled.clear();
+    this.stallAnnounced = false;
     this.scheduleRender();
   }
 
@@ -863,6 +937,13 @@ export class YorkieComments extends HTMLElement {
     }
     const doc = this.session?.doc;
     if (!doc || !this.loaded) {
+      if (this.phase === 'error') {
+        this.retry();
+        this.showError(
+          'Comments weren’t connected. Reconnecting now; post again once they load.',
+        );
+        return;
+      }
       this.showError('Comments aren’t connected yet. Try again in a moment.');
       return;
     }
@@ -893,12 +974,36 @@ export class YorkieComments extends HTMLElement {
     this.bodyInput.value = '';
     this.updateLeft();
     this.showError('');
+    const session = this.session;
+    setTimeout(() => this.checkStall(session, id), stallAfter);
+  }
+
+  /**
+   * `checkStall` flags a post that is still pending after `stallAfter` ms, so
+   * "Sending…" does not sit there forever with no hint.
+   */
+  private checkStall(session: Session | undefined, id: string): void {
+    if (this.session !== session || !this.pending.has(id)) return;
+    this.stalled.add(id);
+    if (!this.stallAnnounced && this.phase !== 'offline') {
+      this.stallAnnounced = true;
+      this.say('Still sending. Check your connection.');
+    }
+    this.scheduleRender();
   }
 
   private react(commentId: string, emoji: ReactionEmoji): void {
     const doc = this.session?.doc;
     if (!doc || !this.loaded) return;
     const me = identities.ensure();
+    const row = this.rows.get(commentId);
+    const chip = row?.chips.get(emoji)?.button;
+    const state = row?.reactions.find((r) => r.emoji === emoji);
+    // Un-reacting the last reaction hides the chip; move focus to the row's
+    // add button first so it never falls to the page.
+    if (row && state?.mine && state.count <= 1) {
+      if (this.shadow.activeElement === chip) row.add.focus();
+    }
     try {
       doc.update(
         (root) => toggleReaction(root, commentId, emoji, me.id),
@@ -910,14 +1015,6 @@ export class YorkieComments extends HTMLElement {
       return;
     }
     this.expanded.delete(commentId);
-    // A chip that drops to zero hides; keep focus in the row.
-    queueMicrotask(() => {
-      const row = this.rows.get(commentId);
-      const chip = row?.chips.get(emoji)?.button;
-      if (row && chip?.hidden && this.shadow.activeElement === chip) {
-        row.add.focus();
-      }
-    });
   }
 
   private deleteComment(commentId: string, button: HTMLButtonElement): void {
@@ -925,9 +1022,14 @@ export class YorkieComments extends HTMLElement {
       button.setAttribute('data-armed', '');
       button.textContent = 'Confirm';
       button.setAttribute('aria-label', 'Confirm delete');
-      setTimeout(() => this.disarm(button), disarmAfter);
+      this.say('Press again to delete.');
+      this.disarmTimers.set(
+        button,
+        setTimeout(() => this.disarm(button), disarmAfter),
+      );
       return;
     }
+    this.disarm(button);
     const doc = this.session?.doc;
     const me = identities.load();
     if (!doc || !me) return;
@@ -943,6 +1045,7 @@ export class YorkieComments extends HTMLElement {
       this.showError('Couldn’t delete the comment. Try again.');
       return;
     }
+    this.say('Comment deleted.');
     queueMicrotask(() => {
       const target = next?.querySelector<HTMLElement>('button:not([hidden])');
       (target ?? this.bodyInput).focus();
@@ -950,6 +1053,8 @@ export class YorkieComments extends HTMLElement {
   }
 
   private disarm(button: HTMLButtonElement): void {
+    clearTimeout(this.disarmTimers.get(button));
+    this.disarmTimers.delete(button);
     if (!button.hasAttribute('data-armed')) return;
     button.removeAttribute('data-armed');
     button.textContent = 'Delete';
@@ -957,10 +1062,18 @@ export class YorkieComments extends HTMLElement {
   }
 
   private updateLeft(): void {
-    const left = bodyMax - [...this.bodyInput.value].length;
-    this.left.textContent =
-      left <= 200 ? `${Math.max(0, left)} characters left` : '';
+    const left = Math.max(0, bodyMax - [...this.bodyInput.value].length);
+    this.left.textContent = left <= 200 ? `${left} characters left` : '';
     this.left.classList.toggle('low', left <= 50);
+    // The count is linked to the field by aria-describedby; announce only
+    // when it crosses 50, 10 and 0, not on every keystroke.
+    const band = left === 0 ? 0 : left <= 10 ? 10 : left <= 50 ? 50 : Infinity;
+    if (band < this.leftBand) {
+      this.say(
+        left === 0 ? 'Character limit reached.' : `${left} characters left.`,
+      );
+    }
+    this.leftBand = band;
   }
 
   private showError(text: string): void {
@@ -968,8 +1081,14 @@ export class YorkieComments extends HTMLElement {
     this.error.hidden = !text;
   }
 
+  /**
+   * `say` announces a status message. Arrivals use their own region so the
+   * two never overwrite each other.
+   */
   private say(text: string): void {
-    this.live.textContent = text;
+    // Re-announce a repeated message by making it differ by a trailing space.
+    const same = this.statusLive.textContent === text;
+    this.statusLive.textContent = same ? text + '\u00a0' : text;
   }
 
   private announce(names: Array<string>): void {
@@ -984,7 +1103,7 @@ export class YorkieComments extends HTMLElement {
       this.announceTimer = undefined;
       return;
     }
-    this.say(text);
+    this.live.textContent = text;
     this.announceTimer = setTimeout(() => {
       this.announceTimer = undefined;
       if (this.announceQueue.length) this.flushAnnouncements();

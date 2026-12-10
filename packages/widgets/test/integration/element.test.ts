@@ -135,4 +135,59 @@ describe('<yorkie-comments> on two pages', () => {
       'comment 5',
     );
   });
+
+  it('keeps keyboard focus in the row for reactions and delete', async ({
+    task,
+  }) => {
+    const key = `comments-el-${task.id}-${Date.now()}`.replace(/[^\w.-]/g, '-');
+    const root = mount(key);
+    await waitFor(
+      () => root.querySelector('.w')!.getAttribute('data-phase') === 'live',
+    );
+    const body = root.querySelector('#body') as HTMLTextAreaElement;
+    body.value = 'Focus check';
+    body.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true }),
+    );
+    await waitFor(() => rows(root).length === 1);
+    const row = rows(root)[0];
+    const add = row.querySelector('.add') as HTMLButtonElement;
+    const first = row.querySelector('.chip') as HTMLButtonElement;
+    const status = root.querySelector('[data-status]')!;
+
+    // Opening the picker moves focus to the first choice; Escape returns it.
+    add.click();
+    expect(add.getAttribute('aria-expanded')).toBe('true');
+    expect(add.getAttribute('aria-controls')).toBe(
+      row.querySelector('.rx')!.id,
+    );
+    expect(root.activeElement).toBe(first);
+    first.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+    );
+    expect(add.getAttribute('aria-expanded')).toBe('false');
+    expect(root.activeElement).toBe(add);
+
+    // Un-reacting the only reaction moves focus to add before the chip hides.
+    add.click();
+    first.click();
+    await waitFor(() => !first.hidden && first.textContent!.includes('1'));
+    first.focus();
+    first.click();
+    await waitFor(() => first.hidden);
+    expect(root.activeElement).toBe(add);
+
+    // Delete arms, announces, and disarms on blur.
+    const del = row.querySelector('.del') as HTMLButtonElement;
+    del.focus();
+    del.click();
+    expect(del.hasAttribute('data-armed')).toBe(true);
+    expect(status.textContent).toBe('Press again to delete.');
+    del.blur();
+    expect(del.hasAttribute('data-armed')).toBe(false);
+    del.click();
+    del.click();
+    await waitFor(() => rows(root).length === 0);
+    expect(status.textContent).toBe('Comment deleted.');
+  });
 });

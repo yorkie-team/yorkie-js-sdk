@@ -36,7 +36,10 @@ export const styles = `
   --split: color-mix(in srgb, var(--board-bg), #000 50%);
   --ink-soft: color-mix(in srgb, currentColor 66%, transparent);
   --ink-rule: color-mix(in srgb, currentColor 18%, transparent);
-  --focus: color-mix(in srgb, var(--live) 55%, currentColor);
+  /* Fixed per theme: a mix with currentColor re-resolved per element and
+     fell to about 1.3:1 on filled controls. Both clear 3:1 on the host
+     ground the 2px offset ring sits on. */
+  --focus: var(--yorkie-focus, #8a5a00);
   --danger: #b42318;
   --danger-ink: #fff;
   --hair: 1px;
@@ -45,12 +48,13 @@ export const styles = `
     'Segoe UI', Roboto, sans-serif);
   --mono: var(--yorkie-mono-font, ui-monospace, 'SF Mono', Menlo, Consolas,
     monospace);
-  font-size: clamp(15px, 0.85em, 17px);
+  font-size: max(15px, 0.85em);
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
 .w.dark {
   --board-bg: color-mix(in srgb, var(--yorkie-board-bg, #16181b), #fff 9%);
+  --focus: var(--yorkie-focus, #f2b01e);
   --danger: #ff8a7a;
   --danger-ink: #16181b;
 }
@@ -91,23 +95,23 @@ export const styles = `
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 22px;
-  padding: 10px 14px;
+  gap: 0.67em 1.8em;
+  padding: 0.83em 1.17em;
   border-radius: 4px;
   background: var(--board-bg);
   color: var(--board-fg);
-  font: 600 12px/1 var(--ui);
+  font: 600 0.8em/1 var(--ui);
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
 .unit {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 0.67em;
 }
 .dot {
-  width: 7px;
-  height: 7px;
+  width: 0.6em;
+  height: 0.6em;
   border-radius: 50%;
   background: var(--live);
 }
@@ -131,12 +135,12 @@ export const styles = `
 .flap {
   position: relative;
   display: inline-block;
-  width: 18px;
-  height: 26px;
+  width: 1em;
+  height: 1.45em;
   border-radius: 2px;
   background: var(--tile);
   color: var(--board-fg);
-  font: 600 18px/26px var(--mono);
+  font: 600 1.5em/1.45 var(--mono);
   font-variant-numeric: tabular-nums;
   letter-spacing: 0;
   text-align: center;
@@ -225,8 +229,13 @@ button:disabled {
   border-radius: 4px;
   background: var(--board-bg);
   color: var(--board-fg);
-  font: 600 14px/1 var(--ui);
+  font: 600 0.94em/1 var(--ui);
   transition: background-color 160ms var(--ease);
+}
+.w.dark .post {
+  /* The lifted fill sits close to a dark ground; give the control an edge
+     that clears 3:1 against both. */
+  box-shadow: inset 0 0 0 1px #8b8d92;
 }
 .post:hover:not(:disabled) {
   background: var(--tile);
@@ -241,7 +250,7 @@ button:disabled {
   gap: 12px;
   margin: 0;
   color: var(--ink-soft);
-  font: 12px/1.4 var(--ui);
+  font: 0.8em/1.4 var(--ui);
 }
 kbd {
   font: inherit;
@@ -253,7 +262,7 @@ kbd {
   grid-column: 1 / -1;
   margin: 0;
   color: var(--danger);
-  font: 13px/1.4 var(--ui);
+  font: 0.87em/1.4 var(--ui);
 }
 
 /* Notices: connecting, empty, offline, failure, configuration */
@@ -271,7 +280,7 @@ kbd {
   border: var(--hair) dashed var(--ink-soft);
   border-radius: 4px;
   color: inherit;
-  font: 14px/1.5 var(--ui);
+  font: 0.94em/1.5 var(--ui);
 }
 .notice code {
   font: 0.92em var(--mono);
@@ -316,7 +325,8 @@ kbd {
     color-mix(in srgb, var(--live) 18%, transparent),
     transparent 60%
   );
-  animation: wash 2.8s var(--ease) 0.6s forwards;
+  /* Holds for about two seconds, then fades. */
+  animation: wash 1.2s ease-in 2s forwards;
   pointer-events: none;
 }
 @keyframes wash {
@@ -324,8 +334,11 @@ kbd {
     opacity: 0;
   }
 }
+.row:focus-visible {
+  outline-offset: -2px;
+}
 .who {
-  font: 600 14px/1.5 var(--ui);
+  font: 600 0.94em/1.5 var(--ui);
 }
 .msg {
   min-width: 0;
@@ -338,7 +351,7 @@ kbd {
 .sending {
   margin: 4px 0 0;
   color: var(--ink-soft);
-  font: 12px/1.4 var(--ui);
+  font: 0.8em/1.4 var(--ui);
 }
 .side {
   display: flex;
@@ -350,13 +363,13 @@ kbd {
 .t {
   display: inline-flex;
   gap: 2px;
-  font: 500 13px/20px var(--mono);
+  font: 500 0.87em/1.54 var(--mono);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 .t b {
-  width: 13px;
-  height: 20px;
+  width: 1em;
+  height: 1.54em;
   border-radius: 2px;
   background: var(--board-bg);
   color: var(--board-fg);
@@ -412,7 +425,7 @@ kbd {
   border: var(--hair) solid var(--ink-soft);
   border-radius: 13px;
   background: transparent;
-  font: 12px/1 var(--ui);
+  font: 0.8em/1 var(--ui);
   font-variant-numeric: tabular-nums;
   transition:
     background-color 160ms var(--ease),
@@ -442,11 +455,11 @@ kbd {
   border-color: currentColor;
 }
 .add svg {
-  width: 16px;
-  height: 16px;
+  width: 1.35em;
+  height: 1.35em;
 }
 
-/* Delete: an outline control, filled only on hover and focus */
+/* Delete: an outline control, filled only once armed */
 .del {
   min-height: 24px;
   padding: 4px 8px;
@@ -454,10 +467,12 @@ kbd {
   border-radius: 4px;
   background: transparent;
   color: var(--ink-soft);
-  font: 600 12px/1 var(--ui);
+  font: 600 0.8em/1 var(--ui);
 }
-.del:hover,
-.del:focus-visible,
+.del:hover {
+  border-color: currentColor;
+  color: inherit;
+}
 .del[data-armed] {
   border-color: var(--danger);
   background: var(--danger);
@@ -468,7 +483,7 @@ kbd {
 .foot {
   margin: 14px 0 0;
   text-align: right;
-  font: 12px/1.4 var(--ui);
+  font: 0.8em/1.4 var(--ui);
 }
 .foot a {
   color: var(--ink-soft);
@@ -512,11 +527,20 @@ kbd {
     grid-column: 1;
     grid-row: 1;
   }
+  /* Time stays top right; Delete moves under the message so the visual
+     order matches the tab order (reactions, then Delete). */
   .side {
+    display: contents;
+  }
+  .t {
     grid-column: 2;
     grid-row: 1;
-    flex-direction: row-reverse;
-    align-items: center;
+    justify-self: end;
+  }
+  .del {
+    grid-column: 2;
+    grid-row: 3;
+    justify-self: end;
   }
   .msg {
     grid-column: 1 / -1;

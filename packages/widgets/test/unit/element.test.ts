@@ -79,6 +79,31 @@ describe('<yorkie-comments> without a server', () => {
     );
   });
 
+  it('announces the characters left only at 50, 10 and 0', () => {
+    const node = mount({ theme: 'light' });
+    const root = node.shadowRoot!;
+    const body = root.querySelector('#body') as HTMLTextAreaElement;
+    const status = root.querySelector('[data-status]')!;
+    expect(root.querySelector('.left')!.hasAttribute('aria-live')).toBe(false);
+    const type = (n: number) => {
+      body.value = 'x'.repeat(n);
+      body.dispatchEvent(new Event('input'));
+    };
+    type(1900);
+    expect(status.textContent).toBe('');
+    type(1950);
+    expect(status.textContent).toBe('50 characters left.');
+    type(1960);
+    expect(status.textContent).toBe('50 characters left.');
+    type(1991);
+    expect(status.textContent).toBe('9 characters left.');
+    type(2000);
+    expect(status.textContent).toBe('Character limit reached.');
+    type(10);
+    type(1950);
+    expect(status.textContent).toBe('50 characters left.');
+  });
+
   it('follows the theme attribute', () => {
     const node = mount({ theme: 'dark' });
     const w = node.shadowRoot!.querySelector('.w')!;

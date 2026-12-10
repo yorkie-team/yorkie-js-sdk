@@ -46,14 +46,21 @@ counter strip at the top owns its colors, which you can change from the host:
 yorkie-comments {
   --yorkie-board-bg: #16181b; /* strip and time tiles */
   --yorkie-board-fg: #f1f0ea; /* digits and labels */
-  --yorkie-board-live: #f2b01e; /* live dot, arrivals, focus */
+  --yorkie-board-live: #f2b01e; /* live dot and arrivals */
+  --yorkie-focus: #8a5a00; /* focus ring; #f2b01e on dark */
   --yorkie-ui-font: system-ui, sans-serif; /* labels and buttons */
   --yorkie-mono-font: ui-monospace, monospace; /* digit tiles */
 }
 ```
 
 On a dark host the strip lifts one step instead of disappearing. Motion
-follows `prefers-reduced-motion`.
+follows `prefers-reduced-motion`, and text sizes follow the host's font size.
+
+`theme="auto"` reads the host's text color. If you force `theme`, make it match
+the page behind the widget: the list draws on the host's background, so a
+`dark` widget on a light page has light text on a light ground. The focus ring
+color is chosen per theme to keep 3:1 against that background; set
+`--yorkie-focus` if your background is neither near white nor near black.
 
 ## Trust model
 
