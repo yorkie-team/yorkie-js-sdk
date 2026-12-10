@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 import type { JSONObject } from '@yorkie-js/sdk';
-import { cleanName } from './identity';
+import { cleanName, idPattern } from './identity';
 
 export const bodyMax = 2000;
 export const reactionEmojis = ['👍', '🎉', '❤️', '👀'] as const;
@@ -32,9 +32,6 @@ export const commentPrefix = 'c_';
  * time beyond it reads as unknown instead of breaking `toISOString`.
  */
 export const maxTime = 8.64e15;
-
-// Comment ids become object keys, which must not contain `.`.
-const idPattern = /^[A-Za-z0-9_-]{1,64}$/;
 
 /**
  * `CommentData` is one comment as stored in the thread document. `createdAt`
@@ -80,7 +77,11 @@ const unsafe =
  * undefined when nothing is left to post.
  */
 export function cleanBody(raw: string): string | undefined {
+  // A stored body can be any size; cut it before the regex chain so one
+  // hostile comment does not cost every render. Honest input is far under
+  // this (the textarea stops at `bodyMax` UTF-16 units).
   const text = raw
+    .slice(0, bodyMax * 4)
     .replace(/\r\n?/g, '\n')
     .replace(unsafe, '')
     .replace(/[^\S\n]+/g, ' ')

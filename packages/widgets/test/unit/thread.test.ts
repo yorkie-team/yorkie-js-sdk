@@ -55,6 +55,10 @@ describe('cleanBody', () => {
   it('caps the body', () => {
     expect([...cleanBody('x'.repeat(bodyMax + 50))!].length).toBe(bodyMax);
   });
+
+  it('reads only the head of an oversized stored body', () => {
+    expect(cleanBody(' '.repeat(bodyMax * 4) + 'tail')).toBeUndefined();
+  });
 });
 
 describe('thread model', () => {

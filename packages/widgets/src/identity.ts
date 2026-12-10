@@ -25,6 +25,12 @@ export type Identity = { id: string; name: string };
 export const identityStorageKey = 'yorkie-widgets:identity';
 export const nameMax = 40;
 
+/**
+ * `idPattern` is the shape of a visitor or comment id. Ids become object
+ * keys, which must not contain `.`.
+ */
+export const idPattern = /^[A-Za-z0-9_-]{1,64}$/;
+
 // Control characters, zero-width space, direction marks, line and paragraph
 // separators, bidi embeddings and isolates, and the BOM. Zero-width
 // (non-)joiners stay: compound emoji and some scripts need them.
@@ -58,6 +64,8 @@ export function newId(): string {
  */
 export class IdentityStore {
   private memory: Identity | undefined;
+  // Whether `memory` came from, or reached, storage.
+  private persisted = false;
 
   constructor(private storage: () => Storage | undefined = defaultStorage) {}
 
@@ -70,7 +78,9 @@ export class IdentityStore {
       const raw = this.storage()?.getItem(identityStorageKey);
       if (!raw) return undefined;
       const value = JSON.parse(raw);
-      if (typeof value?.id === 'string' && value.id) {
+      // Any other shape (a dotted id cannot key a reaction) is a first visit.
+      if (typeof value?.id === 'string' && idPattern.test(value.id)) {
+        this.persisted = true;
         this.memory = {
           id: value.id,
           name: typeof value.name === 'string' ? cleanName(value.name) : '',
@@ -84,10 +94,15 @@ export class IdentityStore {
 
   /**
    * `forget` drops the cached identity so the next `load` reads storage
-   * again. Another tab may have created or renamed it.
+   * again. Another tab may have created or renamed it. An identity that
+   * never reached storage stays unless storage now holds one: losing it
+   * would cost this visitor Delete on their own comments.
    */
   public forget(): void {
+    const memoryOnly = this.persisted ? undefined : this.memory;
     this.memory = undefined;
+    this.persisted = false;
+    if (memoryOnly && !this.load()) this.memory = memoryOnly;
   }
 
   /**
@@ -108,8 +123,11 @@ export class IdentityStore {
   private save(identity: Identity): void {
     this.memory = identity;
     try {
-      this.storage()?.setItem(identityStorageKey, JSON.stringify(identity));
+      const storage = this.storage();
+      storage?.setItem(identityStorageKey, JSON.stringify(identity));
+      this.persisted = !!storage;
     } catch {
+      this.persisted = false;
       // Storage full or blocked: the identity lives for this page view.
     }
   }

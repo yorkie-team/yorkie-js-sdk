@@ -105,6 +105,32 @@ describe('IdentityStore', () => {
     expect(new IdentityStore(() => storage).load()).toBeUndefined();
     storage.setItem(identityStorageKey, JSON.stringify({ name: 'no id' }));
     expect(new IdentityStore(() => storage).load()).toBeUndefined();
+    // A dotted id cannot key a reaction, so it would fail silently.
+    storage.setItem(identityStorageKey, JSON.stringify({ id: 'a.b' }));
+    expect(new IdentityStore(() => storage).load()).toBeUndefined();
+  });
+
+  it('keeps a memory-only identity when another tab clears storage', () => {
+    const storage = memoryStorage();
+    const full = {
+      ...storage,
+      getItem: (key: string) => storage.getItem(key),
+      setItem: () => {
+        throw new Error('QuotaExceededError');
+      },
+    } as Storage;
+    const store = new IdentityStore(() => full);
+    const me = store.ensure('guest');
+    store.forget(); // storage event with key null: localStorage.clear()
+    expect(store.load()).toEqual(me);
+
+    // Once storage holds an identity, the tab converges on it.
+    storage.setItem(
+      identityStorageKey,
+      JSON.stringify({ id: 'other-tab', name: 'jkim' }),
+    );
+    store.forget();
+    expect(store.load()?.id).toBe('other-tab');
   });
 });
 
