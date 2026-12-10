@@ -695,8 +695,25 @@ kbd {
     gap: 2px;
   }
 }
+/* Phones: one line fit a 358px column only with one-digit counts, and a
+   wrap dropped the status to the second line, away from its dot. The board
+   takes two lines on purpose instead: the dot, Reading now and the status
+   on the first, Comments under Reading now. */
+@container (max-width: 400px) {
+  .w[data-strip='full'] .pair {
+    display: contents;
+  }
+  .w[data-strip='full'] .end {
+    order: 1;
+  }
+  .w[data-strip='full'] .pair > .unit {
+    order: 2;
+    flex-basis: 100%;
+    padding-inline-start: calc(0.6em + 6px);
+  }
+}
 @container (max-width: 480px) {
-  /* One line at a 358px container (a 390px phone). */
+  /* Tighter tracking and gaps keep the board's lines short. */
   .board {
     gap: 8px 12px;
     padding: 9px 10px;
