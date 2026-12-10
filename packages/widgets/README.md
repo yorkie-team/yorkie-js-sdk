@@ -1,0 +1,85 @@
+# Yorkie Widgets
+
+Drop-in realtime widgets for static pages: one script tag and one element,
+with no build step and no backend of your own. The first widget,
+`<yorkie-comments>`, is a live comment thread with reactions and a count of
+the people reading the page now.
+
+## Install
+
+```html
+<script
+  type="module"
+  src="https://cdn.jsdelivr.net/npm/@yorkie-js/widgets/dist/yorkie-js-widgets.js"
+></script>
+
+<yorkie-comments api-key="YOUR_PUBLIC_API_KEY"></yorkie-comments>
+```
+
+The file is one ES module with `@yorkie-js/sdk` bundled in. unpkg serves the
+same file at `https://unpkg.com/@yorkie-js/widgets`. Get a public API key from
+your project in the [Yorkie Dashboard](https://yorkie.dev/dashboard).
+
+The widget connects when it scrolls within 200px of the viewport, and releases
+the connection when the element leaves the page.
+
+## Attributes
+
+| Attribute      | Default                         | Meaning                                                        |
+| -------------- | ------------------------------- | -------------------------------------------------------------- |
+| `api-key`      | required for Yorkie's cloud     | Public API key of the Yorkie project                           |
+| `rpc-addr`     | `https://api.yorkie.dev`        | Yorkie API address; a self-hosted server may not need a key    |
+| `document-key` | derived from the page location  | Thread key: 4-120 characters from `a-z A-Z 0-9 - . _ ~`        |
+| `theme`        | `auto`                          | `light`, `dark`, or `auto` (follows the host's text color)     |
+
+The derived key is `comments-` plus the page's host and path, so each page has
+one thread; query strings and hashes are ignored. Set `document-key` to share
+one thread across URLs or to keep a thread when a page moves.
+
+## Styling
+
+The list and the composer inherit the host page's font and text color. The
+counter strip at the top owns its colors, which you can change from the host:
+
+```css
+yorkie-comments {
+  --yorkie-board-bg: #16181b; /* strip and time tiles */
+  --yorkie-board-fg: #f1f0ea; /* digits and labels */
+  --yorkie-board-live: #f2b01e; /* live dot, arrivals, focus */
+  --yorkie-ui-font: system-ui, sans-serif; /* labels and buttons */
+  --yorkie-mono-font: ui-monospace, monospace; /* digit tiles */
+}
+```
+
+On a dark host the strip lifts one step instead of disappearing. Motion
+follows `prefers-reduced-motion`.
+
+## Trust model
+
+Visitors are anonymous. A visitor's name and a random id are kept in this
+browser's `localStorage` (`yorkie-widgets:identity`), which is what lets them
+delete their own comments here. This is a convenience, not authentication:
+anyone with the public API key can write to any thread of the project.
+
+Protect a project with the server's controls, not the widget's:
+
+- Set the project's Allowed Origins to your site. Browsers enforce origins,
+  but a script outside a browser can forge them.
+- Keep the server's per-document size limits on. The widget caps names at 40
+  characters and comments at 2,000, but those caps run in the visitor's
+  browser.
+
+There is no moderation yet.
+
+## Development
+
+```sh
+docker compose -f docker/docker-compose.yml up --build -d  # local server
+pnpm widgets dev          # dev page at http://localhost:5173 (?key=, ?theme=)
+pnpm widgets build        # dist/yorkie-js-widgets.js
+pnpm widgets test:unit    # no server needed
+pnpm widgets test         # unit and integration, against the server
+```
+
+The dev page reads `VITE_YORKIE_API_ADDR` (default `http://localhost:8080`)
+and `VITE_YORKIE_API_KEY`. Design notes: `docs/design/widgets.md`.
