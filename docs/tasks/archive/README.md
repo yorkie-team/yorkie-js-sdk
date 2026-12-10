@@ -1,5 +1,5 @@
 ---
-updated: 2026-12-06
+updated: 2026-12-11
 ---
 
 # Tasks Archive
@@ -8,12 +8,13 @@ Completed task records, grouped by year/month.
 
 - Back to tasks index: [../README.md](../README.md)
 
-Total archived tasks: 78
+Total archived tasks: 79
 
-## 2026/12 (1 task)
+## 2026/12 (2 tasks)
 
 | Task | Todo | Lessons |
 |---|---|---|
+| Widgets: `<yorkie-comments>` (2026-12-10) | [20261210-widgets-comments-todo.md](./2026/12/20261210-widgets-comments-todo.md) | [20261210-widgets-comments-lessons.md](./2026/12/20261210-widgets-comments-lessons.md) |
 | Send the last local change before a keepalive deactivate (2026-12-06) | [20261206-keepalive-deactivate-flush-todo.md](./2026/12/20261206-keepalive-deactivate-flush-todo.md) | [20261206-keepalive-deactivate-flush-lessons.md](./2026/12/20261206-keepalive-deactivate-flush-lessons.md) |
 
 ## 2026/11 (13 tasks)

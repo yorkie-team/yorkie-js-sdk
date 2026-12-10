@@ -47,10 +47,10 @@ Design: [widgets.md](../../design/widgets.md)
 
 ## Open
 
-- Self review (`/self-review`) over the branch diff, then the PR
-- A dashboard snippet and the CDN URL need a published release first
-- Below a 340px container the board takes two lines (COMMENTS and the status
-  stay together); a single line at a 320px phone would need shorter labels
+Tracked in #1582: first npm publish, package metadata, the Dashboard
+snippet, duplicate text after recovery, the cross-tab identity race, small
+design follow-ups and SDK bundle size. Below a 340px container the board
+takes two lines by decision.
 
 ## Decided
 

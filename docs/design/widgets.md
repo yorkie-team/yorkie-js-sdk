@@ -221,4 +221,4 @@ host can retheme it.
 
 ## Tasks
 
-- `docs/tasks/active/20261210-widgets-comments-todo.md`
+- `docs/tasks/archive/2026/12/20261210-widgets-comments-todo.md`
