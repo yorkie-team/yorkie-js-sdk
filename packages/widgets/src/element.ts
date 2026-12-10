@@ -557,7 +557,8 @@ export class YorkieComments extends HTMLElement {
     this.media = window.matchMedia?.('(prefers-color-scheme: dark)');
     this.media?.addEventListener?.('change', this.onScheme);
     this.hostTheme ??= new MutationObserver(this.onHostTheme);
-    for (const node of [document.documentElement, document.body]) {
+    // The element itself too: a host may set --yorkie-board-bg on it later.
+    for (const node of [document.documentElement, document.body, this]) {
       if (!node) continue;
       this.hostTheme.observe(node, {
         attributes: true,
@@ -565,6 +566,7 @@ export class YorkieComments extends HTMLElement {
       });
     }
     document.addEventListener('transitionend', this.onHostTransition, true);
+    document.addEventListener('load', this.onHostLoad, true);
     window.addEventListener('pagehide', this.onPageHide);
     window.addEventListener('pageshow', this.onPageShow);
     window.addEventListener('offline', this.onOffline);
@@ -595,6 +597,7 @@ export class YorkieComments extends HTMLElement {
     this.media?.removeEventListener?.('change', this.onScheme);
     this.hostTheme?.disconnect();
     document.removeEventListener('transitionend', this.onHostTransition, true);
+    document.removeEventListener('load', this.onHostLoad, true);
     window.removeEventListener('pagehide', this.onPageHide);
     window.removeEventListener('pageshow', this.onPageShow);
     window.removeEventListener('offline', this.onOffline);
@@ -680,6 +683,12 @@ export class YorkieComments extends HTMLElement {
     ) {
       this.applyScheme();
     }
+  };
+
+  // A skin switcher that swaps a stylesheet's href (minima's does) changes
+  // no class or attribute; read the scheme again once the sheet loads.
+  private onHostLoad = (event: Event) => {
+    if (event.target instanceof HTMLLinkElement) this.onHostTheme();
   };
 
   private onPageHide = () => {
