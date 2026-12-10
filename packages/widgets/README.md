@@ -92,8 +92,11 @@ color is chosen per theme to keep 3:1 against that background; set
 
 Visitors are anonymous. A visitor's name and a random id are kept in this
 browser's `localStorage` (`yorkie-widgets:identity`), which is what lets them
-delete their own comments here. This is a convenience, not authentication:
-anyone with the public API key can write to any thread of the project.
+delete their own comments here. Where `localStorage` is blocked or full, the
+identity lives in memory for this page view only; after a reload, the visitor
+can no longer delete the comments they posted. This is a convenience, not
+authentication: anyone with the public API key can write to any thread of the
+project.
 
 Protect a project with the server's controls, not the widget's:
 
@@ -106,6 +109,8 @@ Protect a project with the server's controls, not the widget's:
 There is no moderation yet.
 
 ## Development
+
+Run these from the repository root:
 
 ```sh
 docker compose -f docker/docker-compose.yml up --build -d  # local server

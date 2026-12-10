@@ -91,9 +91,9 @@
           'rpc-addr',
           env.VITE_YORKIE_API_ADDR || 'http://localhost:8080',
         );
-      }
-      if (env.VITE_YORKIE_API_KEY) {
-        widget.setAttribute('api-key', env.VITE_YORKIE_API_KEY);
+        if (env.VITE_YORKIE_API_KEY) {
+          widget.setAttribute('api-key', env.VITE_YORKIE_API_KEY);
+        }
       }
       if (params.get('key')) widget.setAttribute('document-key', params.get('key'));
       if (params.get('theme')) widget.setAttribute('theme', params.get('theme'));

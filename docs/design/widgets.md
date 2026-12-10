@@ -138,9 +138,12 @@ as a path separator; and the hash keeps `a.b` and `a-b` apart and lets a
 
 The list renders the newest 50 comments. Below them, "Show N older comments"
 reveals the next 50 and moves keyboard focus to the first row it added. New
-comments still land at the top and widen the window, up to 200 rows, so a
-row the reader already sees never slides into "older"; a bulk write past that
-goes behind the button. The board's count is the whole thread.
+comments land at the top and widen the window, so a row the reader already
+sees stays put. The window stops widening at 200 rows, or at its current size
+if the reader opened older pages past that. From then on, a new comment that
+does not fit moves the oldest visible row behind "Show older", and the part of
+a bulk write past the ceiling goes behind the button. The board's count is the
+whole thread.
 
 ### Identity
 
