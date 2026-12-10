@@ -59,7 +59,7 @@ describe('<yorkie-comments> without a server', () => {
     expect((root.querySelector('form') as HTMLFormElement).hidden).toBe(true);
   });
 
-  it('leaves the setup message when api-key arrives later', async () => {
+  it('leaves the setup message when rpc-addr arrives later', async () => {
     const node = mount({});
     await flush();
     const root = node.shadowRoot!;
@@ -119,5 +119,15 @@ describe('isLightColor', () => {
     expect(isLightColor('rgb(28, 29, 31)')).toBe(false);
     expect(isLightColor('color(srgb 0.95 0.95 0.95)')).toBe(true);
     expect(isLightColor('canvastext')).toBe(false);
+  });
+
+  it('reads lightness from perceptual and wide-gamut spaces', () => {
+    expect(isLightColor('oklch(0.967 0.003 264.5)')).toBe(true);
+    expect(isLightColor('oklch(0.21 0.034 264.7)')).toBe(false);
+    expect(isLightColor('oklab(0.9 0 0)')).toBe(true);
+    expect(isLightColor('lab(90 0 0)')).toBe(true);
+    expect(isLightColor('lch(20 10 200)')).toBe(false);
+    expect(isLightColor('color(display-p3 0.95 0.95 0.95)')).toBe(true);
+    expect(isLightColor('color(display-p3 0.1 0.1 0.1)')).toBe(false);
   });
 });

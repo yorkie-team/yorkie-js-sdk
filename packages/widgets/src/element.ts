@@ -197,12 +197,34 @@ function el<K extends keyof HTMLElementTagNameMap>(
  * the host page is dark.
  */
 export function isLightColor(color: string): boolean {
-  const nums = color.match(/-?[\d.]+/g)?.map(Number);
-  if (!nums || nums.length < 3) return false;
-  const scale = color.startsWith('color(') ? 255 : 1;
+  const open = color.indexOf('(');
+  if (open < 0) return false;
+  const fn = color.slice(0, open).trim().toLowerCase();
+  // color() names its space first, and `display-p3` has a digit in it.
+  const args = color.slice(open + 1);
+  const nums = (fn === 'color' ? args.replace(/^\s*[\w-]+/, '') : args)
+    .match(/-?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?/gi)
+    ?.map(Number);
+  if (!nums?.length) return false;
+  // Computed colors keep their space (Tailwind 4 uses oklch). Perceptual
+  // spaces lead with lightness; the cut-offs match an sRGB gray of 0.6.
+  if (fn === 'oklab' || fn === 'oklch') return nums[0] > 0.68;
+  if (fn === 'lab' || fn === 'lch') return nums[0] > 63;
+  if (nums.length < 3) return false;
+  const scale = fn === 'color' ? 255 : 1;
   const [r, g, b] = nums.map((n) => n * scale);
   return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255 > 0.6;
 }
+
+// Attributes static-site themes toggle on <html> or <body> for dark mode.
+const hostThemeAttributes = [
+  'class',
+  'style',
+  'data-theme',
+  'data-mode',
+  'data-color-scheme',
+  'data-bs-theme',
+];
 
 /**
  * `isMac` decides whether the shortcut hint says ⌘ or Ctrl.
@@ -304,6 +326,8 @@ export class YorkieComments extends HTMLElement {
   private refocus = false;
   private rxSeq = 0;
   private errorUntilLoad = false;
+  private hostTheme?: MutationObserver;
+  private schemeQueued = false;
 
   constructor() {
     super();
@@ -359,6 +383,15 @@ export class YorkieComments extends HTMLElement {
     this.applyScheme();
     this.media = window.matchMedia?.('(prefers-color-scheme: dark)');
     this.media?.addEventListener?.('change', this.onScheme);
+    this.hostTheme ??= new MutationObserver(this.onHostTheme);
+    for (const node of [document.documentElement, document.body]) {
+      if (!node) continue;
+      this.hostTheme.observe(node, {
+        attributes: true,
+        attributeFilter: hostThemeAttributes,
+      });
+    }
+    document.addEventListener('transitionend', this.onHostTransition, true);
     window.addEventListener('pagehide', this.onPageHide);
     window.addEventListener('pageshow', this.onPageShow);
     window.addEventListener('offline', this.onOffline);
@@ -383,6 +416,8 @@ export class YorkieComments extends HTMLElement {
     this.observer?.disconnect();
     this.observer = undefined;
     this.media?.removeEventListener?.('change', this.onScheme);
+    this.hostTheme?.disconnect();
+    document.removeEventListener('transitionend', this.onHostTransition, true);
     window.removeEventListener('pagehide', this.onPageHide);
     window.removeEventListener('pageshow', this.onPageShow);
     window.removeEventListener('offline', this.onOffline);
@@ -415,6 +450,29 @@ export class YorkieComments extends HTMLElement {
   }
 
   private onScheme = () => this.applyScheme();
+
+  // A host theme toggle flips a class or attribute on <html> or <body>;
+  // read the inherited color again on the next frame.
+  private onHostTheme = () => {
+    if (this.schemeQueued) return;
+    this.schemeQueued = true;
+    requestAnimationFrame(() => {
+      this.schemeQueued = false;
+      this.applyScheme();
+    });
+  };
+
+  // A host that transitions `color` reads as the old color mid-way; read it
+  // again when the transition ends.
+  private onHostTransition = (event: TransitionEvent) => {
+    if (
+      event.propertyName === 'color' &&
+      event.target instanceof Node &&
+      event.target.contains(this)
+    ) {
+      this.applyScheme();
+    }
+  };
 
   private onPageHide = () => this.close(true);
 
