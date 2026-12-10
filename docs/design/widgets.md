@@ -134,6 +134,15 @@ channels, so the channel cannot reuse the document key; channel keys use `.`
 as a path separator; and the hash keeps `a.b` and `a-b` apart and lets a
 120-character document key fit.
 
+A closed tab or a reload is not subtracted at once. On `pagehide` the widget
+deactivates with `keepalive`, but channel sessions live only in the server's
+memory: the SDK's channel detach sends no RPC (see `channel-refresh-only.md`)
+and `DeactivateClient` does not touch them. The server drops a session when
+its TTL (15 s by default, per project) lapses, on a sweep every 10 s, so a
+closed tab can count for up to about 25 s and a reload counts twice in that
+window. The widget cannot shorten this through the SDK; a sharper drop needs
+a leave hint in the SDK and server, which that design turned down.
+
 ### Long threads
 
 The list renders the newest 50 comments. Below them, "Show N older comments"
