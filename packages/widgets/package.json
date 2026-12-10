@@ -6,12 +6,15 @@
   "unpkg": "./dist/yorkie-js-widgets.js",
   "jsdelivr": "./dist/yorkie-js-widgets.js",
   "main": "./src/index.ts",
+  "types": "./src/index.ts",
   "publishConfig": {
     "access": "public",
     "main": "./dist/yorkie-js-widgets.js",
     "module": "./dist/yorkie-js-widgets.js",
+    "types": "./dist/yorkie-js-widgets.d.ts",
     "exports": {
       ".": {
+        "types": "./dist/yorkie-js-widgets.d.ts",
         "unpkg": "./dist/yorkie-js-widgets.js",
         "import": "./dist/yorkie-js-widgets.js",
         "default": "./dist/yorkie-js-widgets.js"
@@ -38,6 +41,7 @@
     "jsdom": "^27.2.0",
     "typescript": "^5.9.3",
     "vite": "^7.3.7",
+    "vite-plugin-dts": "^4.5.4",
     "vitest": "^4.1.12"
   }
 }

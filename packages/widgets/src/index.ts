@@ -18,6 +18,12 @@ import { YorkieComments } from './element';
 export { YorkieComments, defaultRpcAddr } from './element';
 export { deriveDocumentKey, isValidDocumentKey } from './key';
 
+declare global {
+  interface HTMLElementTagNameMap {
+    'yorkie-comments': YorkieComments;
+  }
+}
+
 if (
   typeof customElements !== 'undefined' &&
   !customElements.get('yorkie-comments')

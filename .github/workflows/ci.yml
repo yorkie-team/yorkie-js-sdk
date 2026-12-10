@@ -43,6 +43,7 @@ jobs:
           pnpm sdk build
           pnpm react build
           pnpm prosemirror build
+          pnpm widgets build
 
       - name: Verify published package exports
         run: pnpm verify:exports

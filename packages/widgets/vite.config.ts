@@ -1,8 +1,18 @@
 import { defineConfig } from 'vite';
+import dts from 'vite-plugin-dts';
+import { appendFileSync } from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
+
+const tagNameMap = `
+declare global {
+    interface HTMLElementTagNameMap {
+        'yorkie-comments': YorkieComments;
+    }
+}
+`;
 
 /**
  * A small ES entry for `<script type="module">` that defines the element and
@@ -13,6 +23,21 @@ const root = path.dirname(fileURLToPath(import.meta.url));
  */
 export default defineConfig({
   root,
+  // One rolled-up declaration file for the public API; the SDK's types stay
+  // out of it, since the SDK is bundled rather than a dependency. API
+  // Extractor drops `declare global`, so the tag-name map from index.ts is
+  // appended after the rollup.
+  plugins: [
+    dts({
+      rollupTypes: true,
+      include: ['src'],
+      afterBuild: () =>
+        appendFileSync(
+          path.resolve(root, 'dist/yorkie-js-widgets.d.ts'),
+          tagNameMap,
+        ),
+    }),
+  ],
   build: {
     lib: {
       entry: path.resolve(root, 'src/index.ts'),

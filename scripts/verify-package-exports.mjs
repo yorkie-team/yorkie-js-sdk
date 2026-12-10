@@ -19,7 +19,12 @@
  * tarballs from a consumer outside the workspace: as ESM, CJS and mixed
  * modules in Node, bundled for Node by Vite SSR and esbuild, and as TypeScript
  * under NodeNext and bundler resolution (with skipLibCheck for existing
- * declaration errors). Build schema/sdk/react/prosemirror first.
+ * declaration errors). Widgets is browser-only (its entry extends
+ * HTMLElement), so Node never imports it: the check is that the tarball ships
+ * the entry, the hashed SDK chunk the entry imports and a self-contained
+ * declaration file that types `<yorkie-comments>` under bundler resolution
+ * with the DOM lib and no skipLibCheck. Build schema/sdk/react/prosemirror/
+ * widgets first.
  *
  *   node scripts/verify-package-exports.mjs
  */
@@ -39,7 +44,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 const root = resolve(import.meta.dirname, '..');
-const PACKAGES = ['schema', 'sdk', 'react', 'prosemirror'];
+const PACKAGES = ['schema', 'sdk', 'react', 'prosemirror', 'widgets'];
 const fixture = join(root, 'scripts/fixtures/package-exports');
 const run = (cmd, args, cwd) =>
   execFileSync(cmd, args, { cwd, stdio: 'inherit', encoding: 'utf8' });
@@ -69,7 +74,9 @@ try {
     );
   }
   for (const f of readdirSync(packs).filter((f) => f.endsWith('.tgz'))) {
-    const m = f.match(/^yorkie-js-(schema|sdk|react|prosemirror)-[^/]+\.tgz$/);
+    const m = f.match(
+      /^yorkie-js-(schema|sdk|react|prosemirror|widgets)-[^/]+\.tgz$/,
+    );
     if (!m) throw new Error(`Unexpected tarball name: ${f}`);
     if (tgz[m[1]]) throw new Error(`Duplicate tarball for ${m[1]}: ${f}`);
     tgz[m[1]] = join(packs, f);
@@ -452,6 +459,31 @@ export const notSyncMode: SyncModeOf<typeof YorkieProseMirrorBinding> = 0;
     }),
   );
 
+  // Widgets: the element type from the rolled-up declarations, with no
+  // skipLibCheck, so an SDK import left in the .d.ts would fail here.
+  w(
+    'types.widgets.ts',
+    `import { YorkieComments, deriveDocumentKey } from '@yorkie-js/widgets';
+export const found: YorkieComments | null = document.querySelector('yorkie-comments');
+export const made: YorkieComments = document.createElement('yorkie-comments');
+export const key: string = deriveDocumentKey(location);
+`,
+  );
+  w(
+    'tsconfig.widgets.json',
+    JSON.stringify({
+      compilerOptions: {
+        module: 'esnext',
+        moduleResolution: 'bundler',
+        lib: ['es2022', 'dom'],
+        strict: true,
+        noEmit: true,
+        types: [],
+      },
+      files: ['types.widgets.ts'],
+    }),
+  );
+
   w(
     'umd.cjs',
     `const assert = require('node:assert/strict');
@@ -553,6 +585,20 @@ assert.equal(typeof context['yorkie-js-prosemirror'].YorkieProseMirrorBinding, '
     }
   }
 
+  const widgets = join(app, 'node_modules/@yorkie-js/widgets/dist');
+  const entry = readFileSync(join(widgets, 'yorkie-js-widgets.js'), 'utf8');
+  const chunks = entry.match(/import\("\.\/(sdk-[\w-]+\.js)"\)/);
+  assert.ok(chunks, 'The widgets entry does not import its SDK chunk');
+  assert.ok(
+    existsSync(join(widgets, chunks[1])),
+    `The widgets tarball is missing ${chunks[1]}`,
+  );
+  assert.ok(
+    !/\bfrom\s*["']@yorkie-js\/sdk/.test(entry),
+    'The widgets entry must not import the SDK eagerly',
+  );
+  run(process.execPath, [tsc, '-p', 'tsconfig.widgets.json'], app);
+
   // ATTW on the pnpm-made tarballs (its own --pack would use npm).
   for (const name of ['sdk', 'react', 'prosemirror']) {
     run(process.execPath, [attw, tgz[name], '--profile', 'node16'], app);
@@ -562,7 +608,7 @@ assert.equal(typeof context['yorkie-js-prosemirror'].YorkieProseMirrorBinding, '
     readFileSync(join(app, 'node_modules/@yorkie-js/sdk/package.json'), 'utf8'),
   );
   console.log(
-    `OK: ${pkg.name}@${pkg.version} loads as ESM, CJS and mixed modules, bundled by Vite SSR and esbuild, with legacy UMD, NodeNext and bundler types (skipLibCheck) and ATTW on ${process.version}`,
+    `OK: ${pkg.name}@${pkg.version} loads as ESM, CJS and mixed modules, bundled by Vite SSR and esbuild, with legacy UMD, NodeNext and bundler types (skipLibCheck) and ATTW on ${process.version}; widgets ships its SDK chunk and DOM-typed declarations`,
   );
 } finally {
   rmSync(tmp, { recursive: true, force: true });

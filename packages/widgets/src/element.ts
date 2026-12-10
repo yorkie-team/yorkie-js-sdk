@@ -54,7 +54,7 @@ let sdkLoad: Promise<Sdk> | undefined;
  * `loadSdk` fetches the SDK chunk once per page. The entry file renders the
  * shell without it; a failed load is forgotten so "Try again" refetches.
  */
-export function loadSdk(): Promise<Sdk> {
+function loadSdk(): Promise<Sdk> {
   if (!sdkLoad) {
     sdkLoad = import('./sdk').catch((err) => {
       sdkLoad = undefined;

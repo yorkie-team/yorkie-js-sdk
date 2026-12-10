@@ -43,6 +43,13 @@ of them, so each page has one thread; query strings, hashes and a trailing
 slash are ignored. Set `document-key` to share
 one thread across URLs or to keep a thread when a page moves.
 
+## Bundlers and TypeScript
+
+`npm install @yorkie-js/widgets` and `import '@yorkie-js/widgets'` define the
+element the same way. The package ships type declarations: `YorkieComments`,
+`deriveDocumentKey`, `isValidDocumentKey`, and an `HTMLElementTagNameMap`
+entry, so `document.querySelector('yorkie-comments')` is typed.
+
 ## Styling
 
 The list and the composer inherit the host page's font and text color. The
