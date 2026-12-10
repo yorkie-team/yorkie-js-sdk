@@ -205,10 +205,13 @@ A near-black board with off-white flap figures and one amber signal, set on what
 
 A single column that fills its container, with container queries rather than viewport breakpoints, since the host decides the width.
 
+- **Width:** the widget is a block that fills its container up to `--yorkie-max-width` (50rem by default), start-aligned like the text around it. Real themes' columns (688px to 800px) sit under the cap and are unchanged; a page with no column of its own (zero CSS) stops at a reading measure instead of running edge to edge.
+- **Space above:** 2.5em above the widget sets the thread apart from the article's last paragraph; it collapses with the host's margins and drops to 0 when an author's own heading (h1 to h6) sits right before the widget. Hosts override it with an ordinary `margin` on `yorkie-comments`.
+
 - **Board strip:** full column width, wrapping flex, in one of two forms (see Board Strip below). Quiet, it is one 12px line: the dot, the status word and a 1px rule to the right edge. Full, the readers unit sits left; "Comments" and the status word travel as one pair so the status is never alone on a line. Under 480px the strip tightens to 9px 10px padding and 12px gaps so it holds one line at a 358px container.
 - **Composer:** a three-track grid, name (150px), comment (flexible), Post (auto), 8px by 10px gaps, 16px above. Under 560px name and comment take full width and Post shares the third line with the hint.
 - **Composer hint:** the shortcut ("⌘ Enter to post" on a Mac, "Ctrl+Enter to post" elsewhere) is hidden on touch devices (`hover: none` and `pointer: coarse`); the characters-left countdown keeps the line.
-- **Rows:** a three-track grid, name (up to 120px), message (flexible), side (auto) for the time line and Delete, 16px column gap, 14px vertical padding, baseline aligned on the name and the time. A row with no reactions showing puts the add-reaction chip on the time line, just before the time, instead of on a line of its own; times stay right-aligned and the DOM order follows the visual order. Under 480px the time line stays top right beside the name, the body spans the row, and Delete closes the last line so visual order matches tab order.
+- **Rows:** a three-track grid, name (up to 120px), message (up to 70ch), side (its content's width) for the time line and Delete, so on a wide column the time follows the message instead of drifting to the far edge; 16px column gap, 14px vertical padding, baseline aligned on the name and the time. A row with no reactions showing puts the add-reaction chip on the time line, just before the time, instead of on a line of its own; times stay right-aligned and the DOM order follows the visual order. Under 480px the time line stays top right beside the name, the body spans the row, and Delete closes the last line so visual order matches tab order.
 - **Touch targets:** fields, Post and "Show older" are at least 44px tall; chips at least 26px.
 - **Footer:** "Powered by Yorkie", small, right-aligned, last.
 
@@ -223,7 +226,7 @@ Flat. There are no drop shadows. Depth comes from the board's fill against the h
 
 ## Shapes
 
-Small, mechanical corners: tiles at 2px, controls and the board at 4px, reaction chips as full pills (13px on a 26px height), the live dot a circle. Lines are one device pixel (`1px`, halving to `0.5px` at 2dppx) in Ink Rule or Ink Soft. Pending rows and the setup notice use a dashed hairline; everything settled is solid. In forced-colors mode every filled object (board, flap tiles, arriving time tiles, Post, pressed chip) gains a 1px CanvasText border.
+Small, mechanical corners: tiles at 2px, the board, fields, Post, Delete and the setup notice at `--yorkie-radius` (4px by default), reaction chips as full pills (13px on a 26px height), the live dot a circle. Lines are one device pixel (`1px`, halving to `0.5px` at 2dppx) in Ink Rule or Ink Soft. Pending rows and the setup notice use a dashed hairline; everything settled is solid. In forced-colors mode every filled object (board, flap tiles, arriving time tiles, Post, pressed chip) gains a 1px CanvasText border.
 
 ## Components
 
@@ -245,13 +248,13 @@ Right-aligned on the time line. The face reads `14:02` today, `DEC 09` earlier t
 - **Arriving:** each digit opens a 1em by 1.54em slot (2px corners, 2px apart), fills with Board Ink (lifted on dark hosts, as on the strip) and Flap White, and flips in over 520ms, staggered 70ms per tile. After about two seconds the fill fades and the slots close back to plain text over 1.2s with the wash, so the row does not jump when it stops arriving.
 
 ### Inputs / Fields
-- **Style:** 44px minimum height, 10px 12px padding, hairline Ink Soft border, 4px corners, a 3% currentColor wash, inherited font and color. The comment field grows with its content to 16em, then scrolls.
+- **Style:** 44px minimum height, 10px 12px padding, hairline Ink Soft border, `--yorkie-radius` corners, a 3% currentColor wash, inherited font and color at no less than 16px (`max(16px, 1em)`), since iOS Safari zooms into a smaller field on focus. Body text keeps its own size. The comment field grows with its content to 16em, then scrolls.
 - **Hover:** the border goes to full ink.
 - **Focus:** 2px focus ring at a 1px offset; the caret uses the focus ink.
 
 ### Buttons
-- **Post:** Board Ink fill, Flap White label, 4px corners, 44px tall, 0 18px padding. Hover lifts to the upper flap leaf over 160ms. Disabled at 55% opacity. On dark hosts with a dark board it inverts to a Flap White fill with a lifted Board Ink label, so it reads as the primary action and clears 3:1 against the ground without an edge; hover steps 10% toward the board ink. A light board keeps its own fill on dark hosts, where it already stands off the ground.
-- **Delete:** an outline control (hairline Ink Soft border, soft label, 4px corners, 24px tall). Hover goes to full ink. It fills with Danger only once armed by a first press.
+- **Post:** Board Ink fill, Flap White label, `--yorkie-radius` corners, 44px tall, 0 18px padding. Hover lifts to the upper flap leaf over 160ms. Disabled at 55% opacity. On dark hosts with a dark board it inverts to a Flap White fill with a lifted Board Ink label, so it reads as the primary action and clears 3:1 against the ground without an edge; hover steps 10% toward the board ink. A light board keeps its own fill on dark hosts, where it already stands off the ground.
+- **Delete:** an outline control (hairline Ink Soft border, soft label, `--yorkie-radius` corners, 24px tall). Hover goes to full ink. It fills with Danger only once armed by a first press.
 - **Text actions (Retry, Show older, footer link):** no chrome, soft ink, hairline underline at a 3px offset, full ink on hover.
 - **Board "Try again":** in the error phase the strip carries its own text action beside the status word, in board-label type and Flap White with the same hairline underline, 24px tall, its focus ring in Flap White.
 
@@ -264,7 +267,7 @@ Right-aligned on the time line. The face reads `14:02` today, `DEC 09` earlier t
 One message per row. A row the visitor just posted keeps a dashed Ink Soft rule and a "Sending…" line until it syncs, then the rule turns solid Ink Rule and the row arrives like anyone else's, once. An arriving row gets the amber mark, which holds about two seconds and fades over 1.2s: on light hosts a wash inside the row box, flush with the column edge the host aligns everything to; on dark hosts a 2px underline that fades the same way, since a rail at the left edge would cut into the name. A burst of rows landing within a second (a seed, a bulk write, a catch-up after a reconnect) marks only its newest row. Delete appears on the visitor's own row only once it has synced, so it never sits beside "Sending…". Deleted rows drop out with no tombstone. Focused rows draw their ring inside (-2px offset).
 
 ### Notices
-Connecting, empty, offline and failure notices are soft-ink paragraphs with an Ink Rule bottom hairline and 18px vertical padding. The setup notice (missing API key) is boxed in a dashed Ink Soft hairline at 4px corners with code in the mono stack, and links "Yorkie Dashboard" in a new tab.
+Connecting, empty, offline and failure notices are soft-ink paragraphs with an Ink Rule bottom hairline and 18px vertical padding. The setup notice (missing API key) is boxed in a dashed Ink Soft hairline at `--yorkie-radius` corners with code in the mono stack, and links "Yorkie Dashboard" in a new tab.
 
 ### Composer note
 Until a post saves a name in this browser, one soft label-type line closes the composer: "Your name is shown with your comment and saved in this browser." It describes the name field and disappears after the first named post, so returning visitors see a calmer composer.
@@ -278,7 +281,7 @@ Motion is limited to the flips, the board opening from its quiet line, the arriv
 ## Do's and Don'ts
 
 ### Do:
-- **Do** theme the widget only through `--yorkie-board-bg`, `--yorkie-board-fg`, `--yorkie-board-live`, `--yorkie-focus`, `--yorkie-danger`, `--yorkie-ui-font` and `--yorkie-mono-font`, or the `theme` attribute.
+- **Do** theme the widget only through `--yorkie-board-bg`, `--yorkie-board-fg`, `--yorkie-board-live`, `--yorkie-focus`, `--yorkie-danger`, `--yorkie-ui-font`, `--yorkie-mono-font`, `--yorkie-radius` and `--yorkie-max-width`, or the `theme` attribute.
 - **Do** derive every dark-host value from those tokens (the lifted board ink, flap white); never a raw hex or the unlifted `--yorkie-board-bg`.
 - **Do** derive every color below the board from `currentColor` in the three inks: full, soft (66%) and rule (18%).
 - **Do** draw rules as one device pixel (`--hair`: 1px, 0.5px at 2dppx).

@@ -187,8 +187,10 @@ A slim split-flap "arrivals board" strip carries the counts; the list inherits t
 host. While the visitor is alone with an empty thread the strip folds to a
 hairline with the live dot and status, and it opens to the full board once a
 second reader or the first comment arrives. Board colors are CSS custom
-properties (`--yorkie-board-bg`, ...) so a host can retheme it. The full system
-is in `packages/widgets/DESIGN.md`.
+properties (`--yorkie-board-bg`, ...) so a host can retheme it. The widget
+caps its width at `--yorkie-max-width` (50rem) for pages with no column of
+their own and keeps 2.5em above itself, except right under an author's
+heading. The full system is in `packages/widgets/DESIGN.md`.
 
 ### Risks and Mitigation
 

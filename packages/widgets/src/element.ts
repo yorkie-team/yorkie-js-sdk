@@ -443,6 +443,7 @@ export class YorkieComments extends HTMLElement {
   private statusLive: HTMLDivElement;
   private status: HTMLSpanElement;
   private board: HTMLDivElement;
+  private internals?: ElementInternals;
   private arrival?: {
     li: HTMLLIElement;
     at: number;
@@ -491,6 +492,7 @@ export class YorkieComments extends HTMLElement {
   constructor() {
     super();
     this.shadow = this.attachShadow({ mode: 'open' });
+    this.internals = this.attachInternals?.();
     const style = document.createElement('style');
     style.textContent = styles;
     this.shadow.append(style, fromTemplate(shell, 'shell'));
@@ -551,6 +553,7 @@ export class YorkieComments extends HTMLElement {
    */
   connectedCallback(): void {
     this.applyScheme();
+    this.markHeading();
     this.media = window.matchMedia?.('(prefers-color-scheme: dark)');
     this.media?.addEventListener?.('change', this.onScheme);
     this.hostTheme ??= new MutationObserver(this.onHostTheme);
@@ -638,6 +641,22 @@ export class YorkieComments extends HTMLElement {
   }
 
   private onScheme = () => this.applyScheme();
+
+  /**
+   * `markHeading` drops the widget's top margin under an author's own
+   * heading, which already sets the thread apart from the article.
+   */
+  private markHeading(): void {
+    const prev = this.previousElementSibling;
+    const states = (this.internals as { states?: Set<string> } | undefined)
+      ?.states;
+    try {
+      if (prev && /^H[1-6]$/.test(prev.tagName)) states?.add('after-heading');
+      else states?.delete('after-heading');
+    } catch {
+      // Engines before `:state()` refuse the name; the margin stays.
+    }
+  }
 
   // A host theme toggle flips a class or attribute on <html> or <body>;
   // read the inherited color again on the next frame.

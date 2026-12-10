@@ -25,6 +25,18 @@ export const styles = `
 :host {
   display: block;
   container-type: inline-size;
+  /* A page with no column of its own still gets a reading measure; on a
+     zero-CSS page at 1440 the widget ran 1424px wide. 50rem leaves the
+     columns of the themes tried (688px to minima's 800px) alone. Start-
+     aligned, like the text around it. */
+  max-inline-size: var(--yorkie-max-width, 50rem);
+  /* Sets the thread apart from the article's last paragraph. It collapses
+     with a host margin, and an author's own heading right above already
+     does the job. */
+  margin-block-start: 2.5em;
+}
+:host(:state(after-heading)) {
+  margin-block-start: 0;
 }
 :host([hidden]) {
   display: none;
@@ -48,6 +60,7 @@ export const styles = `
   --danger: var(--yorkie-danger, #b42318);
   --danger-ink: #fff;
   --hair: 1px;
+  --radius: var(--yorkie-radius, 4px);
   --ease: cubic-bezier(0.16, 1, 0.3, 1);
   --ui: var(--yorkie-ui-font, ui-sans-serif, system-ui, -apple-system,
     'Segoe UI', Roboto, sans-serif);
@@ -113,7 +126,7 @@ export const styles = `
   align-items: center;
   gap: 0.67em 1.8em;
   padding: 0.83em 1.17em;
-  border-radius: 4px;
+  border-radius: var(--radius);
   background: var(--board-bg);
   color: var(--board-fg);
   font: 600 0.8em/1 var(--ui);
@@ -271,10 +284,12 @@ textarea {
   margin: 0;
   padding: 10px 12px;
   border: var(--hair) solid var(--ink-soft);
-  border-radius: 4px;
+  border-radius: var(--radius);
   background: color-mix(in srgb, currentColor 3%, transparent);
   color: inherit;
   font: inherit;
+  /* iOS Safari zooms into a field set under 16px on focus. */
+  font-size: max(16px, 1em);
   caret-color: var(--focus);
 }
 input:hover,
@@ -311,7 +326,7 @@ button:disabled {
   min-height: 44px;
   padding: 0 18px;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--radius);
   background: var(--board-bg);
   color: var(--board-fg);
   font: 600 0.94em/1 var(--ui);
@@ -383,7 +398,7 @@ kbd {
   margin-top: 16px;
   padding: 16px;
   border: var(--hair) dashed var(--ink-soft);
-  border-radius: 4px;
+  border-radius: var(--radius);
   color: inherit;
   font: 0.94em/1.5 var(--ui);
 }
@@ -415,7 +430,9 @@ kbd {
   position: relative;
   isolation: isolate;
   display: grid;
-  grid-template-columns: minmax(0, 120px) minmax(0, 1fr) auto;
+  /* The message track stops at a reading measure and the time follows it,
+     instead of drifting to the far edge of a wide column. */
+  grid-template-columns: minmax(0, 120px) minmax(0, 70ch) max-content;
   gap: 4px 16px;
   align-items: baseline;
   padding: 14px 0;
@@ -623,7 +640,7 @@ kbd {
   min-height: 24px;
   padding: 4px 8px;
   border: var(--hair) solid var(--ink-soft);
-  border-radius: 4px;
+  border-radius: var(--radius);
   background: transparent;
   color: var(--ink-soft);
   font: 600 0.8em/1 var(--ui);
