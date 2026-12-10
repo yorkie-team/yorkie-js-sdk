@@ -67,6 +67,19 @@ describe('IdentityStore', () => {
     expect(store.ensure().name).toBe('Mina K');
   });
 
+  it('rereads storage after forget, so tabs converge', () => {
+    const storage = memoryStorage();
+    const store = new IdentityStore(() => storage);
+    store.ensure('ana');
+    storage.setItem(
+      identityStorageKey,
+      JSON.stringify({ id: 'other-tab', name: 'jkim' }),
+    );
+    expect(store.load()?.id).not.toBe('other-tab');
+    store.forget();
+    expect(store.load()).toEqual({ id: 'other-tab', name: 'jkim' });
+  });
+
   it('works in memory when storage throws', () => {
     const blocked = {
       getItem: () => {

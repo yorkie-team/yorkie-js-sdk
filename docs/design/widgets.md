@@ -53,7 +53,9 @@ script tag.
 | `theme` | `auto` | `light` or `dark` forces the board's scheme; `auto` reads the host's text color |
 
 Without `api-key` and `rpc-addr` the widget shows a setup message instead of
-the thread. Attributes are read when the widget connects.
+the thread. Attributes are read when the widget connects; if `api-key`,
+`rpc-addr` or `document-key` appear after the setup message is shown (a
+framework setting them late), the widget leaves it and connects.
 
 The derived key is `comments-` plus `location.host + location.pathname`, with
 characters outside `[a-zA-Z0-9-._~]` replaced by `-` and trailing `-` trimmed,
@@ -118,7 +120,10 @@ as a path separator; and the hash keeps `a.b` and `a-b` apart and lets a
 `localStorage["yorkie-widgets:identity"] = { id, name }`, created on first post.
 It lets a visitor delete their own comments in this browser. It is a
 convenience, not security: anyone with the API key can write the document.
-The README says so.
+The README says so. Widgets reread it on `storage` events so open tabs
+converge on one identity. Two tabs that post a first comment at the same
+moment can still each create one; the later write wins storage, and the
+earlier tab's comments stop showing Delete there. That is accepted.
 
 ### Element lifecycle
 

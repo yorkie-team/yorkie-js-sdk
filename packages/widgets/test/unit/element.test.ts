@@ -59,6 +59,18 @@ describe('<yorkie-comments> without a server', () => {
     expect((root.querySelector('form') as HTMLFormElement).hidden).toBe(true);
   });
 
+  it('leaves the setup message when api-key arrives later', async () => {
+    const node = mount({});
+    await flush();
+    const root = node.shadowRoot!;
+    const phase = () => root.querySelector('.w')!.getAttribute('data-phase');
+    expect(phase()).toBe('config');
+    node.setAttribute('rpc-addr', 'http://127.0.0.1:1');
+    await flush();
+    expect(phase()).not.toBe('config');
+    expect((root.querySelector('form') as HTMLFormElement).hidden).toBe(false);
+  });
+
   it('rejects an invalid document-key', async () => {
     const node = mount({ 'api-key': 'k', 'document-key': 'a b' });
     await flush();

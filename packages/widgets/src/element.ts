@@ -23,7 +23,7 @@ import {
 } from '@yorkie-js/sdk';
 import pkg from '../package.json';
 import { styles } from './styles';
-import { IdentityStore, nameMax, newId } from './identity';
+import { IdentityStore, identityStorageKey, nameMax, newId } from './identity';
 import { channelKeyFor, deriveDocumentKey, isValidDocumentKey } from './key';
 import {
   addComment,
@@ -228,7 +228,7 @@ export class YorkieComments extends HTMLElement {
    * `observedAttributes` lists the attributes followed after connect.
    */
   static get observedAttributes(): Array<string> {
-    return ['theme'];
+    return ['theme', 'api-key', 'rpc-addr', 'document-key'];
   }
 
   private shadow: ShadowRoot;
@@ -316,6 +316,7 @@ export class YorkieComments extends HTMLElement {
     window.addEventListener('pageshow', this.onPageShow);
     window.addEventListener('offline', this.onOffline);
     window.addEventListener('online', this.onOnline);
+    window.addEventListener('storage', this.onStorage);
     this.nameInput.value = identities.load()?.name ?? '';
     if (!this.session && this.phase !== 'config') this.observe();
   }
@@ -332,6 +333,7 @@ export class YorkieComments extends HTMLElement {
     window.removeEventListener('pageshow', this.onPageShow);
     window.removeEventListener('offline', this.onOffline);
     window.removeEventListener('online', this.onOnline);
+    window.removeEventListener('storage', this.onStorage);
     queueMicrotask(() => {
       if (this.isConnected) {
         if (!this.session && this.phase !== 'config') this.observe();
@@ -342,10 +344,20 @@ export class YorkieComments extends HTMLElement {
   }
 
   /**
-   * `attributeChangedCallback` follows `theme` changes.
+   * `attributeChangedCallback` follows `theme` changes, and leaves the setup
+   * message once a framework sets `api-key`, `rpc-addr` or `document-key`
+   * after the element was created.
    */
-  attributeChangedCallback(): void {
-    this.applyScheme();
+  attributeChangedCallback(name: string): void {
+    if (name === 'theme') {
+      this.applyScheme();
+      return;
+    }
+    if (this.phase !== 'config') return;
+    this.form.hidden = false;
+    this.list.hidden = false;
+    this.setPhase('idle');
+    if (this.isConnected) this.observe();
   }
 
   private onScheme = () => this.applyScheme();
@@ -362,8 +374,29 @@ export class YorkieComments extends HTMLElement {
     if (this.loaded) this.setPhase('offline');
   };
 
+  // The window's `online` event only means a network is back. Confirm with a
+  // round trip; the stream's own connection event flips to live otherwise.
   private onOnline = () => {
-    if (this.loaded && this.phase === 'offline') this.setPhase('live');
+    const session = this.session;
+    if (!session?.doc || !this.loaded || this.phase !== 'offline') return;
+    session.client
+      .sync(session.doc)
+      .then(() => {
+        if (this.session === session && this.phase === 'offline') {
+          this.setPhase('live');
+        }
+      })
+      .catch(() => undefined);
+  };
+
+  // Another tab created or renamed the identity: converge on it.
+  private onStorage = (event: StorageEvent) => {
+    if (event.key !== identityStorageKey && event.key !== null) return;
+    identities.forget();
+    if (this.shadow.activeElement !== this.nameInput) {
+      this.nameInput.value = identities.load()?.name ?? '';
+    }
+    if (this.loaded) this.scheduleRender();
   };
 
   private observe(): void {
@@ -503,6 +536,12 @@ export class YorkieComments extends HTMLElement {
     if (!session.connecting) void release(session);
     this.loaded = false;
     this.pending.clear();
+    // A reconnect renders from scratch; never show the last session's rows.
+    this.list.replaceChildren();
+    this.rows.clear();
+    this.expanded.clear();
+    this.setCount('readers', -1);
+    this.setCount('comments', -1);
     this.setPhase('idle');
   }
 

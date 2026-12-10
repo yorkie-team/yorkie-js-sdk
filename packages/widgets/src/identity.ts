@@ -83,6 +83,14 @@ export class IdentityStore {
   }
 
   /**
+   * `forget` drops the cached identity so the next `load` reads storage
+   * again. Another tab may have created or renamed it.
+   */
+  public forget(): void {
+    this.memory = undefined;
+  }
+
+  /**
    * `ensure` returns the identity, creating it on first use. A non-empty
    * `name` replaces the stored name.
    */
