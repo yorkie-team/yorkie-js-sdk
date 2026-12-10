@@ -33,7 +33,8 @@ export const styles = `
   --board-fg: var(--yorkie-board-fg, #f1f0ea);
   --live: var(--yorkie-board-live, #f2b01e);
   --tile: color-mix(in srgb, var(--board-bg), #fff 8%);
-  --split: color-mix(in srgb, var(--board-bg), #000 50%);
+  --tile-low: color-mix(in srgb, var(--board-bg), #fff 4%);
+  --muted: color-mix(in srgb, var(--board-fg) 72%, var(--board-bg));
   --ink-soft: color-mix(in srgb, currentColor 66%, transparent);
   --ink-rule: color-mix(in srgb, currentColor 18%, transparent);
   /* Fixed per theme: a mix with currentColor re-resolved per element and
@@ -109,6 +110,13 @@ export const styles = `
   align-items: center;
   gap: 0.67em;
 }
+/* COMMENTS and the status wrap together, so LIVE is never alone on a line. */
+.pair {
+  display: flex;
+  flex: 1 0 auto;
+  align-items: center;
+  gap: inherit;
+}
 .dot {
   width: 0.6em;
   height: 0.6em;
@@ -121,12 +129,17 @@ export const styles = `
 .status {
   margin-left: auto;
 }
-.w:not([data-phase='live']) .status {
-  color: color-mix(in srgb, var(--board-fg) 72%, var(--board-bg));
+/* Amber is reserved for live: a stale count never sits in live colors. */
+.w:not([data-phase='live']) .status,
+.w:not([data-phase='live']) .readers-label {
+  color: var(--muted);
 }
 .w:not([data-phase='live']) .dot {
   background: transparent;
-  box-shadow: inset 0 0 0 1.5px var(--live);
+  box-shadow: inset 0 0 0 1.5px var(--muted);
+}
+.w:not([data-phase='live']) [data-count='readers'] .flap > span {
+  opacity: 0.6;
 }
 .flaps {
   display: inline-flex;
@@ -138,23 +151,23 @@ export const styles = `
   width: 1em;
   height: 1.45em;
   border-radius: 2px;
-  background: var(--tile);
+  /* Two leaves with a hairline gap behind the figure, not a stroke through
+     it: a line across "0" read as a slashed zero. */
+  background: linear-gradient(
+    var(--tile) calc(50% - 0.5px),
+    var(--board-bg) 0 calc(50% + 0.5px),
+    var(--tile-low) 0
+  );
   color: var(--board-fg);
-  font: 600 1.5em/1.45 var(--mono);
+  font: 600 1.5em/1.45 var(--ui);
   font-variant-numeric: tabular-nums;
   letter-spacing: 0;
   text-align: center;
   overflow: hidden;
 }
-.flap::after {
-  content: '';
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 50%;
-  border-top: 1px solid var(--split);
-}
 .flap > span {
+  position: relative;
+  z-index: 1;
   display: block;
   transform-origin: 50% 50%;
 }
@@ -363,7 +376,7 @@ kbd {
 .t {
   display: inline-flex;
   gap: 2px;
-  font: 500 0.87em/1.54 var(--mono);
+  font: 500 0.87em/1.54 var(--ui);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -515,9 +528,14 @@ kbd {
   }
 }
 @container (max-width: 480px) {
+  /* One line at a 358px container (a 390px phone). */
   .board {
-    gap: 8px 14px;
+    gap: 8px 12px;
     padding: 9px 10px;
+    letter-spacing: 0.04em;
+  }
+  .unit {
+    gap: 6px;
   }
   .row {
     grid-template-columns: minmax(0, 1fr) auto;

@@ -48,8 +48,8 @@ yorkie-comments {
   --yorkie-board-fg: #f1f0ea; /* digits and labels */
   --yorkie-board-live: #f2b01e; /* live dot and arrivals */
   --yorkie-focus: #8a5a00; /* focus ring; #f2b01e on dark */
-  --yorkie-ui-font: system-ui, sans-serif; /* labels and buttons */
-  --yorkie-mono-font: ui-monospace, monospace; /* digit tiles */
+  --yorkie-ui-font: system-ui, sans-serif; /* labels, buttons, digit tiles */
+  --yorkie-mono-font: ui-monospace, monospace; /* code in the setup message */
 }
 ```
 

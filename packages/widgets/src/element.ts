@@ -103,12 +103,14 @@ const shell = `
       <span class="flaps" data-count="readers" aria-hidden="true"></span>
       <span class="sr" data-sr="readers"></span>
     </span>
-    <span class="unit">
-      <span aria-hidden="true">Comments</span>
-      <span class="flaps" data-count="comments" aria-hidden="true"></span>
-      <span class="sr" data-sr="comments"></span>
+    <span class="pair">
+      <span class="unit">
+        <span aria-hidden="true">Comments</span>
+        <span class="flaps" data-count="comments" aria-hidden="true"></span>
+        <span class="sr" data-sr="comments"></span>
+      </span>
+      <span class="status"></span>
     </span>
-    <span class="status"></span>
   </div>
   <form class="compose" novalidate>
     <label class="sr" for="name">Your name</label>
