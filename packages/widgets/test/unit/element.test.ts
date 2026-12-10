@@ -1,0 +1,86 @@
+/*
+ * Copyright 2026 The Yorkie Authors. All rights reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+import { afterEach, describe, expect, it } from 'vitest';
+import '../../src/index';
+import { isLightColor } from '../../src/element';
+
+/**
+ * `mount` adds a widget with the given attributes.
+ */
+function mount(attrs: Record<string, string>): HTMLElement {
+  const node = document.createElement('yorkie-comments');
+  for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+  document.body.append(node);
+  return node;
+}
+
+const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+describe('<yorkie-comments> without a server', () => {
+  afterEach(() => {
+    document.body.replaceChildren();
+  });
+
+  it('renders an open shadow root with labeled controls', () => {
+    const node = mount({ 'api-key': 'k', 'rpc-addr': 'http://127.0.0.1:1' });
+    const root = node.shadowRoot!;
+    expect(root).toBeTruthy();
+    for (const id of ['name', 'body']) {
+      const label = root.querySelector(`label[for="${id}"]`);
+      expect(label?.textContent).toBeTruthy();
+    }
+    expect(root.querySelector('#name')!.getAttribute('maxlength')).toBe('40');
+    expect(root.querySelector('#body')!.getAttribute('maxlength')).toBe('2000');
+    expect(root.querySelector('[aria-live="polite"]')).toBeTruthy();
+    expect(root.querySelector('.foot a')!.textContent).toBe(
+      'Powered by Yorkie',
+    );
+  });
+
+  it('tells the developer when api-key is missing', async () => {
+    const node = mount({});
+    await flush();
+    const root = node.shadowRoot!;
+    expect(root.querySelector('.w')!.getAttribute('data-phase')).toBe('config');
+    expect(root.querySelector('.notice')!.textContent).toContain('api-key');
+    expect((root.querySelector('form') as HTMLFormElement).hidden).toBe(true);
+  });
+
+  it('rejects an invalid document-key', async () => {
+    const node = mount({ 'api-key': 'k', 'document-key': 'a b' });
+    await flush();
+    expect(node.shadowRoot!.querySelector('.notice')!.textContent).toContain(
+      'document-key',
+    );
+  });
+
+  it('follows the theme attribute', () => {
+    const node = mount({ theme: 'dark' });
+    const w = node.shadowRoot!.querySelector('.w')!;
+    expect(w.classList.contains('dark')).toBe(true);
+    node.setAttribute('theme', 'light');
+    expect(w.classList.contains('dark')).toBe(false);
+  });
+});
+
+describe('isLightColor', () => {
+  it('detects light text, which means a dark host', () => {
+    expect(isLightColor('rgb(240, 240, 240)')).toBe(true);
+    expect(isLightColor('rgb(28, 29, 31)')).toBe(false);
+    expect(isLightColor('color(srgb 0.95 0.95 0.95)')).toBe(true);
+    expect(isLightColor('canvastext')).toBe(false);
+  });
+});

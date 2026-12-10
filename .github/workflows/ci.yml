@@ -150,6 +150,12 @@ jobs:
           pnpm react build
           pnpm react test
 
+      # Runs against the server started for the SDK tests above.
+      - name: Build and Test Widgets
+        run: |
+          pnpm widgets build
+          pnpm widgets test
+
       - name: Build and Test Schema
         run: |
           pnpm schema build
