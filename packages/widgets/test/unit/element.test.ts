@@ -104,6 +104,27 @@ describe('<yorkie-comments> without a server', () => {
     expect(status.textContent).toBe('50 characters left.');
   });
 
+  it('ignores Ctrl+Enter while an IME is composing', async () => {
+    const node = mount({});
+    await flush();
+    const root = node.shadowRoot!;
+    const body = root.querySelector('#body') as HTMLTextAreaElement;
+    const error = root.querySelector('.error') as HTMLElement;
+    body.value = '안녕';
+    const enter = (isComposing: boolean) =>
+      body.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'Enter',
+          ctrlKey: true,
+          isComposing,
+        }),
+      );
+    enter(true);
+    expect(error.hidden).toBe(true);
+    enter(false);
+    expect(error.hidden).toBe(false);
+  });
+
   it('follows the theme attribute', () => {
     const node = mount({ theme: 'dark' });
     const w = node.shadowRoot!.querySelector('.w')!;

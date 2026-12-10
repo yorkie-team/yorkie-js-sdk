@@ -361,7 +361,12 @@ export class YorkieComments extends HTMLElement {
       event.preventDefault();
       this.post();
     });
+    // Enter during IME composition (Korean, Japanese, Chinese) commits the
+    // syllable; acting on it duplicates or strands the last one.
+    const composing = (event: KeyboardEvent) =>
+      event.isComposing || event.keyCode === 229;
     this.bodyInput.addEventListener('keydown', (event) => {
+      if (composing(event)) return;
       if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
         event.preventDefault();
         this.post();
@@ -370,6 +375,7 @@ export class YorkieComments extends HTMLElement {
     this.bodyInput.addEventListener('input', () => this.updateLeft());
     this.older.addEventListener('click', () => this.showOlder());
     this.nameInput.addEventListener('keydown', (event) => {
+      if (composing(event)) return;
       if (event.key === 'Enter') {
         event.preventDefault();
         this.bodyInput.focus();
@@ -401,7 +407,10 @@ export class YorkieComments extends HTMLElement {
     window.addEventListener('offline', this.onOffline);
     window.addEventListener('online', this.onOnline);
     window.addEventListener('storage', this.onStorage);
-    this.nameInput.value = identities.load()?.name ?? '';
+    // A move within the page keeps a name typed but not yet posted.
+    if (!this.nameInput.value) {
+      this.nameInput.value = identities.load()?.name ?? '';
+    }
     if (!this.session && this.phase !== 'config') this.observe();
     // Fetch the SDK chunk while the page is idle, so connecting on scroll
     // does not wait for a second round trip. Nothing connects yet.
@@ -1231,7 +1240,9 @@ export class YorkieComments extends HTMLElement {
   }
 
   private updateLeft(): void {
-    const left = Math.max(0, bodyMax - [...this.bodyInput.value].length);
+    // UTF-16 units, as the field's maxlength counts them, so the count
+    // reaches 0 when the field stops taking input.
+    const left = Math.max(0, bodyMax - this.bodyInput.value.length);
     this.left.textContent = left <= 200 ? `${left} characters left` : '';
     this.left.classList.toggle('low', left <= 50);
     // The count is linked to the field by aria-describedby; announce only
