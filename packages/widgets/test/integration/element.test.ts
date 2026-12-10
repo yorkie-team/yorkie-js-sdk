@@ -292,8 +292,21 @@ describe('<yorkie-comments> on two pages', () => {
     await waitFor(() => phase() === 'live' && !first.client.isActive());
     expect(current()).not.toBe(first);
 
-    // The fresh session hits it again before syncing: no second automatic
-    // reconnect, the board offers "Try again" and the notice only explains.
+    // Whether the fresh session has synced yet is up to the network, so read
+    // the flag right before the event (the handler runs in a microtask, so
+    // nothing can flip it in between) and check the path it decides.
+    type Recovering = Live & { recovered: boolean };
+    let second = current()! as Recovering;
+    for (let i = 0; i < 3 && !second.recovered; i++) {
+      // A sync went through: the widget reconnects again, and that newer
+      // session has not synced when the next mismatch arrives.
+      mismatch();
+      await waitFor(() => phase() === 'live' && current() !== second);
+      second = current()! as Recovering;
+    }
+    expect(second.recovered).toBe(true);
+    // A recovered session hit again before syncing: no automatic reconnect,
+    // the board offers "Try again" and the notice only explains.
     mismatch();
     await waitFor(() => phase() === 'error');
     expect(root.querySelector('.notice')!.textContent).toBe(
