@@ -14,13 +14,16 @@
  * limitations under the License.
  */
 import { YorkieComments } from './element';
+import { YorkieCounter } from './counter';
 
 export { YorkieComments, defaultRpcAddr } from './element';
+export { YorkieCounter } from './counter';
 export { deriveDocumentKey, isValidDocumentKey } from './key';
 
 declare global {
   interface HTMLElementTagNameMap {
     'yorkie-comments': YorkieComments;
+    'yorkie-counter': YorkieCounter;
   }
 }
 
@@ -29,4 +32,10 @@ if (
   !customElements.get('yorkie-comments')
 ) {
   customElements.define('yorkie-comments', YorkieComments);
+}
+if (
+  typeof customElements !== 'undefined' &&
+  !customElements.get('yorkie-counter')
+) {
+  customElements.define('yorkie-counter', YorkieCounter);
 }

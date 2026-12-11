@@ -160,7 +160,7 @@ export class YorkieComments extends HTMLElement {
    * `observedAttributes` lists the attributes followed after connect.
    */
   static get observedAttributes(): Array<string> {
-    return widgetAttributes;
+    return [...widgetAttributes];
   }
 
   private core: WidgetCore<CommentsRoot>;

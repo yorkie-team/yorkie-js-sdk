@@ -151,7 +151,7 @@ async function release<R>(session: Session<R>): Promise<void> {
  * `widgetAttributes` are the attributes every widget follows after connect,
  * for its `observedAttributes`.
  */
-export const widgetAttributes = [
+export const widgetAttributes: ReadonlyArray<string> = [
   'theme',
   'api-key',
   'rpc-addr',
@@ -197,6 +197,11 @@ export type WidgetHooks<R> = {
   // Runs when api-key, rpc-addr or document-key changes, before the core
   // closes the session or leaves the setup message.
   documentChanged?: () => void;
+  // Connects once the element is in the document and the page is idle,
+  // instead of when it nears the viewport. A view counter must count page
+  // loads, not scrolls: one in a footer would otherwise miss every reader
+  // who leaves without scrolling.
+  eager?: boolean;
   // Run in connected() before the core watches for the viewport, and in
   // disconnected() before the release is queued.
   onConnected?: () => void;
@@ -206,7 +211,8 @@ export type WidgetHooks<R> = {
 /**
  * `WidgetCore` is the part every Yorkie widget element shares, held by
  * composition: the Shadow DOM, the board's theming against the host page,
- * the lazy connect within 200px of the viewport, and one session of a
+ * the lazy connect within 200px of the viewport (or, with `eager`, once the
+ * page is idle), and one session of a
  * client, a document and a "reading now" channel, with its status, "Try
  * again" and setup messages. The element forwards its lifecycle callbacks
  * to `connected`, `disconnected` and `attributeChanged`.
@@ -239,6 +245,7 @@ export class WidgetCore<R> {
   private observer?: IntersectionObserver;
   private media?: MediaQueryList;
   private connectRun = 0;
+  private connectQueued = false;
   private resume = false;
   private hostTheme?: MutationObserver;
   private schemeQueued = false;
@@ -432,7 +439,20 @@ export class WidgetCore<R> {
   };
 
   private observe(): void {
-    if (this.observer) return;
+    if (this.observer || this.connectQueued) return;
+    if (this.hooks.eager) {
+      // After the shell renders and the host page's own loading settles, so
+      // the counter does not compete with it; the idle timeout still bounds
+      // the wait. A removal or a failure meanwhile cancels it.
+      this.connectQueued = true;
+      whenIdle(() => {
+        this.connectQueued = false;
+        if (this.host.isConnected && !this.session && this.phase === 'idle') {
+          void this.connect();
+        }
+      });
+      return;
+    }
     if (typeof IntersectionObserver === 'undefined') {
       void this.connect();
       return;

@@ -10,6 +10,7 @@ const tagNameMap = `
 declare global {
     interface HTMLElementTagNameMap {
         'yorkie-comments': YorkieComments;
+        'yorkie-counter': YorkieCounter;
     }
 }
 `;
