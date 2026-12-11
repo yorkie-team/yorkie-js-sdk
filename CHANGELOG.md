@@ -7,6 +7,16 @@ and Yorkie JS SDK adheres to [Semantic Versioning](https://semver.org/spec/v2.0.
 
 ## [Unreleased]
 
+## [v0.7.31] - 2026-12-11
+
+### Added
+
+- Add `@yorkie-js/widgets` with a live `<yorkie-comments>` element by @hackerwins in https://github.com/yorkie-team/yorkie-js-sdk/pull/1581. A static page adds a comment thread with reactions and a "reading now" count with one script tag, one element and a project's public API key, and no backend. Each page gets its own document keyed from its normalized URL (`document-key` overrides it), visitors are anonymous with a browser-local identity, and the SDK loads as a lazy chunk once the element scrolls into view. This is the first release of the package.
+
+### Fixed
+
+- Never anchor Array producers on elements seen removed by @hackerwins in https://github.com/yorkie-team/yorkie-js-sdk/pull/1580. Append and `MoveLast` anchored on the tail slot even when it was a tombstone, so once every replica had seen the removal and a replica or the server collected that node, the next peer to apply the change failed with `child not found` (yorkie-team/yorkie#2443). Append and `MoveLast` now anchor on the last live element, by-ID anchors that are already removed resolve to the nearest live one, moves of a removed element and deletes of an already-removed element produce nothing, and the losing slot of a concurrent move takes the winning move as its `removedAt`. An append next to a removal that races a concurrent insert now lands before that insert. The wire format is unchanged, so old and new clients interoperate. The server half is yorkie-team/yorkie#2445 in yorkie v0.7.31.
+
 ## [v0.7.30] - 2026-12-08
 
 ### Fixed
