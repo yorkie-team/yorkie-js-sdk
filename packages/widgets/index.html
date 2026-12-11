@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Why local edits never wait — a host page for yorkie-comments</title>
+    <title>Why local edits never wait — a host page for the Yorkie widgets</title>
     <style>
       :root {
         color-scheme: light dark;
@@ -75,28 +75,35 @@
           In the next post we will look at how tombstones are collected once
           every replica has seen a deletion.
         </p>
-        <div class="end">Posted 9 December 2026 · 7 min read</div>
+        <div class="end">
+          Posted 9 December 2026 · 7 min read ·
+          <yorkie-counter></yorkie-counter>
+        </div>
       </article>
       <yorkie-comments></yorkie-comments>
     </main>
     <script type="module">
       // Dev page: point the widget at the local server (no key needed) or at
-      // the address and key from `.env`. `?key=` picks a thread.
+      // the address and key from `.env`. `?key=` picks a comment thread; the
+      // counter keeps its derived `views-` key.
       const widget = document.querySelector('yorkie-comments');
+      const widgets = document.querySelectorAll('yorkie-comments, yorkie-counter');
       const env = import.meta.env;
       const params = new URLSearchParams(location.search);
-      // `?bare` leaves the widget unconfigured, to see the setup message.
-      if (!params.has('bare')) {
-        widget.setAttribute(
-          'rpc-addr',
-          env.VITE_YORKIE_API_ADDR || 'http://localhost:8080',
-        );
-        if (env.VITE_YORKIE_API_KEY) {
-          widget.setAttribute('api-key', env.VITE_YORKIE_API_KEY);
+      // `?bare` leaves the widgets unconfigured, to see the setup message.
+      for (const el of widgets) {
+        if (!params.has('bare')) {
+          el.setAttribute(
+            'rpc-addr',
+            env.VITE_YORKIE_API_ADDR || 'http://localhost:8080',
+          );
+          if (env.VITE_YORKIE_API_KEY) {
+            el.setAttribute('api-key', env.VITE_YORKIE_API_KEY);
+          }
         }
+        if (params.get('theme')) el.setAttribute('theme', params.get('theme'));
       }
       if (params.get('key')) widget.setAttribute('document-key', params.get('key'));
-      if (params.get('theme')) widget.setAttribute('theme', params.get('theme'));
       await import('./src/index.ts');
     </script>
   </body>
