@@ -23,6 +23,49 @@ export function digits(count: number, min = 2): Array<string> {
   return String(n).padStart(min, '0').split('');
 }
 
+// Compact units for view counts, largest first. Counts under a million are
+// shown in full.
+const units: Array<[number, string]> = [
+  [1e12, 'T'],
+  [1e9, 'B'],
+  [1e6, 'M'],
+];
+
+/**
+ * `viewFaces` splits a view count into flap tiles. Counts up to 999,999 show
+ * every digit, padded to two tiles. From a million on, the count is compact:
+ * `1.2M`, `12M`, `120M`, `1.2B`, with one decimal only under 10 and a `.0`
+ * dropped (`1M`). The cut truncates rather than rounds, so 1,999,999 reads
+ * `1.9M` and the face never overstates the count. A negative count shows as
+ * zero, like `digits`; NaN or an infinite count is unknown and shows dashes,
+ * the same as a count that could not be read.
+ */
+export function viewFaces(count: number): Array<string> {
+  if (!Number.isFinite(count)) return ['–', '–'];
+  const n = Math.max(0, Math.floor(count));
+  for (const [unit, suffix] of units) {
+    if (n < unit) continue;
+    const tenths = Math.floor(n / (unit / 10));
+    const face =
+      tenths < 100 && tenths % 10 !== 0
+        ? `${Math.floor(tenths / 10)}.${tenths % 10}`
+        : String(Math.floor(n / unit));
+    return (face + suffix).split('');
+  }
+  return digits(n);
+}
+
+/**
+ * `viewsLabel` is the screen-reader text for a view count: the full number
+ * with en-US grouping, as in "1 view." or "1,234,567 views.". A negative
+ * count reads as zero and an unknown one as "Views unavailable.".
+ */
+export function viewsLabel(count: number): string {
+  if (!Number.isFinite(count)) return 'Views unavailable.';
+  const n = Math.max(0, Math.floor(count));
+  return `${n.toLocaleString('en-US')} ${n === 1 ? 'view' : 'views'}.`;
+}
+
 const months = [
   'JAN',
   'FEB',

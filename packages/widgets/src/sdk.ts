@@ -28,6 +28,7 @@ export {
   DocSyncStatus,
   StreamConnectionStatus,
 } from '@yorkie-js/sdk/src/document/document';
+export { Counter } from '@yorkie-js/sdk/src/document/json/counter';
 
 /**
  * `userAgent` identifies the widget to the server.

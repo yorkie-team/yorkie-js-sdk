@@ -20,6 +20,8 @@ import {
   displayName,
   reactionLabel,
   timeFace,
+  viewFaces,
+  viewsLabel,
 } from '../../src/format';
 
 describe('digits', () => {
@@ -28,6 +30,52 @@ describe('digits', () => {
     expect(digits(34)).toEqual(['3', '4']);
     expect(digits(1204)).toEqual(['1', '2', '0', '4']);
     expect(digits(-2)).toEqual(['0', '0']);
+  });
+});
+
+describe('viewFaces', () => {
+  const face = (n: number) => viewFaces(n).join('');
+
+  it('shows every digit, at least two, up to 999,999', () => {
+    expect(viewFaces(0)).toEqual(['0', '0']);
+    expect(viewFaces(7)).toEqual(['0', '7']);
+    expect(viewFaces(1248)).toEqual(['1', '2', '4', '8']);
+    expect(face(999_999)).toBe('999999');
+  });
+
+  it('turns compact from a million, one decimal under 10', () => {
+    expect(viewFaces(1_234_567)).toEqual(['1', '.', '2', 'M']);
+    expect(face(1_000_000)).toBe('1M');
+    expect(face(12_345_678)).toBe('12M');
+    expect(face(123_456_789)).toBe('123M');
+    expect(face(1_234_567_890)).toBe('1.2B');
+    expect(face(12_000_000_000)).toBe('12B');
+    expect(face(3_400_000_000_000)).toBe('3.4T');
+  });
+
+  it('truncates instead of rounding up', () => {
+    expect(face(1_999_999)).toBe('1.9M');
+    expect(face(1_099_999)).toBe('1M');
+    expect(face(9_999_999)).toBe('9.9M');
+    expect(face(999_999_999)).toBe('999M');
+    expect(face(1_000_000_000)).toBe('1B');
+    expect(face(1_250_000.9)).toBe('1.2M');
+  });
+
+  it('shows a negative count as zero and an unknown one as dashes', () => {
+    expect(viewFaces(-5)).toEqual(['0', '0']);
+    expect(viewFaces(Number.NaN)).toEqual(['–', '–']);
+    expect(viewFaces(Number.POSITIVE_INFINITY)).toEqual(['–', '–']);
+  });
+});
+
+describe('viewsLabel', () => {
+  it('gives the full number with en-US grouping', () => {
+    expect(viewsLabel(1)).toBe('1 view.');
+    expect(viewsLabel(0)).toBe('0 views.');
+    expect(viewsLabel(1_234_567)).toBe('1,234,567 views.');
+    expect(viewsLabel(-3)).toBe('0 views.');
+    expect(viewsLabel(Number.NaN)).toBe('Views unavailable.');
   });
 });
 
