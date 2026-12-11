@@ -238,17 +238,10 @@ export class ArrayProxy {
             prevID: TimeTicket,
             value: any,
           ): WrappedElement | undefined => {
-            // Convert element identity to position identity.
-            let posCreatedAt: TimeTicket;
-            try {
-              posCreatedAt = target.posCreatedAt(prevID);
-            } catch {
-              posCreatedAt = prevID;
-            }
             const inserted = ArrayProxy.insertAfterInternal(
               context,
               target,
-              posCreatedAt,
+              ArrayProxy.resolvePrevAnchor(target, prevID),
               value,
             );
             return toWrappedElement(context, inserted);
@@ -445,7 +438,11 @@ export class ArrayProxy {
   }
 
   /**
-   * `pushInternal` pushes the value to the target array.
+   * `pushInternal` pushes the value to the target array. It appends after the
+   * last LIVE slot rather than the last node. A removed tail is a slot this
+   * replica has seen dead, and a peer whose vector covers the removal may
+   * already have collected it, so anchoring on it made the append
+   * unresolvable there (yorkie#2443).
    */
   public static pushInternal(
     context: ChangeContext,
@@ -455,15 +452,61 @@ export class ArrayProxy {
     ArrayProxy.insertAfterInternal(
       context,
       target,
-      target.getLastCreatedAt(),
+      target.getLastLiveCreatedAt(),
       value,
     );
     return target.length;
   }
 
   /**
+   * `isRemovedTarget` reports whether the target array holds the element of
+   * the given creation time as removed. An element it does not hold at all is
+   * left to the lookup that follows, which reports it as before.
+   */
+  private static isRemovedTarget(
+    target: CRDTArray,
+    createdAt: TimeTicket,
+  ): boolean {
+    const elem = target.getRGATreeList().getByID(createdAt)?.getElement();
+    return !!elem && elem.isRemoved();
+  }
+
+  /**
+   * `resolvePrevAnchor` returns the position identity to anchor on for an
+   * insert or a move after the element of the given creation time. A removed
+   * element is a slot this replica has seen dead, and a peer may already have
+   * collected it, so the anchor re-resolves to the nearest live element
+   * before it (or the head), as `moveBefore` resolves a removed `next`. See
+   * "seen implies never referenced again" in Yorkie's
+   * docs/design/garbage-collection.md.
+   */
+  private static resolvePrevAnchor(
+    target: CRDTArray,
+    prevCreatedAt: TimeTicket,
+  ): TimeTicket {
+    const prev = target.getRGATreeList().getByID(prevCreatedAt)?.getElement();
+    if (prev && prev.isRemoved()) {
+      return target.getPrevCreatedAt(prev.getCreatedAt());
+    }
+
+    // Convert element identity to position node identity. Fall back to
+    // prevCreatedAt if not found in elementMap (e.g., getLastCreatedAt
+    // returns a position identity directly).
+    try {
+      return target.posCreatedAt(prevCreatedAt);
+    } catch {
+      return prevCreatedAt;
+    }
+  }
+
+  /**
    * `moveBeforeInternal` moves the given `createdAt` element
    * after the previously created element.
+   *
+   * The anchor is the nearest live element before next, so a next this
+   * replica has seen removed still resolves. A target this replica has seen
+   * removed is left where it is and nothing is produced: a peer may already
+   * have collected it.
    */
   public static moveBeforeInternal(
     context: ChangeContext,
@@ -471,6 +514,9 @@ export class ArrayProxy {
     nextCreatedAt: TimeTicket,
     createdAt: TimeTicket,
   ): void {
+    if (ArrayProxy.isRemovedTarget(target, createdAt)) {
+      return;
+    }
     const ticket = context.issueTimeTicket();
     const prevCreatedAt = target.getPrevCreatedAt(nextCreatedAt);
     const { deadNode, movedDiff } = target.moveAfter(
@@ -505,7 +551,9 @@ export class ArrayProxy {
   /**
    * `moveAfterInternal` moves the given `createdAt` element
    * after the specific element. Converts element identity to
-   * position identity for the prevCreatedAt.
+   * position identity for the prevCreatedAt, and a prev this replica has
+   * seen removed to the nearest live element before it. A target this
+   * replica has seen removed is left where it is, as in `moveBeforeInternal`.
    */
   public static moveAfterInternal(
     context: ChangeContext,
@@ -513,16 +561,11 @@ export class ArrayProxy {
     prevCreatedAt: TimeTicket,
     createdAt: TimeTicket,
   ): void {
-    const ticket = context.issueTimeTicket();
-    // Convert element identity to position node identity.
-    // Fall back to prevCreatedAt if not found in elementMap
-    // (e.g., LastCreatedAt returns a position identity directly).
-    let posCreatedAt: TimeTicket;
-    try {
-      posCreatedAt = target.posCreatedAt(prevCreatedAt);
-    } catch {
-      posCreatedAt = prevCreatedAt;
+    if (ArrayProxy.isRemovedTarget(target, createdAt)) {
+      return;
     }
+    const ticket = context.issueTimeTicket();
+    const posCreatedAt = ArrayProxy.resolvePrevAnchor(target, prevCreatedAt);
     const { deadNode, movedDiff } = target.moveAfter(
       posCreatedAt,
       createdAt,
@@ -588,13 +631,17 @@ export class ArrayProxy {
 
   /**
    * `moveFrontInternal` moves the given `createdAt` element
-   * at the first of array.
+   * at the first of array. A target this replica has seen removed is left
+   * where it is, as in `moveBeforeInternal`.
    */
   public static moveFrontInternal(
     context: ChangeContext,
     target: CRDTArray,
     createdAt: TimeTicket,
   ): void {
+    if (ArrayProxy.isRemovedTarget(target, createdAt)) {
+      return;
+    }
     const ticket = context.issueTimeTicket();
     const head = target.getHead();
     const { deadNode, movedDiff } = target.moveAfter(
@@ -627,16 +674,21 @@ export class ArrayProxy {
   }
 
   /**
-   * `moveLastInternal` moves the given `createdAt` element
-   * at the last of array.
+   * `moveLastInternal` moves the given `createdAt` element after the last
+   * live slot, for the reason `pushInternal` appends there. A target this
+   * replica has seen removed is left where it is, as in
+   * `moveBeforeInternal`.
    */
   public static moveLastInternal(
     context: ChangeContext,
     target: CRDTArray,
     createdAt: TimeTicket,
   ): void {
+    if (ArrayProxy.isRemovedTarget(target, createdAt)) {
+      return;
+    }
     const ticket = context.issueTimeTicket();
-    const last = target.getLastCreatedAt();
+    const last = target.getLastLiveCreatedAt();
     const { deadNode, movedDiff } = target.moveAfter(last, createdAt, ticket);
     context.push(
       MoveOperation.create(target.getCreatedAt(), last, createdAt, ticket),
@@ -813,13 +865,19 @@ export class ArrayProxy {
   }
 
   /**
-   * `deleteInternalByID` deletes the element of the given ID.
+   * `deleteInternalByID` deletes the element of the given ID. An element this
+   * replica has seen removed is already gone, and a peer may have collected
+   * it, so deleting it again produces nothing.
    */
   public static deleteInternalByID(
     context: ChangeContext,
     target: CRDTArray,
     createdAt: TimeTicket,
   ): CRDTElement {
+    const held = target.getRGATreeList().getByID(createdAt)?.getElement();
+    if (held && held.isRemoved()) {
+      return held;
+    }
     const ticket = context.issueTimeTicket();
     const deleted = target.delete(createdAt, ticket);
     context.push(

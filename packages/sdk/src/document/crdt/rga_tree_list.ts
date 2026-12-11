@@ -476,7 +476,14 @@ export class RGATreeList implements GCParent {
       }
 
       const deadPosNode = this.insertPositionAfter(prevCreatedAt, executedAt);
-      deadPosNode.setRemovedAt(executedAt);
+      // The slot is dead from birth, and its removedAt is the move that beat
+      // it, not this move. A replica that applied this move before the winner
+      // held the element here until the winner arrived, so only a vector
+      // covering the winner certifies that every replica sees the slot dead.
+      // Stamping this move's own ticket let a peer collect the slot while a
+      // replica that had not seen the winner still anchored on it, and made
+      // replicas disagree on the slot's removedAt.
+      deadPosNode.setRemovedAt(entry.posMovedAt);
       this.nodeMapByIndex.updateWeight(deadPosNode.indexNode);
       return { deadNode: deadPosNode, movedDiff: { data: 0, meta: 0 } };
     }
@@ -755,6 +762,19 @@ export class RGATreeList implements GCParent {
    */
   public getLastCreatedAt(): TimeTicket {
     return this.last.getPositionCreatedAt();
+  }
+
+  /**
+   * `getLastLiveCreatedAt` returns the position identity of the last slot
+   * holding a live element, or the dummy head when there is none. Unlike
+   * `getLastCreatedAt` it never names a slot this replica has seen dead, so
+   * it is the anchor an append produces: a peer may already have collected a
+   * dead tail slot. See "seen implies never referenced again" in Yorkie's
+   * docs/design/garbage-collection.md.
+   */
+  public getLastLiveCreatedAt(): TimeTicket {
+    const node = this.length > 0 ? this.getByIndex(this.length - 1) : undefined;
+    return (node ?? this.dummyHead).getPositionCreatedAt();
   }
 
   /**

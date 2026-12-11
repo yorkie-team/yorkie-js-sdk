@@ -186,6 +186,14 @@ export class CRDTArray extends CRDTContainer {
   }
 
   /**
+   * `getLastLiveCreatedAt` returns the position identity of the last slot
+   * holding a live element. See `RGATreeList.getLastLiveCreatedAt`.
+   */
+  public getLastLiveCreatedAt(): TimeTicket {
+    return this.elements.getLastLiveCreatedAt();
+  }
+
+  /**
    * `length` returns length of this elements.
    */
   public get length(): number {
