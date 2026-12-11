@@ -1,6 +1,6 @@
 {
   "name": "@yorkie-js/widgets",
-  "version": "0.7.30",
+  "version": "0.7.31",
   "description": "Drop-in realtime widgets for static pages, powered by Yorkie",
   "type": "module",
   "unpkg": "./dist/yorkie-js-widgets.js",
