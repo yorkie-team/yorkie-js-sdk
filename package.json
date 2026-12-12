@@ -29,6 +29,7 @@
     "simultaneous-cursors": "pnpm --filter=simultaneous-cursors",
     "react-tldraw": "pnpm --filter=react-tldraw",
     "react-flow": "pnpm --filter=react-flow",
+    "react-drawing-comment": "pnpm --filter=react-drawing-comment",
     "react-document-limit": "pnpm --filter=react-document-limit",
     "react-todomvc": "pnpm --filter=react-todomvc",
     "react-chat": "pnpm --filter=react-chat",
