@@ -275,6 +275,16 @@ Connecting, empty, offline and failure notices are Ink Text paragraphs with an I
 ### Composer note
 Until a post saves a name in this browser, one Ink Text label-type line closes the composer: "Your name is shown with your comment and saved in this browser." It describes the name field and disappears after the first named post, so returning visitors see a calmer composer.
 
+### Counter
+`<yorkie-counter>` is the board strip alone, set compact so it can sit in a host's run of text ("Posted 9 December · 7 min read · [counter]") as well as on its own in a footer or sidebar.
+- **Anatomy:** the live dot, "Reading now" with its flap tiles, "Views" with its flap tiles, and the status word with "Try again" in the error phase. No heading, no list, no form: the strip is a labeled group ("Page views").
+- **Always full:** the counter has no quiet form. The Earned Board Rule keeps an empty thread from outweighing the host's heading; a counter's counts are all it shows, so folding them away would leave a dot and a word that say nothing, and a page that has loaded has at least one view.
+- **Live without the word:** while live, the amber dot carries it and the status word stays in the accessible text only, which keeps the strip short enough for a meta line. Connecting, Offline, Not connected and Setup needed show the word as on the comments board.
+- **Size:** an inline block sized to its content, `vertical-align: middle`, no outer margin. Its text follows the host's size (at least 13px) instead of the comments' 15px floor; board labels at 0.75em with 0.06em tracking, flap figures at 1.3em of that, 0.3em by 0.55em padding and 1em between units, so the strip stands about one line of a 15px host tall.
+- **Compact views:** from a million the face reads `1.2M`; the point is a narrow mark (0.3em, no leaves) between tiles rather than a flap of its own, so it reads as a decimal point and not a missing digit.
+- **No brand mark:** no "Powered by Yorkie" link. In a byline or footer it would be one more link and tab stop in the host's own text, and Brand Commitments allow at most a small mark, not one per widget; the comments widget on the same page carries it.
+- **Setup message:** under the strip, in the same dashed notice as comments, capped at 32em. A failure's reason goes to the status word's title and is announced once; count changes are never announced.
+
 ### Heading
 A visually hidden `<h2>Comments</h2>` opens the section and labels it, so heading navigation finds the thread; the board stays the visible title.
 
@@ -298,3 +308,4 @@ Motion is limited to the flips, the board opening from its quiet line, the arriv
 - **Don't** add drop shadows, cards, avatars or bordered message boxes.
 - **Don't** strike a line through a flap figure; the split is a gap behind it.
 - **Don't** fill Delete before it is armed.
+- **Don't** give the counter outer margins, a block display or a link of its own; it is a guest in a line of the host's text.

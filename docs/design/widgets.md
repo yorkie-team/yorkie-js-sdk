@@ -1,7 +1,7 @@
 ---
 created: 2026-12-10
-updated: 2026-12-10
-tags: [widgets, web-components, comments, presence]
+updated: 2026-12-12
+tags: [widgets, web-components, comments, counter, presence]
 ---
 
 # Widgets: drop-in realtime widgets for static pages
@@ -12,20 +12,24 @@ Static pages (plain HTML, Hugo, Astro, Jekyll, GitHub Pages) have no backend.
 To add comments, developers reach for giscus, utterances, or Disqus, which are
 request/response; live updates are paid or absent. Collaboration SDKs with live
 UI (Liveblocks, Ably, Stream) ship React-only components and expect a token
-server. Yorkie can offer live widgets that need only a public API key and one
-script tag.
+server. A page-view count needs a counter service of its own. Yorkie can
+offer live widgets that need only a public API key and one script tag.
 
 ### Goals
 
 - `@yorkie-js/widgets`: Custom Elements that work from attributes alone, with
   no build step and no backend.
-- First widget `<yorkie-comments>`: a flat live comment thread with reactions
-  and a "reading now" count.
+- `<yorkie-comments>`: a flat live comment thread with reactions and a
+  "reading now" count.
+- `<yorkie-counter>`: a live page-view count and the "reading now" count,
+  small enough for a post header, a sidebar or a footer.
 - A small ES module entry on unpkg and jsDelivr, with the SDK bundled in a
   chunk it loads itself, so the install is one `<script type="module">` tag
-  plus one element.
+  plus one element. The same entry defines every widget.
 - Connect only when the widget scrolls near the viewport; release the
-  connection when the element leaves the DOM.
+  connection when the element leaves the DOM. The counter is the exception:
+  it connects once the page is idle, wherever it sits, since a view counter
+  must count page loads, not scrolls.
 - Inherit the host page's font and colors; adapt to light and dark.
 
 ### Non-Goals
@@ -33,6 +37,7 @@ script tag.
 - Login or verified identity. Visitors are anonymous; the data model leaves an
   `author` object so a provider can be added later.
 - Moderation, spam filtering, threading, Markdown, or editing.
+- Unique-visitor counts or analytics such as referrers and history.
 - Dashboard integration (snippet generation) and pricing.
 - A React wrapper or framework-specific bindings.
 
@@ -203,28 +208,118 @@ caps its width at `--yorkie-max-width` (50rem) for pages with no column of
 their own and keeps 2.5em above itself, except right under an author's
 heading. The full system is in `packages/widgets/DESIGN.md`.
 
+### Counter widget
+
+```html
+<yorkie-counter api-key="PUBLIC_API_KEY"></yorkie-counter>
+```
+
+The counter loads from the same script tag as comments. It is compact and
+inline: sized to its content, with no form and no list.
+
+**Attributes.** `api-key`, `rpc-addr`, `document-key` and `theme` mean what
+they mean for comments, and the counter behaves the same way around them: the
+setup message when neither `api-key` nor `rpc-addr` is set, a message for an
+invalid `document-key`, releasing on removal, `pagehide` and `pageshow`, and
+reconnecting when an attribute changes. The one difference is when it
+connects: as soon as it is in the document, once the page is idle
+(`requestIdleCallback`, 3-second timeout), not within 200px of the viewport.
+A view counter must count page loads, not scrolls; a counter in a footer
+would otherwise miss every reader who leaves without scrolling. The cost is
+that every page load opens the counter's two streams, read or not. Waiting
+for idle rather than connecting at once keeps the SDK chunk and the
+connection out of the host page's own loading. `WidgetHooks.eager` selects
+this in the shared core; comments keep the lazy connect. The derived key uses the same normalization and hash with the prefix
+`views-` instead of `comments-` (`deriveDocumentKey(location, 'views-')`).
+The prefix is a parameter that defaults to `comments-`, so live threads keep
+their keys. A page with both widgets uses two documents; an explicit
+`document-key` copied from comments to the counter would put `views` into
+the comments document, so the README warns against sharing a key.
+
+**Data model.** One document per page:
+
+```ts
+type ViewsRoot = { views?: Counter };   // Counter(Int)
+```
+
+- The document is attached with `disablePresence: true`; the counter never
+  uses presence.
+- Each page load counts once per document key. After the first successful
+  attach in this page load, the widget increments `root.views` by 1, creating
+  `new Counter(0)` first if it is absent. A module-level set of counted keys
+  keeps reconnects (Try again, a back/forward cache restore, an attribute
+  changed back, recovery from a refused write or an epoch mismatch) and a
+  second element with the same key from counting again. A full reload counts
+  again: these are page views.
+- The increment is at most once. A refused increment is not retried.
+- Two first visitors who both find `views` absent each create it; the last
+  writer wins and one view is lost. This is accepted. Comments avoid shared
+  containers because a lost write there is a visitor's comment; here it is a
+  count off by one, and only for the very first concurrent views. After the
+  counter exists, increments merge.
+- Reading is defensive, since anyone with the public key can write anything.
+  If `root.views` is present but is not a Counter, the count is unknown
+  (dash tiles) and the widget neither increments nor overwrites it. A
+  negative value shows as 0.
+- The document syncs over the default watch stream, so the count ticks up
+  live as other visitors load the page.
+
+**Page views, not unique visitors.** A `DedupCounter` could count distinct
+actors, but its actor ids are supplied by the client, so anyone can send new
+ones and inflate the count (yorkie#2289). A unique count that anyone can
+inflate would look more exact than it is. The widget counts page views and
+the README says so.
+
+**Reading now.** The same mechanism as comments: a channel keyed
+`channelKeyFor(documentKey)`, shown as `Math.max(1, count)`. Since the
+counter's document key differs from the comments key, a page with both
+widgets has two channels. Their counts can differ, for example while the
+comments widget further down the page has not connected yet.
+
+**Display.** The board strip from `packages/widgets/DESIGN.md` (board ink,
+flap tiles, the amber live dot): `● Reading now [0][3]  Views [1][2][4][8]`
+plus status.
+
+- Views show every digit, at least two, up to 999,999. From 1,000,000 the
+  tiles are compact: `1.2M`, `12M`, `120M`, `1.2B`, with one decimal under
+  10. Compact values are truncated, not rounded, so they never overstate.
+- Screen-reader text gives the full number with en-US grouping:
+  "1,234,567 views.", "1 view.", "3 reading now."
+- An unknown count shows `–` tiles. Status text and Try again work as in
+  comments.
+- Count changes are not announced in a live region, since the reading-now
+  count churns. Only status changes are announced.
+
 ### Risks and Mitigation
 
 | Risk | Mitigation |
 |------|------------|
 | Public key lets anyone write any thread | Project Allowed Origins plus per-document limits on the server; document the trust model. Origin can be forged off-browser, so limits matter more than origin checks |
 | Abuse floods a thread | Body and name length caps in the widget; server-side document size limit |
-| Bundle includes the whole SDK | The entry (50 KB, 15 KB gzip) renders the shell with no SDK; a hashed chunk with the SDK (829 KB, 204 KB gzip, via deep imports that skip devtools and the global) loads at idle. First build was one 876 KB file, 218 KB gzip |
+| Bundle includes the whole SDK | The entry (80 KB, 24 KB gzip, both elements) renders the shells with no SDK; a hashed chunk with the SDK (832 KB, 205 KB gzip, via deep imports that skip devtools and the global) loads at idle. First build was one 876 KB file, 218 KB gzip |
 | A CDN range URL mixes releases | The entry imports its chunk by relative, hashed name; the README tells hosts to pin an exact version |
 | jsDelivr's bare package URL serves the entry from the package's parent directory, so the chunk 404s | The README tells hosts to keep the full `/dist/yorkie-js-widgets.js` path |
 | A hostile writer stores garbage in the thread | Readers validate every entry, skip what does not parse, and re-apply the write-time caps, which also keep four combining marks per character so text cannot paint over the page; live arrivals widen the list to 200 rows at most |
 | Host CSS leaks in or widget CSS leaks out | Shadow DOM; only inherited properties (font, color) cross on purpose |
+| Anyone with the public key can inflate, reset or replace the view count | The count is a page-view count, not an audited number, and the README says so. A value that is not a Counter shows as unknown and is never overwritten; a negative value shows as 0 |
 
 ### Design Decisions
 
 | Decision | Reason |
 |----------|--------|
 | Package in this monorepo | Versions and releases with the SDK; same CDN fields as `@yorkie-js/react` |
-| SDK bundled, in a lazy chunk | Keeps the install to one tag while the first render costs about 15 KB gzip |
+| SDK bundled, in a lazy chunk | Keeps the install to one tag while the first render costs about 24 KB gzip |
 | Channel for the reader count | Purpose-built session counting, lighter than presence |
 | One root key per comment | No container is created concurrently, so two first comments both survive |
 | Reactions as `emoji → {authorId: true}` | Concurrent toggles merge without duplicates |
 | No tombstones for deleted comments | One message per row; nothing to moderate yet |
+| Counter key prefix `views-` | Existing threads keep their `comments-` keys, and the two widgets on one page never share a document |
+| Counter connects at idle, not near the viewport | A view counter counts page loads; a lazy one in a footer misses readers who never scroll. Costs two streams per page load |
+| One `Counter` at `root.views`, created by the first view | Increments merge; the only race is the very first concurrent views, which costs one count, not a visitor's content |
+| Count once per page load and key | Reconnects and a second element do not inflate the count; a reload counts, as a page view should |
+| Increment at most once | A retried increment could count one view twice |
+| Page views, not unique visitors | `DedupCounter` actor ids are client-supplied and spoofable (yorkie#2289) |
+| Compact faces truncate | The board never shows more views than there are |
 
 ## Alternatives Considered
 
@@ -234,7 +329,12 @@ heading. The full system is in `packages/widgets/DESIGN.md`.
 | Lit | Adds a dependency for one element |
 | Document presence for the count | Heavier than a channel and couples the count to document attach |
 | GitHub login in the first release | Needs an OAuth app and a token exchange server |
+| Counter: one root key per visitor | The document grows with every visitor, visitor ids are client-supplied so the count is no more trustworthy, and a lost first view is only off by one |
+| Counter: `DedupCounter` for unique visitors | Actor ids are client-supplied, so anyone can inflate the count (yorkie#2289) |
+| Counter: create `views` through `initialRoot` | Does not close the first-view race: two attaches that find the document empty each set the root, as the comments task found |
+| Counter: manual sync or polling | The count would move only on each poll and each poll is a request; the watch stream updates it as visitors arrive |
 
 ## Tasks
 
 - `docs/tasks/archive/2026/12/20261210-widgets-comments-todo.md`
+- `docs/tasks/active/20261212-widgets-counter-todo.md`

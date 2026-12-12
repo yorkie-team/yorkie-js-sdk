@@ -22,7 +22,13 @@ export const documentKeyMin = 4;
 export const documentKeyMax = 120;
 export const documentKeyPattern = /^[a-zA-Z0-9\-._~]+$/;
 
-const keyPrefix = 'comments-';
+/**
+ * `commentsKeyPrefix` starts the default key of a comment thread, and
+ * `viewsKeyPrefix` the default key of a page's view counter. The two keys of
+ * one page differ only in the prefix.
+ */
+export const commentsKeyPrefix = 'comments-';
+export const viewsKeyPrefix = 'views-';
 
 /**
  * `hash32` is the 32-bit FNV-1a hash of `input` as 8 hex digits. It is not
@@ -79,8 +85,9 @@ function normalizeLocation(location: {
 }
 
 /**
- * `deriveDocumentKey` is the thread key for a page: `comments-` plus the
- * normalized host and path, with characters outside `[a-zA-Z0-9-._~]`
+ * `deriveDocumentKey` is the default document key for a page: `prefix`
+ * (`comments-` for the thread, `views-` for the counter) plus the normalized
+ * host and path, with characters outside `[a-zA-Z0-9-._~]`
  * replaced by `-` and trailing `-` trimmed, then `-` and a hash of the
  * normalized host and path. Normalizing first lets URLs that reach one page
  * share a thread: the host's case, a trailing `index.html`, trailing slashes
@@ -89,13 +96,16 @@ function normalizeLocation(location: {
  * apart, and keeps long paths unique when the key is cut to 120 characters.
  * Query strings and hashes are ignored, so one page has one thread.
  */
-export function deriveDocumentKey(location: {
-  host: string;
-  pathname: string;
-}): string {
+export function deriveDocumentKey(
+  location: {
+    host: string;
+    pathname: string;
+  },
+  prefix: string = commentsKeyPrefix,
+): string {
   const raw = normalizeLocation(location);
   const flat = raw.replace(/[^a-zA-Z0-9\-._~]/g, '-').replace(/-+$/, '');
-  return withHash(keyPrefix, flat, hash32(raw));
+  return withHash(prefix, flat, hash32(raw));
 }
 
 /**

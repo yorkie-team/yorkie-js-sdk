@@ -1,9 +1,12 @@
 # Yorkie Widgets
 
 Drop-in realtime widgets for static pages: one script tag and one element,
-with no build step and no backend of your own. The first widget,
-`<yorkie-comments>`, is a live comment thread with reactions and a count of
-the people reading the page now.
+with no build step and no backend of your own. There are two widgets:
+
+- `<yorkie-comments>`: a live comment thread with reactions and a count of
+  the people reading the page now.
+- `<yorkie-counter>`: a live page-view count and the same "reading now"
+  count, small enough for a post header, a sidebar or a footer.
 
 ## Install
 
@@ -14,13 +17,14 @@ the people reading the page now.
 ></script>
 
 <yorkie-comments api-key="YOUR_PUBLIC_API_KEY"></yorkie-comments>
+<yorkie-counter api-key="YOUR_PUBLIC_API_KEY"></yorkie-counter>
 ```
 
-Pin an exact version in the URL, as above, and keep the full
+The one script defines both elements; use either or both. Pin an exact version in the URL, as above, and keep the full
 `/dist/yorkie-js-widgets.js` path: jsDelivr's bare package URL serves the
 entry from the package's parent directory, where it cannot find its SDK
-chunk. The entry file is small (about 15 KB gzip): it defines the element and draws its frame, then loads a second
-file with `@yorkie-js/sdk` (about 204 KB gzip) from next to itself while the
+chunk. The entry file is small (about 24 KB gzip): it defines the elements and draws their frames, then loads a second
+file with `@yorkie-js/sdk` (about 205 KB gzip) from next to itself while the
 page is idle. A range URL such as `@0` or no version at all can serve an
 entry from one release and, after a CDN cache refresh, ask for a chunk only
 an older or newer release has. unpkg serves the same files at
@@ -28,16 +32,20 @@ an older or newer release has. unpkg serves the same files at
 public API key from your project in the
 [Yorkie Dashboard](https://yorkie.dev/dashboard).
 
-The widget connects when it scrolls within 200px of the viewport, and releases
-the connection when the element leaves the page.
+Comments connect when they scroll within 200px of the viewport. The counter
+connects as soon as it is on the page, once the browser is idle, since it
+counts page loads (see [Counter](#counter)). Both release the connection when
+the element leaves the page.
 
 ## Attributes
+
+Both widgets take the same attributes.
 
 | Attribute      | Default                         | Meaning                                                        |
 | -------------- | ------------------------------- | -------------------------------------------------------------- |
 | `api-key`      | required for Yorkie's cloud     | Public API key of the Yorkie project                           |
 | `rpc-addr`     | `https://api.yorkie.dev`        | Yorkie API address; a self-hosted server may not need a key    |
-| `document-key` | derived from the page location  | Thread key: 4-120 characters from `a-z A-Z 0-9 - . _ ~`        |
+| `document-key` | derived from the page location  | Document key: 4-120 characters from `a-z A-Z 0-9 - . _ ~`      |
 | `theme`        | `auto`                          | `light`, `dark`, or `auto` (follows the page's background)     |
 
 The derived key is `comments-` plus the page's host and path and a short hash
@@ -48,13 +56,51 @@ are ignored. Set `document-key` for anything stricter or looser: pages told
 apart by query string, a page's canonical URL, one thread across URLs, or a
 thread that stays when a page moves.
 
+`<yorkie-counter>` derives its key the same way with the prefix `views-`, so
+a page's count and its comments live in separate documents. Do not give both
+widgets the same `document-key`: a key copied from comments would put the
+count into the comments document. Give the counter its own key, such as
+`views-` plus the same suffix.
+
+## Counter
+
+`<yorkie-counter>` counts page views: each page load adds at most one per
+document key, once the counter has connected. A visitor who leaves before
+it connects is not counted, and a refused increment is not retried, so the
+count can run a little low but never double counts. Reconnecting (Try
+again, a return through the back/forward cache) and a second counter with
+the same key on the page do not add more. The count goes up live as other visitors load the
+page, and the board also shows how many people are reading it now.
+
+Unlike comments, the counter does not wait to be scrolled into view: a
+counter in a footer would otherwise miss every reader who leaves without
+scrolling. It connects once the page is idle, so every page load opens its
+two streams, whether or not the reader ever sees it.
+
+What it does not count:
+
+- Unique visitors. A reload counts again, and so does every tab.
+- Exact numbers. Anyone with the public API key can raise, reset or replace
+  the count, so treat it as a rough signal, not analytics. If the stored
+  value is not a counter, the widget shows dashes and leaves it alone.
+
+Up to 999,999 the board shows every digit; from a million it shows `1.2M`,
+`12M`, `1.2B` and so on, cut down rather than rounded up. Screen readers get
+the full number.
+
+Each widget keeps two streams open to the server. Browsers allow six
+HTTP/1.1 connections per host, so on a self-hosted server without HTTP/2
+(plain `http://`), more than two widgets on one page can run out of
+connections and stop receiving updates. The hosted API uses HTTP/2 and
+has no such limit.
+
 ## Bundlers and TypeScript
 
 `npm install @yorkie-js/widgets` and `import '@yorkie-js/widgets'` define the
-element the same way. The package ships type declarations: `YorkieComments`,
-`defaultRpcAddr`, `deriveDocumentKey`, `isValidDocumentKey`, and an
-`HTMLElementTagNameMap` entry, so `document.querySelector('yorkie-comments')`
-is typed. The import defines a Custom Element, so it runs in the browser
+elements the same way. The package ships type declarations: `YorkieComments`,
+`YorkieCounter`, `defaultRpcAddr`, `deriveDocumentKey`, `isValidDocumentKey`,
+and `HTMLElementTagNameMap` entries, so `document.querySelector('yorkie-comments')`
+and `document.querySelector('yorkie-counter')` are typed. The import defines a Custom Element, so it runs in the browser
 only: with server rendering (Astro frontmatter, a Next.js server
 component), import it from client code.
 
@@ -87,6 +133,14 @@ single line with the live dot; it opens when someone else arrives or the
 first comment lands. On a dark host the strip lifts one step instead of
 disappearing. Motion
 follows `prefers-reduced-motion`, and text sizes follow the host's font size.
+
+`<yorkie-counter>` takes the same properties (all but `--yorkie-danger` and
+`--yorkie-max-width` apply to it); set them on `yorkie-counter`, or on a
+shared ancestor to theme both widgets at once. The counter is an inline
+block sized to its content, with no margins and centered on the line, so it
+fits in a run of text such as a post's date line; its text follows the
+surrounding font size, down to 13px. Its strip never folds, since the counts
+are all it shows, and it carries no "Powered by Yorkie" link.
 
 `theme="auto"` reads the page's effective background. If you force `theme`,
 make it match the page behind the widget: the list draws on the host's
@@ -245,6 +299,8 @@ Protect a project with the server's controls, not the widget's:
 - Keep the server's per-document size limits on. The widget caps names at 40
   characters and comments at 2,000, but those caps run in the visitor's
   browser.
+
+The same key lets anyone change a page's view count.
 
 There is no moderation yet.
 

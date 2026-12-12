@@ -10,7 +10,7 @@ web
 
 Dependency-free Web Components: standard Custom Elements with Shadow DOM,
 using only `@yorkie-js/sdk`, built by Vite into a small entry file (the
-element and its shell) plus a hashed SDK chunk the entry loads on demand, so
+elements and their shells) plus a hashed SDK chunk the entry loads on demand, so
 a static page still loads it with a single `<script>` tag. The package lives at
 `packages/widgets` (`@yorkie-js/widgets`) and ships through unpkg and jsDelivr
 like `@yorkie-js/react`. Unlike the react package, the SDK is bundled in, so
@@ -21,18 +21,23 @@ the install stays one tag.
 Developers who build static pages (plain HTML, Hugo, Astro, Jekyll, GitHub
 Pages, docs sites, blogs) and want visitors to talk back without running a
 backend. Their visitors are the second audience: people reading a post or a
-docs page who leave a comment or a reaction.
+docs page who leave a comment or a reaction, or who see how many others
+are reading.
 
 ## Product Purpose
 
 Drop-in realtime widgets backed by Yorkie. A developer pastes one script tag
 and one element with a Yorkie project's public API key, and the page gets a
-working, live feature. The first widget is realtime comments with reactions:
-new comments and reactions appear for every open reader without a refresh, and
-the widget shows how many people are reading the page now.
+working, live feature. There are two widgets:
 
-Success: a developer goes from nothing to a live comment thread on a static
-page in under five minutes, with no server of their own.
+- Realtime comments with reactions: new comments and reactions appear for
+  every open reader without a refresh, and the widget shows how many people
+  are reading the page now.
+- A counter: a live page-view count plus the "reading now" count, compact
+  enough for a post header, a sidebar or a footer.
+
+Success: a developer goes from nothing to a live comment thread or view count
+on a static page in under five minutes, with no server of their own.
 
 Long term, the Yorkie Dashboard hands out the install snippet per project, so
 the widget must be configurable entirely by element attributes.
@@ -49,13 +54,16 @@ open-source, self-hostable server.
 ## Operating Context
 
 - Embedded inside someone else's page: the host owns fonts, colors, layout
-  width, and light or dark theme. The widget sits under an article, usually in
-  a 600-800px reading column, and on phones.
+  width, and light or dark theme. The comments widget sits under an article,
+  usually in a 600-800px reading column, and on phones. The counter sits
+  inline in a post header, a sidebar or a footer and sizes to its content.
 - Install path: `<script type="module" src="…/yorkie-js-widgets.js">` plus
-  `<yorkie-comments api-key="…">`. A Yorkie project's Allowed Origins and
+  `<yorkie-comments api-key="…">` or `<yorkie-counter api-key="…">`; one
+  entry defines both. A Yorkie project's Allowed Origins and
   per-document limits are the abuse guard on the server side.
-- One Yorkie document per page. The default document key derives from the
-  page's location; a developer can set it explicitly. Keys must match
+- One Yorkie document per page and widget. The default document key derives
+  from the page's location (`comments-` or `views-` plus host, path and a
+  hash); a developer can set it explicitly. Keys must match
   `^[a-zA-Z0-9\-._~]+$`, 4-120 characters.
 
 ## Capabilities and Constraints
@@ -66,6 +74,10 @@ open-source, self-hostable server.
 - No moderation backend yet. Visitors can delete only their own
   comments, identified by a browser-local identity; this is a courtesy, not
   security, and the docs must say so.
+- The counter counts page views, not unique visitors: a reload counts again.
+  Unique counts would rest on client-supplied ids that anyone can spoof
+  (yorkie#2289). Anyone with the public key can change the count, and the
+  docs must say so.
 - Undecided: moderation and spam controls beyond server limits, comment
   threading depth, markdown support, pricing and Dashboard integration.
 
@@ -96,4 +108,5 @@ leads. The widget carries at most a small "Powered by Yorkie" mark.
 
 WCAG 2.2 AA inside the widget: keyboard reachable, visible focus, labeled
 controls, live-region announcements for incoming comments that do not flood
-screen readers, and respect for `prefers-reduced-motion`.
+screen readers, and respect for `prefers-reduced-motion`. Counts are read as
+full numbers but not announced as they change.

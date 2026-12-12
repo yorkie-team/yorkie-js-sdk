@@ -20,6 +20,7 @@ import {
   documentKeyMax,
   hash32,
   isValidDocumentKey,
+  viewsKeyPrefix,
 } from '../../src/key';
 
 describe('deriveDocumentKey', () => {
@@ -144,6 +145,54 @@ describe('deriveDocumentKey', () => {
     for (const pathname of ['/', '', '/é/日本/🙂', '/' + '-'.repeat(300)]) {
       const key = deriveDocumentKey({ host: 'h.example', pathname });
       expect(isValidDocumentKey(key)).toBe(true);
+    }
+  });
+});
+
+describe('deriveDocumentKey with the views prefix', () => {
+  const h = (raw: string) => '-' + hash32(raw);
+  const views = (host: string, pathname: string) =>
+    deriveDocumentKey({ host, pathname }, viewsKeyPrefix);
+
+  it('keeps comments- as the default prefix', () => {
+    const page = { host: 'example.com', pathname: '/post' };
+    expect(deriveDocumentKey(page)).toBe(deriveDocumentKey(page, 'comments-'));
+  });
+
+  it('differs from the comments key only in the prefix', () => {
+    const page = { host: 'blog.example.com', pathname: '/posts/hello world' };
+    expect(deriveDocumentKey(page, viewsKeyPrefix)).toBe(
+      'views-blog.example.com-posts-hello-world' +
+        h('blog.example.com/posts/hello world'),
+    );
+    expect(deriveDocumentKey(page, viewsKeyPrefix).slice(6)).toBe(
+      deriveDocumentKey(page).slice(9),
+    );
+  });
+
+  it('normalizes the location the same way', () => {
+    const post = views('example.com', '/blog');
+    expect(post).toBe('views-example.com-blog' + h('example.com/blog'));
+    expect(views('Example.COM', '/blog/')).toBe(post);
+    expect(views('example.com', '/blog/INDEX.HTML')).toBe(post);
+    expect(views('example.com', '/%62log')).toBe(post);
+    expect(views('example.com', '/2024/post')).not.toBe(
+      views('example.com', '/2024-post'),
+    );
+  });
+
+  it('cuts long paths to 120 characters and keeps them apart by hash', () => {
+    const long = '/docs/' + 'section/'.repeat(30);
+    const a = views('example.com', long + 'a');
+    const b = views('example.com', long + 'b');
+    // The cut lands on a `-` here, which is trimmed: one under the limit.
+    expect(a.length).toBe(documentKeyMax - 1);
+    expect(a.startsWith('views-example.com-docs-section-')).toBe(true);
+    expect(a.endsWith(h('example.com' + long + 'a'))).toBe(true);
+    expect(a).not.toBe(b);
+    expect(isValidDocumentKey(a)).toBe(true);
+    for (const pathname of ['/', '', '/é/日本/🙂', '/' + '-'.repeat(300)]) {
+      expect(isValidDocumentKey(views('h.example', pathname))).toBe(true);
     }
   });
 });
