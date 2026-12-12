@@ -21,23 +21,26 @@ the install stays one tag.
 Developers who build static pages (plain HTML, Hugo, Astro, Jekyll, GitHub
 Pages, docs sites, blogs) and want visitors to talk back without running a
 backend. Their visitors are the second audience: people reading a post or a
-docs page who leave a comment or a reaction, or who see how many others
-are reading.
+docs page who leave a comment or a reaction, see how many others are
+reading, or see who else is on the page.
 
 ## Product Purpose
 
 Drop-in realtime widgets backed by Yorkie. A developer pastes one script tag
 and one element with a Yorkie project's public API key, and the page gets a
-working, live feature. There are two widgets:
+working, live feature. There are three widgets:
 
 - Realtime comments with reactions: new comments and reactions appear for
   every open reader without a refresh, and the widget shows how many people
   are reading the page now.
 - A counter: a live page-view count plus the "reading now" count, compact
   enough for a post header, a sidebar or a footer.
+- Presence: who is on the page right now, as a strip of avatar dots. The
+  host can add live cursors over part of the page and short-lived ink that
+  fades within seconds.
 
-Success: a developer goes from nothing to a live comment thread or view count
-on a static page in under five minutes, with no server of their own.
+Success: a developer goes from nothing to a live comment thread, view count
+or presence strip on a static page in under five minutes, with no server of their own.
 
 Long term, the Yorkie Dashboard hands out the install snippet per project, so
 the widget must be configurable entirely by element attributes.
@@ -57,13 +60,15 @@ open-source, self-hostable server.
   width, and light or dark theme. The comments widget sits under an article,
   usually in a 600-800px reading column, and on phones. The counter sits
   inline in a post header, a sidebar or a footer and sizes to its content.
+  The presence strip sits in a header or a sidebar; its cursors and ink
+  draw in an overlay over an element the host names (`area`).
 - Install path: `<script type="module" src="…/yorkie-js-widgets.js">` plus
-  `<yorkie-comments api-key="…">` or `<yorkie-counter api-key="…">`; one
-  entry defines both. A Yorkie project's Allowed Origins and
+  `<yorkie-comments api-key="…">`, `<yorkie-counter api-key="…">` or
+  `<yorkie-presence api-key="…">`; one entry defines all three. A Yorkie project's Allowed Origins and
   per-document limits are the abuse guard on the server side.
 - One Yorkie document per page and widget. The default document key derives
-  from the page's location (`comments-` or `views-` plus host, path and a
-  hash); a developer can set it explicitly. Keys must match
+  from the page's location (`comments-`, `views-` or `presence-` plus host,
+  path and a hash); a developer can set it explicitly. Keys must match
   `^[a-zA-Z0-9\-._~]+$`, 4-120 characters.
 
 ## Capabilities and Constraints
@@ -78,6 +83,11 @@ open-source, self-hostable server.
   Unique counts would rest on client-supplied ids that anyone can spoof
   (yorkie#2289). Anyone with the public key can change the count, and the
   docs must say so.
+- Presence names are random ("Amber Otter") and kept in the browser; they
+  are never the comments name. Nothing but presence is sent, and nothing of
+  it is stored: the document root stays empty and ink fades. Live cursors
+  can distract, so the host opts in to cursors and ink, and visitors can
+  turn them off with Quiet. Touch screens do not send cursors.
 - Undecided: moderation and spam controls beyond server limits, comment
   threading depth, markdown support, pricing and Dashboard integration.
 
@@ -88,7 +98,9 @@ leads. The widget carries at most a small "Powered by Yorkie" mark.
 
 ## Evidence on Hand
 
-- Existing related example: `examples/react-page-view-counter`.
+- Existing related examples: `examples/react-page-view-counter` and
+  `examples/simultaneous-cursors` (the cursor smoothing and fading ink the
+  presence widget ports).
 - No users, testimonials, or benchmarks yet; do not invent them.
 
 ## Product Principles
@@ -102,7 +114,8 @@ leads. The widget carries at most a small "Powered by Yorkie" mark.
 4. Honest about trust. Anonymous identity is a convenience; never present it as
    authentication.
 5. Small enough to forget. Bundle size and connection cost stay low; connect
-   only when the widget scrolls into view.
+   only when the widget scrolls into view, unless it counts page loads or
+   readers (the counter and presence).
 
 ## Accessibility & Inclusion
 
