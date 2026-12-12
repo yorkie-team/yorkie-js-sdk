@@ -24,11 +24,11 @@ ships only `@bufbuild/protobuf` and `@connectrpc/*`.
 
 ## npm sub-project
 
-- [ ] `scripts/agent`: `cross-spawn` 7.0.6 → 7.1.2, `hono` 4.13.14 → 4.13.24,
+- [x] `scripts/agent`: `cross-spawn` 7.0.6 → 7.1.2, `hono` 4.13.14 → 4.13.24,
       `@hono/node-server` 2.1.5 → 2.1.11 (`npm audit fix`, 10 alerts). The
       lockfile belongs to the shared harness core and is listed in
       `MANIFEST.sha256`, so it is fixed in yorkie first and synced down with
-      `sync.mjs`
+      `sync.mjs` (yorkie#2449, 11d56188)
 
 ## Verification
 
@@ -36,9 +36,10 @@ ships only `@bufbuild/protobuf` and `@connectrpc/*`.
 - [x] `pnpm verify:fast`
 - [x] `pnpm sdk build:docs` (typedoc, the minimatch 9/10 consumer)
 - [x] Next.js example builds (presence, scheduler, todolist)
+- [x] `scripts/agent`: `npm audit` 0, `npm test` 1446/1446, `test:repo` passes
 - [x] `pnpm audit`: 23 → 10, no high or critical left; the rest is the
       unfixable set below
-- [ ] SDK integration suite — run by CI
+- [x] SDK integration suite — CI, passed on rerun (see lessons)
 
 ## Known unfixable / deliberately left
 

@@ -17,3 +17,21 @@ A `minimatch` override to 11 passed install, lint and `verify:fast`, and only
 broke in `pnpm sdk build:docs`: typedoc calls `matchOne()`, which minimatch 11
 removed. `verify:fast` doesn't run typedoc, so run the build of every direct
 consumer of an overridden package before keeping a major-crossing override.
+
+## Clear `.next/` before `test:repo`
+
+After a local `next build`, `test:repo` failed with
+"examples/nextjs-presence/.next is a workspace project the lockfile does not
+list". `next build` leaves a `package.json` under `.next/`, and the install
+checker walks it as a workspace. The directory is gitignored and CI never has
+it, so delete it rather than reading this as a sync problem. The file also
+runs past the npm script's 60s timeout on a loaded laptop; pass a longer
+`--test-timeout` locally.
+
+## A flaky webhook test, not this change
+
+The first CI run failed `webhook_test.ts` "should keep reconnecting watch
+document when a token refresh fails" (`k1` undefined after `Synced`). The
+`sync` subscription starts before `doc2.update`, so an earlier `Synced` can
+satisfy `waitFor` before the change arrives. It passed on rerun. This PR
+changes no SDK runtime dependency.
