@@ -50,11 +50,17 @@
       yorkie-comments {
         margin-top: 36px;
       }
+      .meta {
+        margin: 0 0 20px;
+      }
     </style>
   </head>
   <body>
     <main>
       <article>
+        <div class="meta">
+          <yorkie-presence cursors ink area="article"></yorkie-presence>
+        </div>
         <h1>Why a local edit never waits for the server</h1>
         <p>
           A collaborative editor feels instant only if typing never blocks on
@@ -87,7 +93,9 @@
       // the address and key from `.env`. `?key=` picks a comment thread; the
       // counter keeps its derived `views-` key.
       const widget = document.querySelector('yorkie-comments');
-      const widgets = document.querySelectorAll('yorkie-comments, yorkie-counter');
+      const widgets = document.querySelectorAll(
+        'yorkie-comments, yorkie-counter, yorkie-presence',
+      );
       const env = import.meta.env;
       const params = new URLSearchParams(location.search);
       // `?bare` leaves the widgets unconfigured, to see the setup message.
@@ -104,6 +112,12 @@
         if (params.get('theme')) el.setAttribute('theme', params.get('theme'));
       }
       if (params.get('key')) widget.setAttribute('document-key', params.get('key'));
+      // `?presence=` picks the presence strip's key, e.g. a throwaway one.
+      if (params.get('presence')) {
+        document
+          .querySelector('yorkie-presence')
+          .setAttribute('document-key', params.get('presence'));
+      }
       await import('./src/index.ts');
     </script>
   </body>

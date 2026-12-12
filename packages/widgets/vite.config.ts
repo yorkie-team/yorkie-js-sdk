@@ -11,6 +11,7 @@ declare global {
     interface HTMLElementTagNameMap {
         'yorkie-comments': YorkieComments;
         'yorkie-counter': YorkieCounter;
+        'yorkie-presence': YorkiePresence;
     }
 }
 `;
@@ -46,6 +47,11 @@ export default defineConfig({
       fileName: () => 'yorkie-js-widgets.js',
     },
     rollupOptions: {
+      // The lazy overlay chunk shares a few helpers with the entry. Strict
+      // signatures would move them, and the whole entry with them, into a
+      // third chunk behind a one-line facade: one more round trip before
+      // any widget renders. Extra internal exports on the entry cost less.
+      preserveEntrySignatures: 'allow-extension',
       output: { chunkFileNames: '[name]-[hash].js' },
     },
     target: 'es2020',
