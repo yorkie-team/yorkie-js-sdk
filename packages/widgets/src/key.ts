@@ -23,12 +23,14 @@ export const documentKeyMax = 120;
 export const documentKeyPattern = /^[a-zA-Z0-9\-._~]+$/;
 
 /**
- * `commentsKeyPrefix` starts the default key of a comment thread, and
- * `viewsKeyPrefix` the default key of a page's view counter. The two keys of
+ * `commentsKeyPrefix` starts the default key of a comment thread,
+ * `viewsKeyPrefix` the default key of a page's view counter, and
+ * `presenceKeyPrefix` the default key of a page's presence strip. The keys of
  * one page differ only in the prefix.
  */
 export const commentsKeyPrefix = 'comments-';
 export const viewsKeyPrefix = 'views-';
+export const presenceKeyPrefix = 'presence-';
 
 /**
  * `hash32` is the 32-bit FNV-1a hash of `input` as 8 hex digits. It is not
@@ -86,7 +88,8 @@ function normalizeLocation(location: {
 
 /**
  * `deriveDocumentKey` is the default document key for a page: `prefix`
- * (`comments-` for the thread, `views-` for the counter) plus the normalized
+ * (`comments-` for the thread, `views-` for the counter, `presence-` for
+ * the presence strip) plus the normalized
  * host and path, with characters outside `[a-zA-Z0-9-._~]`
  * replaced by `-` and trailing `-` trimmed, then `-` and a hash of the
  * normalized host and path. Normalizing first lets URLs that reach one page

@@ -1,7 +1,7 @@
 ---
 created: 2026-12-10
-updated: 2026-12-12
-tags: [widgets, web-components, comments, counter, presence]
+updated: 2026-12-13
+tags: [widgets, web-components, comments, counter, presence, cursors]
 ---
 
 # Widgets: drop-in realtime widgets for static pages
@@ -12,8 +12,9 @@ Static pages (plain HTML, Hugo, Astro, Jekyll, GitHub Pages) have no backend.
 To add comments, developers reach for giscus, utterances, or Disqus, which are
 request/response; live updates are paid or absent. Collaboration SDKs with live
 UI (Liveblocks, Ably, Stream) ship React-only components and expect a token
-server. A page-view count needs a counter service of its own. Yorkie can
-offer live widgets that need only a public API key and one script tag.
+server. A page-view count needs a counter service of its own, and showing
+who else is on a page needs a realtime service of its own. Yorkie can offer
+live widgets that need only a public API key and one script tag.
 
 ### Goals
 
@@ -23,13 +24,15 @@ offer live widgets that need only a public API key and one script tag.
   "reading now" count.
 - `<yorkie-counter>`: a live page-view count and the "reading now" count,
   small enough for a post header, a sidebar or a footer.
+- `<yorkie-presence>`: who is on this page right now, as a strip of avatar
+  dots, with live cursors and short-lived ink that the host can turn on.
 - A small ES module entry on unpkg and jsDelivr, with the SDK bundled in a
   chunk it loads itself, so the install is one `<script type="module">` tag
   plus one element. The same entry defines every widget.
 - Connect only when the widget scrolls near the viewport; release the
-  connection when the element leaves the DOM. The counter is the exception:
-  it connects once the page is idle, wherever it sits, since a view counter
-  must count page loads, not scrolls.
+  connection when the element leaves the DOM. The counter and the presence
+  strip are the exceptions: they connect once the page is idle, wherever
+  they sit, since they count page loads and readers, not scrolls.
 - Inherit the host page's font and colors; adapt to light and dark.
 
 ### Non-Goals
@@ -38,6 +41,8 @@ offer live widgets that need only a public API key and one script tag.
   `author` object so a provider can be added later.
 - Moderation, spam filtering, threading, Markdown, or editing.
 - Unique-visitor counts or analytics such as referrers and history.
+- Cursors pinned to page content, chat, or ink that stays. Presence cursors
+  are relative to one element, and ink fades within seconds.
 - Dashboard integration (snippet generation) and pricing.
 - A React wrapper or framework-specific bindings.
 
@@ -290,17 +295,192 @@ plus status.
 - Count changes are not announced in a live region, since the reading-now
   count churns. Only status changes are announced.
 
+### Presence widget
+
+```html
+<yorkie-presence api-key="PUBLIC_API_KEY"></yorkie-presence>
+<yorkie-presence api-key="PUBLIC_API_KEY" cursors ink area="main"></yorkie-presence>
+```
+
+The presence widget shows who is on the page right now. It loads from the
+same script tag as the other two. The strip is always on; cursors and ink
+are opt-in by the host.
+
+**Attributes.** `api-key`, `rpc-addr`, `document-key` and `theme` work as
+for the other widgets. The derived key uses the prefix `presence-`. Three
+more:
+
+| Attribute | Default | Meaning |
+|-----------|---------|---------|
+| `cursors` | off | Show other visitors' cursors over `area` and share yours |
+| `ink` | off | Add a draw toggle for short-lived fading strokes; needs `cursors` |
+| `area` | `body` | CSS selector of the element that cursor and ink positions are relative to |
+
+**The strip.** A compact board strip: `● HERE NOW [0][3]`, up to five avatar
+dots (a colored circle with the initial of the visitor's name), and `+K` for
+the rest. The local visitor comes first, marked as you; screen readers hear
+"You and 2 others are here." Names show as a tooltip and, when there are
+few, in the screen-reader text. The count is the number of presences in the
+document, at least 1.
+
+**Identity.** A random friendly name ("Amber Otter") and a color from a fixed
+palette, made once per browser and kept in `localStorage` under a key of its
+own. It is never the comments name and never anything that tracks. Each
+color is checked for contrast against the board.
+
+**Data path: document presence, not a Channel.** The widget's document has
+presence enabled, unlike the counter's. Each visitor's presence is:
+
+```ts
+type Presence = {
+  name: string;
+  color: string;
+  cursor: { x: number; y: number } | null;   // 0..10000
+  ink: { points: number[] } | null;           // x, y pairs, 0..10000
+};
+```
+
+The document root stays `{}`; nothing but presence is ever written. A Channel
+does not fit:
+
+- A Channel carries only a session count and broadcasts. It keeps no data
+  per session, so names, colors and cursors would have to be rebuilt from
+  broadcasts.
+- Each Broadcast does a MongoDB read on the server. A cursor update every
+  80 ms from every visitor would turn into a stream of database reads.
+- Changes that touch only presence stay in the server's memory cache; they
+  are not written to MongoDB.
+- Presence gives join and leave events, and a visitor who arrives late gets
+  everyone's current state on attach. With broadcasts, both would need a
+  protocol of their own.
+
+The widget opens no "reading now" channel: the presences already give the
+count. The shared core has a hook to skip its channel.
+
+**Coordinates.** `x` and `y` are integers from 0 to 10000, the fraction of
+the `area` element's width and height, quantized like
+`examples/simultaneous-cursors`. Two visitors with different window widths
+see a cursor in the same relative spot of `area`. On a page whose text
+reflows with width, that spot may sit over different words. Anchoring
+cursors to content (an element and an offset in it) would fix this and is a
+possible later step.
+
+**Finding `area`.** The selector is looked up when the overlay starts and
+again whenever the element it found leaves the page (a single-page app
+that replaces its main) or nothing matched: on each placement (resize,
+scroll, a body resize) and on pointer moves at most every 250 ms. While
+nothing matches, the widget sends no cursor and draws none. Falling back
+to `<body>` would be worse than nothing: visitors whose cursors are
+relative to different elements would misplace each other.
+
+Cursors and ink track the window's scroll. An `area` inside a nested
+scroller drifts when that scroller scrolls; the area should sit in the
+page's main scroll. Following every scrollable ancestor is left out until a
+page needs it.
+
+**Sending.** The cursor is sent only while the pointer is over `area`. It is
+`null` otherwise: on `pointerleave`, when the tab is hidden, after 5 s
+without movement, and while Quiet is on. A rAF loop sends at most one
+presence update every 80 ms. Moves below a small threshold are held back,
+not dropped, and the exact position is sent once the pointer has rested
+for 100 ms. The example sends every 40 ms; on a public page every visitor
+pays for every update, so the widget halves the rate and leans on smoothing
+to hide it. Touch screens and other coarse pointers
+(`matchMedia('(pointer: coarse)')`) never send cursors or ink. They have no
+hover, so a "cursor" would only be the last tap. They still see other
+visitors' cursors.
+
+**Smoothing.** Watch events reach clients in batches of about 100 ms, so raw
+positions jump. Each remote cursor runs the example's critically damped
+spring (`stiffness = 480`, `damping = 2 * sqrt(stiffness)`, step capped at
+1/30 s) in its own rAF loop, writes `transform`, and stops when it settles.
+A cursor snaps without animation when it jumps more than 25% of the area's
+diagonal, when it reappears after being `null`, and always under
+`prefers-reduced-motion`. A spring adds no delay of its own, unlike
+interpolation that waits for the next point.
+
+**Drawing cursors.** Cursors draw in a page overlay outside the widget's box:
+a separate host element appended to `document.body` with its own shadow
+root, `pointer-events: none` and `aria-hidden="true"`, kept over `area`'s
+rect by a `ResizeObserver` and scroll and resize listeners. Its z-index is
+2147483000 unless the page sets `--yorkie-overlay-z-index` on the widget
+element or an ancestor, read at each placement, so a sticky header can
+cover cursors scrolling under it. A cursor is a
+small arrow in the visitor's color with a name tag. At most 8 remote
+cursors are drawn, the most recently updated. The local visitor's cursor is
+never drawn: the real pointer is already there (yorkie-js-sdk#1547). The
+overlay goes away with the widget.
+
+**Quiet.** When `cursors` is on, the strip has a Quiet toggle. It stops
+sending and hides other visitors' cursors, and the choice is kept per
+browser. Live cursors on a page meant for reading can distract; the host
+opts in, and each visitor can still opt out.
+
+**Ink.** With `ink`, the strip has a draw toggle. In draw mode a capture
+layer over `area` takes pointer events (`touch-action: none` only while
+drawing), the cursor becomes a pen, and Escape or the toggle leaves. Outside
+draw mode the page behaves as usual, so text selection is untouched. Over
+the widget's own box the capture layer lets pointer events through, so the
+strip's toggles work while drawing even when the strip sits inside `area`.
+A press there with no hover before it (a pen tap) is handed to the toggle
+under it. Raising the widget above the layer was rejected: a host's
+stacking context can hold it below any z-index. A stroke ends on
+`pointerup`, `pointercancel`, `lostpointercapture`, or a window `pointerup`
+or `blur`, so a release the layer misses does not keep the loop running.
+
+- The stroke is sent whole in presence. The sender's rAF loop trims points
+  older than 1.5 s, so the tail eats itself as a fade. A stroke holds at most
+  256 points (oldest dropped), quantized to 0..10000.
+- Sending the whole stroke with a size bound, not deltas, follows the
+  cursors-ink lesson (yorkie-js-sdk#1540): state a receiver must not lose is
+  sent whole. A receiver that misses an update still draws the right stroke
+  on the next one.
+- Ink is never written to the document root and never stored.
+- Receivers draw strokes on a HiDPI canvas in the overlay with quadratic
+  midpoint curves, in the sender's color, with a slight alpha taper toward
+  the tail. Only a page with `ink` draws peers' ink; a cursors-only page
+  shows cursors only.
+- A peer's stroke unchanged for 3 s is dropped (a stalled or hostile
+  sender) and stays dropped until it changes, though every presence event
+  carries it again. The local stroke is drawn from pointer events, not from our own
+  presence, so it has no lag.
+
+**Lifecycle.** The widget connects once the page is idle, like the counter
+(`eager`). A presence strip often sits in a header, and it must count
+readers who never scroll. The cost is one stream per page load. The overlay
+and ink code may load in a lazy chunk to keep the entry small; the target
+is about 6 KB gzip of entry growth.
+
+**Prior art.**
+
+- perfect-cursors interpolates along a spline, which delays each cursor by
+  one send interval. The spring here follows without that delay.
+- Liveblocks' post on animating multiplayer cursors walks through CSS
+  transitions, springs and spline interpolation. Its point holds here: at
+  low send rates, cursors need smoothing on the receiver.
+- tldraw's laser fades a whole session's strokes together; Excalidraw's
+  laser fades a trail. The tail-eating fade is closer to Excalidraw and
+  matches the example.
+- cursor-party, a drop-in cursors script for any site, has a Quiet Mode. The
+  Quiet toggle follows it.
+- Matt Webb wrote about running cursor-party on his blog: cursors can
+  distract from reading, and most of the time a page is empty. So cursors
+  are opt-in, and the always-on part is a small strip that works for one
+  reader too.
+
 ### Risks and Mitigation
 
 | Risk | Mitigation |
 |------|------------|
 | Public key lets anyone write any thread | Project Allowed Origins plus per-document limits on the server; document the trust model. Origin can be forged off-browser, so limits matter more than origin checks |
 | Abuse floods a thread | Body and name length caps in the widget; server-side document size limit |
-| Bundle includes the whole SDK | The entry (80 KB, 24 KB gzip, both elements) renders the shells with no SDK; a hashed chunk with the SDK (832 KB, 205 KB gzip, via deep imports that skip devtools and the global) loads at idle. First build was one 876 KB file, 218 KB gzip |
+| Bundle includes the whole SDK | The entry (103 KB, 30.2 KB gzip, all three elements; 24.3 KB gzip before presence; the cursor and ink overlay is a lazy 8 KB gzip chunk) renders the shells with no SDK; a hashed chunk with the SDK (832 KB, 205 KB gzip, via deep imports that skip devtools and the global) loads at idle, and the presence overlay (21 KB, 6.7 KB gzip) loads only once `cursors` is on. First build was one 876 KB file, 218 KB gzip |
 | A CDN range URL mixes releases | The entry imports its chunk by relative, hashed name; the README tells hosts to pin an exact version |
 | jsDelivr's bare package URL serves the entry from the package's parent directory, so the chunk 404s | The README tells hosts to keep the full `/dist/yorkie-js-widgets.js` path |
 | A hostile writer stores garbage in the thread | Readers validate every entry, skip what does not parse, and re-apply the write-time caps, which also keep four combining marks per character so text cannot paint over the page; live arrivals widen the list to 200 rows at most |
 | Host CSS leaks in or widget CSS leaks out | Shadow DOM; only inherited properties (font, color) cross on purpose |
+| A hostile client writes any presence (huge names, foreign colors, odd coordinates, endless ink) | Every peer goes through `readPeer`: names cleaned and capped like comment names, colors only from the palette, coordinates clamped to 0..10000, ink read from its newest 256 points only, anything else null; a peer's ink that stops changing is dropped after 3 s; presences that are not objects are skipped |
+| Live cursors distract readers or crowd the page | Cursors and ink are host opt-in; visitors get a Quiet toggle; at most 8 cursors draw; coarse pointers never send |
 | Anyone with the public key can inflate, reset or replace the view count | The count is a page-view count, not an audited number, and the README says so. A value that is not a Counter shows as unknown and is never overwritten; a negative value shows as 0 |
 
 ### Design Decisions
@@ -308,7 +488,7 @@ plus status.
 | Decision | Reason |
 |----------|--------|
 | Package in this monorepo | Versions and releases with the SDK; same CDN fields as `@yorkie-js/react` |
-| SDK bundled, in a lazy chunk | Keeps the install to one tag while the first render costs about 24 KB gzip |
+| SDK bundled, in a lazy chunk | Keeps the install to one tag while the first render costs about 30 KB gzip |
 | Channel for the reader count | Purpose-built session counting, lighter than presence |
 | One root key per comment | No container is created concurrently, so two first comments both survive |
 | Reactions as `emoji → {authorId: true}` | Concurrent toggles merge without duplicates |
@@ -320,6 +500,19 @@ plus status.
 | Increment at most once | A retried increment could count one view twice |
 | Page views, not unique visitors | `DedupCounter` actor ids are client-supplied and spoofable (yorkie#2289) |
 | Compact faces truncate | The board never shows more views than there are |
+| Presence: document presence, not a Channel | Channels carry only a count and broadcasts; each Broadcast reads MongoDB; presence-only changes stay in the server's memory cache; join, leave and late joiners come with presence |
+| Presence: no "reading now" channel | The document's presences already give the count |
+| Presence: coordinates relative to `area`, 0..10000 | Same spot of the area across window sizes; small integers. Drifts on reflowing text; anchoring to content can come later |
+| Presence: spring per cursor, from the example | Events arrive in ~100 ms batches; a spring smooths them without the extra interval of delay a spline adds |
+| Presence: send every 80 ms, not 40 ms | Every visitor pays for every update on a public page; the spring hides the lower rate |
+| Presence: snap on big jumps, reappearance and reduced motion | A long glide across the page is noise; reduced motion means no glide |
+| Presence: cursors and ink are host opt-in, with Quiet for visitors | Cursors can distract from reading; the host decides, and each visitor can still turn them off |
+| Presence: ink only in draw mode | Text selection and clicks on the page stay untouched |
+| Presence: stroke sent whole, trimmed to 1.5 s, at most 256 points | A receiver that misses an update still draws the right stroke (#1540); the size stays bounded |
+| Presence: ink never stored | It is a gesture, not content |
+| Presence: coarse pointers do not send | Touch has no hover; a cursor would only be the last tap |
+| Presence: at most 8 cursors drawn | A busy page stays readable |
+| Presence: connects at idle | A strip in a header must count readers who never scroll |
 
 ## Alternatives Considered
 
@@ -327,14 +520,21 @@ plus status.
 |-------------|---------|
 | Separate repository | Release would drift from the SDK; Dashboard only needs a published URL |
 | Lit | Adds a dependency for one element |
-| Document presence for the count | Heavier than a channel and couples the count to document attach |
+| Document presence for the count (comments, counter) | Heavier than a channel and couples the count to document attach |
 | GitHub login in the first release | Needs an OAuth app and a token exchange server |
 | Counter: one root key per visitor | The document grows with every visitor, visitor ids are client-supplied so the count is no more trustworthy, and a lost first view is only off by one |
 | Counter: `DedupCounter` for unique visitors | Actor ids are client-supplied, so anyone can inflate the count (yorkie#2289) |
 | Counter: create `views` through `initialRoot` | Does not close the first-view race: two attaches that find the document empty each set the root, as the comments task found |
+| Presence: Channel broadcast for cursors | No per-session state, no join/leave or late-joiner state, and a MongoDB read per Broadcast |
+| Presence: cursors in page coordinates | Breaks across window widths; area-relative fractions hold for fixed layouts |
+| Presence: spline interpolation (perfect-cursors) | Smooth, but every cursor runs one send interval behind |
+| Presence: deltas for ink | A lost delta leaves a broken stroke until the next full state (#1540) |
+| Presence: whole-session ink fade (tldraw laser) | Strokes linger until the drawer stops; the tail-eating fade keeps ink short and bounded |
+| Presence: cursors on by default | Distracting on pages meant for reading, and empty most of the time |
 | Counter: manual sync or polling | The count would move only on each poll and each poll is a request; the watch stream updates it as visitors arrive |
 
 ## Tasks
 
 - `docs/tasks/archive/2026/12/20261210-widgets-comments-todo.md`
-- `docs/tasks/active/20261212-widgets-counter-todo.md`
+- `docs/tasks/archive/2026/12/20261212-widgets-counter-todo.md`
+- `docs/tasks/active/20261213-widgets-presence-todo.md`
