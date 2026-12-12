@@ -365,6 +365,19 @@ reflows with width, that spot may sit over different words. Anchoring
 cursors to content (an element and an offset in it) would fix this and is a
 possible later step.
 
+**Finding `area`.** The selector is looked up when the overlay starts and
+again whenever the element it found leaves the page (a single-page app
+that replaces its main) or nothing matched: on each placement (resize,
+scroll, a body resize) and on pointer moves at most every 250 ms. While
+nothing matches, the widget sends no cursor and draws none. Falling back
+to `<body>` would be worse than nothing: visitors whose cursors are
+relative to different elements would misplace each other.
+
+Cursors and ink track the window's scroll. An `area` inside a nested
+scroller drifts when that scroller scrolls; the area should sit in the
+page's main scroll. Following every scrollable ancestor is left out until a
+page needs it.
+
 **Sending.** The cursor is sent only while the pointer is over `area`. It is
 `null` otherwise: on `pointerleave`, when the tab is hidden, after 5 s
 without movement, and while Quiet is on. A rAF loop sends at most one
@@ -389,7 +402,10 @@ interpolation that waits for the next point.
 **Drawing cursors.** Cursors draw in a page overlay outside the widget's box:
 a separate host element appended to `document.body` with its own shadow
 root, `pointer-events: none` and `aria-hidden="true"`, kept over `area`'s
-rect by a `ResizeObserver` and scroll and resize listeners. A cursor is a
+rect by a `ResizeObserver` and scroll and resize listeners. Its z-index is
+2147483000 unless the page sets `--yorkie-overlay-z-index` on the widget
+element or an ancestor, read at each placement, so a sticky header can
+cover cursors scrolling under it. A cursor is a
 small arrow in the visitor's color with a name tag. At most 8 remote
 cursors are drawn, the most recently updated. The local visitor's cursor is
 never drawn: the real pointer is already there (yorkie-js-sdk#1547). The
@@ -403,7 +419,14 @@ opts in, and each visitor can still opt out.
 **Ink.** With `ink`, the strip has a draw toggle. In draw mode a capture
 layer over `area` takes pointer events (`touch-action: none` only while
 drawing), the cursor becomes a pen, and Escape or the toggle leaves. Outside
-draw mode the page behaves as usual, so text selection is untouched.
+draw mode the page behaves as usual, so text selection is untouched. Over
+the widget's own box the capture layer lets pointer events through, so the
+strip's toggles work while drawing even when the strip sits inside `area`.
+A press there with no hover before it (a pen tap) is handed to the toggle
+under it. Raising the widget above the layer was rejected: a host's
+stacking context can hold it below any z-index. A stroke ends on
+`pointerup`, `pointercancel`, `lostpointercapture`, or a window `pointerup`
+or `blur`, so a release the layer misses does not keep the loop running.
 
 - The stroke is sent whole in presence. The sender's rAF loop trims points
   older than 1.5 s, so the tail eats itself as a fade. A stroke holds at most
@@ -415,7 +438,11 @@ draw mode the page behaves as usual, so text selection is untouched.
 - Ink is never written to the document root and never stored.
 - Receivers draw strokes on a HiDPI canvas in the overlay with quadratic
   midpoint curves, in the sender's color, with a slight alpha taper toward
-  the tail. The local stroke is drawn from pointer events, not from our own
+  the tail. Only a page with `ink` draws peers' ink; a cursors-only page
+  shows cursors only.
+- A peer's stroke unchanged for 3 s is dropped (a stalled or hostile
+  sender) and stays dropped until it changes, though every presence event
+  carries it again. The local stroke is drawn from pointer events, not from our own
   presence, so it has no lag.
 
 **Lifecycle.** The widget connects once the page is idle, like the counter
@@ -447,7 +474,7 @@ is about 6 KB gzip of entry growth.
 |------|------------|
 | Public key lets anyone write any thread | Project Allowed Origins plus per-document limits on the server; document the trust model. Origin can be forged off-browser, so limits matter more than origin checks |
 | Abuse floods a thread | Body and name length caps in the widget; server-side document size limit |
-| Bundle includes the whole SDK | The entry (102 KB, 29.8 KB gzip, all three elements; 24.3 KB gzip before presence) renders the shells with no SDK; a hashed chunk with the SDK (832 KB, 205 KB gzip, via deep imports that skip devtools and the global) loads at idle, and the presence overlay (21 KB, 6.7 KB gzip) loads only once `cursors` is on. First build was one 876 KB file, 218 KB gzip |
+| Bundle includes the whole SDK | The entry (103 KB, 30.2 KB gzip, all three elements; 24.3 KB gzip before presence; the cursor and ink overlay is a lazy 8 KB gzip chunk) renders the shells with no SDK; a hashed chunk with the SDK (832 KB, 205 KB gzip, via deep imports that skip devtools and the global) loads at idle, and the presence overlay (21 KB, 6.7 KB gzip) loads only once `cursors` is on. First build was one 876 KB file, 218 KB gzip |
 | A CDN range URL mixes releases | The entry imports its chunk by relative, hashed name; the README tells hosts to pin an exact version |
 | jsDelivr's bare package URL serves the entry from the package's parent directory, so the chunk 404s | The README tells hosts to keep the full `/dist/yorkie-js-widgets.js` path |
 | A hostile writer stores garbage in the thread | Readers validate every entry, skip what does not parse, and re-apply the write-time caps, which also keep four combining marks per character so text cannot paint over the page; live arrivals widen the list to 200 rows at most |
@@ -461,7 +488,7 @@ is about 6 KB gzip of entry growth.
 | Decision | Reason |
 |----------|--------|
 | Package in this monorepo | Versions and releases with the SDK; same CDN fields as `@yorkie-js/react` |
-| SDK bundled, in a lazy chunk | Keeps the install to one tag while the first render costs about 24 KB gzip |
+| SDK bundled, in a lazy chunk | Keeps the install to one tag while the first render costs about 30 KB gzip |
 | Channel for the reader count | Purpose-built session counting, lighter than presence |
 | One root key per comment | No container is created concurrently, so two first comments both survive |
 | Reactions as `emoji → {authorId: true}` | Concurrent toggles merge without duplicates |

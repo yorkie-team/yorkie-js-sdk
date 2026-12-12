@@ -185,6 +185,8 @@ export class YorkiePresence extends HTMLElement {
   // Bumped whenever the overlay is dropped, so a chunk that loads after
   // that does not bring it back.
   private overlayRun = 0;
+  // The `area` selector last warned about, so a missing area warns once.
+  private areaWarned?: string;
   private stackKey = '';
   // The count last announced through `presencechange`; -1 before the first.
   private announced = -1;
@@ -270,7 +272,13 @@ export class YorkiePresence extends HTMLElement {
   }
 
   private get inkOn(): boolean {
-    return this.cursorsOn && this.hasAttribute('ink') && !coarsePointer();
+    return this.inkShown && !coarsePointer();
+  }
+
+  // Whether peers' ink is drawn: the page opted in, even where this
+  // visitor's coarse pointer cannot draw.
+  private get inkShown(): boolean {
+    return this.cursorsOn && this.hasAttribute('ink');
   }
 
   private initialPresence(): Indexable {
@@ -464,8 +472,10 @@ export class YorkiePresence extends HTMLElement {
       this.dropOverlay();
       return;
     }
+    this.checkArea();
     if (this.overlay) {
-      this.overlay.setArea(this.area());
+      this.overlay.refreshArea();
+      this.overlay.setInk(this.inkShown);
       this.overlay.setDrawing(this.drawing);
       return;
     }
@@ -475,7 +485,9 @@ export class YorkiePresence extends HTMLElement {
         if (run !== this.overlayRun || this.overlay) return;
         if (!this.cursorsOn || !this.isConnected || !this.core.loaded) return;
         this.overlay = new PresenceOverlay({
-          area: this.area(),
+          area: () => this.findArea(),
+          strip: this,
+          ink: this.inkShown,
           color: this.identity.color,
           quiet: this.quiet,
           send: (update) => this.sendPresence(update),
@@ -493,22 +505,35 @@ export class YorkiePresence extends HTMLElement {
     this.overlay = undefined;
   }
 
+  private get areaSelector(): string {
+    return this.getAttribute('area')?.trim() || 'body';
+  }
+
   /**
-   * `area` resolves the `area` selector, falling back to the body when it
-   * is invalid or matches nothing yet.
+   * `findArea` resolves the `area` selector, or undefined when it is invalid or
+   * matches nothing yet. There is no fallback to the body: visitors whose
+   * cursors were relative to different elements would misplace each other.
+   * The overlay looks it up again until it matches, so an area that a
+   * single-page app renders late, or replaces, is picked up.
    */
-  private area(): Element {
-    const selector = this.getAttribute('area')?.trim() || 'body';
-    let found: Element | undefined;
+  private findArea(): Element | undefined {
     try {
-      found = document.querySelector(selector) ?? undefined;
+      return document.querySelector(this.areaSelector) ?? undefined;
     } catch {
-      // An invalid selector: warned below like a missing one.
+      return undefined;
     }
-    if (!found) {
-      this.core.warn(`area "${selector}" matches no element; using <body>.`);
-    }
-    return found ?? document.body;
+  }
+
+  /**
+   * `checkArea` warns once per selector that matches nothing yet.
+   */
+  private checkArea(): void {
+    const selector = this.areaSelector;
+    if (this.findArea() || this.areaWarned === selector) return;
+    this.areaWarned = selector;
+    this.core.warn(
+      `area "${selector}" matches no element yet; cursors wait for it.`,
+    );
   }
 
   /**

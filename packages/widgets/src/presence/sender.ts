@@ -91,6 +91,16 @@ export class CursorSender {
   }
 
   /**
+   * `hide` records that the caller already sent null itself, as it must
+   * when the tab is hidden and frames stop. The next move is then sent at
+   * once, like any cursor coming back, even to the same spot.
+   */
+  public hide(): void {
+    this.leave();
+    this.sent = undefined;
+  }
+
+  /**
    * `tick` returns the update to send at `now`, or undefined for none.
    */
   public tick(now: number): CursorUpdate | undefined {

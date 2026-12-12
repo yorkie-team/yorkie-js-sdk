@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import '../../src/index';
 import {
   loadIdentity,
@@ -276,5 +276,40 @@ describe('<yorkie-presence>', () => {
 
     node.removeAttribute('cursors');
     expect(document.querySelector('yorkie-presence-layer')).toBeNull();
+  });
+
+  it('gives the overlay its strip and ink opt-in, and warns once', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const node = mount({
+      'rpc-addr': 'http://127.0.0.1:1',
+      cursors: '',
+      area: '#later',
+    });
+    show(node, 'a', [{ clientID: 'a', presence: {} }]);
+    const internals = node as unknown as {
+      syncFeatures: () => void;
+      overlay?: { strip?: Element; ink: boolean; area?: Element };
+    };
+    internals.syncFeatures();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const overlay = internals.overlay!;
+    expect(overlay.strip).toBe(node);
+    // A cursors-only page draws no ink, and a missing area is not the body.
+    expect(overlay.ink).toBe(false);
+    expect(overlay.area).toBeUndefined();
+    internals.syncFeatures();
+    expect(
+      warn.mock.calls.filter((c) => String(c[1]).includes('#later')),
+    ).toHaveLength(1);
+
+    node.setAttribute('ink', '');
+    expect(overlay.ink).toBe(true);
+    const later = document.createElement('div');
+    later.id = 'later';
+    document.body.append(later);
+    node.setAttribute('area', '#later ');
+    expect(overlay.area).toBe(later);
+    node.remove();
+    warn.mockRestore();
   });
 });

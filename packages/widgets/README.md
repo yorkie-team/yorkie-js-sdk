@@ -26,7 +26,7 @@ with no build step and no backend of your own. There are three widgets:
 The one script defines all three elements; use any of them. Pin an exact version in the URL, as above, and keep the full
 `/dist/yorkie-js-widgets.js` path: jsDelivr's bare package URL serves the
 entry from the package's parent directory, where it cannot find its SDK
-chunk. The entry file is small (about 24 KB gzip): it defines the elements and draws their frames, then loads a second
+chunk. The entry file is small (about 30 KB gzip): it defines the elements and draws their frames, then loads a second
 file with `@yorkie-js/sdk` (about 205 KB gzip) from next to itself while the
 page is idle. A range URL such as `@0` or no version at all can serve an
 entry from one release and, after a CDN cache refresh, ask for a chunk only
@@ -140,13 +140,34 @@ Three more attributes turn on live cursors and ink:
   the visitor's cursor and hides everyone else's. The browser remembers it.
 - **Draw.** With `ink`, the strip has a draw toggle. In draw mode the
   visitor draws over `area` with a pen cursor, and each stroke fades from
-  its tail within about 1.5 seconds. Escape or the toggle leaves draw mode.
+  its tail within about 1.5 seconds. Escape or the toggle leaves draw mode;
+  the strip stays clickable while drawing, even inside `area`.
   Outside it the page works as usual, so selecting text and clicking links
   are untouched.
 - **Touch screens.** Phones and other coarse pointers never share a cursor
-  or ink, since they have no hover. They still see other visitors' cursors.
+  or ink, since they have no hover. They still see other visitors' cursors,
+  and their ink where the page has `ink`. A page without `ink` draws no
+  one's ink.
 
 Cursors follow `prefers-reduced-motion`: they jump instead of gliding.
+
+Pick an `area` that scrolls with the page itself. Cursors and ink follow
+the window's scroll, not a scroller nested inside the page: over an `area`
+inside such a scroller, they drift when it scrolls. If `area` matches
+nothing yet, nothing is shared or drawn until it does; the widget looks the
+selector up again, so an `area` that a single-page app renders late or
+replaces is picked up.
+
+Cursors and ink draw in a layer above the page, at z-index 2147483000 by
+default. To let a sticky header cover the cursors scrolling under it, set
+`--yorkie-overlay-z-index` to an integer on the widget element or an
+ancestor:
+
+```css
+yorkie-presence {
+  --yorkie-overlay-z-index: 5; /* under a header at z-index 10 */
+}
+```
 
 The element fires a `presencechange` event whenever the count changes, with
 the count in `event.detail.count` (0 while it is not known yet), so a page
