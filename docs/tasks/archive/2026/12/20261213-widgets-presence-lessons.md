@@ -2,7 +2,7 @@
 
 # Widgets: `<yorkie-presence>` lessons
 
-Design: [widgets.md](../../design/widgets.md)
+Design: [widgets.md](../../../../design/widgets.md)
 
 - **A Channel is the wrong tool for cursors.** It fit the reading-now
   count, but it keeps no per-session data and every Broadcast reads

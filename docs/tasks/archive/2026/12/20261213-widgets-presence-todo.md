@@ -2,7 +2,7 @@
 
 # Widgets: `<yorkie-presence>`
 
-Design: [widgets.md](../../design/widgets.md)
+Design: [widgets.md](../../../../design/widgets.md)
 
 ## Plan
 
@@ -36,7 +36,7 @@ Design: [widgets.md](../../design/widgets.md)
 - [x] Dev page
 - [x] Review: code, accessibility, visual check at 390 and 1280 widths,
       light and dark
-- [ ] PR
+- [x] PR (#1587)
 
 ## Decided
 

@@ -8,12 +8,13 @@ Completed task records, grouped by year/month.
 
 - Back to tasks index: [../README.md](../README.md)
 
-Total archived tasks: 80
+Total archived tasks: 81
 
-## 2026/12 (3 tasks)
+## 2026/12 (4 tasks)
 
 | Task | Todo | Lessons |
 |---|---|---|
+| Widgets: `<yorkie-presence>` (2026-12-13) | [20261213-widgets-presence-todo.md](./2026/12/20261213-widgets-presence-todo.md) | [20261213-widgets-presence-lessons.md](./2026/12/20261213-widgets-presence-lessons.md) |
 | Widgets: `<yorkie-counter>` (2026-12-12) | [20261212-widgets-counter-todo.md](./2026/12/20261212-widgets-counter-todo.md) | [20261212-widgets-counter-lessons.md](./2026/12/20261212-widgets-counter-lessons.md) |
 | Widgets: `<yorkie-comments>` (2026-12-10) | [20261210-widgets-comments-todo.md](./2026/12/20261210-widgets-comments-todo.md) | [20261210-widgets-comments-lessons.md](./2026/12/20261210-widgets-comments-lessons.md) |
 | Send the last local change before a keepalive deactivate (2026-12-06) | [20261206-keepalive-deactivate-flush-todo.md](./2026/12/20261206-keepalive-deactivate-flush-todo.md) | [20261206-keepalive-deactivate-flush-lessons.md](./2026/12/20261206-keepalive-deactivate-flush-lessons.md) |
