@@ -19,7 +19,14 @@ import { renderFlaps } from './flaps';
 import { digits, viewFaces, viewsLabel } from './format';
 import { deriveDocumentKey, viewsKeyPrefix } from './key';
 import { countView, readViews, ViewsRoot } from './views';
-import { Phase, Sdk, Session, WidgetCore, widgetAttributes } from './widget';
+import {
+  defaultRpcAddr,
+  Phase,
+  Sdk,
+  Session,
+  WidgetCore,
+  widgetAttributes,
+} from './widget';
 
 // The board is always full: the counts are all the counter shows, so there
 // is no quiet form to fold to. While live, the amber dot says so and the
@@ -175,7 +182,20 @@ export class YorkieCounter extends HTMLElement {
    */
   private onLoaded(session: Session<ViewsRoot>): void {
     if (session.doc && this.sdk) {
-      countView(session.doc, this.sdk, session.doc.getKey());
+      // Scoped by server and project too: two counters on one page that
+      // share a document-key but count for different projects each count.
+      const scope = [
+        this.getAttribute('rpc-addr')?.trim() || defaultRpcAddr,
+        this.getAttribute('api-key')?.trim() ?? '',
+        session.doc.getKey(),
+      ].join(' ');
+      try {
+        countView(session.doc, this.sdk, scope);
+      } catch (err) {
+        // A document at its size limit refuses the new counter locally.
+        // The count still shows and the reading-now channel still attaches.
+        this.core.warn(err);
+      }
     }
     this.render(true);
   }

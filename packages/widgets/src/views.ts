@@ -82,7 +82,9 @@ export function countView(
   doc.update((root) => {
     const views: unknown = (root as Record<string, unknown>).views;
     if (views === undefined) {
-      root.views = new sdk.Counter(0);
+      // A Long counter: an Int one wraps to a negative value past
+      // 2,147,483,647 views.
+      root.views = new sdk.Counter(BigInt(0));
     } else if (!isIncrementable(views)) {
       return;
     }

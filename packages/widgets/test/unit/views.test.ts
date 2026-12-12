@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
-import { Counter, DedupCounter, Document } from '@yorkie-js/sdk';
+import { Counter, CounterType, DedupCounter, Document } from '@yorkie-js/sdk';
 import {
   countView,
   readViews,
@@ -78,6 +78,8 @@ describe('countView', () => {
     expect(countView(doc, sdk, 'views-a')).toBe(true);
     expect(readViews(doc.getRoot())).toBe(1);
     expect(doc.toSortedJSON()).toBe('{"views":1}');
+    // Long, so it never wraps past 2,147,483,647 views.
+    expect(doc.getRoot().views!.getValueType()).toBe(CounterType.Long);
   });
 
   it('adds to an existing counter', () => {

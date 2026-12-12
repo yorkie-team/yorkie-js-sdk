@@ -64,10 +64,12 @@ count into the comments document. Give the counter its own key, such as
 
 ## Counter
 
-`<yorkie-counter>` counts page views: each page load adds one, once per
-document key, while the page is open. Reconnecting (Try again, a return
-through the back/forward cache) and a second counter with the same key on
-the page do not add more. The count goes up live as other visitors load the
+`<yorkie-counter>` counts page views: each page load adds at most one per
+document key, once the counter has connected. A visitor who leaves before
+it connects is not counted, and a refused increment is not retried, so the
+count can run a little low but never double counts. Reconnecting (Try
+again, a return through the back/forward cache) and a second counter with
+the same key on the page do not add more. The count goes up live as other visitors load the
 page, and the board also shows how many people are reading it now.
 
 Unlike comments, the counter does not wait to be scrolled into view: a
