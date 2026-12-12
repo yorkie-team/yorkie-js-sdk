@@ -1055,6 +1055,8 @@ export function toRevisionSummary(
     createdAt: pbRevision.createdAt
       ? timestampDate(pbRevision.createdAt)
       : new Date(),
+    serverSeq: pbRevision.serverSeq,
+    epoch: pbRevision.epoch,
   };
 }
 

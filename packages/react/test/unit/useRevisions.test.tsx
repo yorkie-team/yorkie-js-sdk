@@ -38,6 +38,8 @@ const mockRevision: RevisionSummary = {
   description: 'Initial version',
   snapshot: '{"counter":0}',
   createdAt: new Date('2025-01-01'),
+  serverSeq: 3n,
+  epoch: 1n,
 };
 
 const mockRevisions: Array<RevisionSummary> = [
@@ -48,6 +50,8 @@ const mockRevisions: Array<RevisionSummary> = [
     description: 'Second version',
     snapshot: '{"counter":10}',
     createdAt: new Date('2025-01-02'),
+    serverSeq: 7n,
+    epoch: 1n,
   },
 ];
 

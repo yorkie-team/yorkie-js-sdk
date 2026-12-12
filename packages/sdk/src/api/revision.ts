@@ -51,4 +51,24 @@ export interface RevisionSummary {
    * `createdAt` is the time when this revision was created.
    */
   createdAt: Date;
+
+  /**
+   * `serverSeq` is the server sequence of the last change the document had
+   * when this revision was taken. Together with `epoch`, it anchors the
+   * revision in the document's change history: changes after this revision
+   * are those with a larger `serverSeq` within the same `epoch`.
+   *
+   * It is `0n` for revisions created by a server older than v0.7.32, which
+   * did not record the anchor.
+   */
+  serverSeq: bigint;
+
+  /**
+   * `epoch` is the document's compaction epoch when this revision was taken.
+   * A `serverSeq` is only meaningful within its epoch: once the document is
+   * compacted, the epoch changes and the history before it is gone.
+   *
+   * It is `0n` for revisions created by a server older than v0.7.32.
+   */
+  epoch: bigint;
 }
