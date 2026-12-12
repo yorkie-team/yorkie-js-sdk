@@ -16,6 +16,8 @@ export const penColors = [
 export const penSizes = [2, 4, 8];
 // The eraser's reach, in board pixels, around the pointer.
 export const eraserReach = 10;
+// Segments per curve when the eraser tests a smoothed stroke.
+const curveSteps = 8;
 // A stroke longer than this is finished and a new one continues from its
 // last point, so one presence update or document string stays small.
 export const maxStrokePoints = 300;
@@ -161,21 +163,51 @@ function distToSegment(px, py, ax, ay, bx, by) {
 }
 
 /**
+ * `smoothedPath` flattens the path `drawStroke` paints, quadratic curves
+ * through the midpoints, into a polyline of board points.
+ */
+function smoothedPath(points) {
+  const n = points.length / 2;
+  const out = [points[0], points[1]];
+  let sx = points[0],
+    sy = points[1];
+  for (let i = 1; i + 1 < n; i++) {
+    const cx = points[i * 2],
+      cy = points[i * 2 + 1];
+    const ex = (cx + points[i * 2 + 2]) / 2,
+      ey = (cy + points[i * 2 + 3]) / 2;
+    for (let k = 1; k <= curveSteps; k++) {
+      const t = k / curveSteps,
+        u = 1 - t;
+      out.push(
+        u * u * sx + 2 * u * t * cx + t * t * ex,
+        u * u * sy + 2 * u * t * cy + t * t * ey,
+      );
+    }
+    sx = ex;
+    sy = ey;
+  }
+  if (n > 1) out.push(points[n * 2 - 2], points[n * 2 - 1]);
+  return out;
+}
+
+/**
  * `touchesStroke` reports whether the board point (`x`, `y`) is within the
- * eraser's reach of the stroke's line.
+ * eraser's reach of the stroke as it is drawn on the canvas.
  */
 export function touchesStroke(points, x, y) {
   if (points.length === 2) {
     return Math.hypot(points[0] - x, points[1] - y) <= eraserReach;
   }
-  for (let i = 2; i < points.length; i += 2) {
+  const path = smoothedPath(points);
+  for (let i = 2; i < path.length; i += 2) {
     const d = distToSegment(
       x,
       y,
-      points[i - 2],
-      points[i - 1],
-      points[i],
-      points[i + 1],
+      path[i - 2],
+      path[i - 1],
+      path[i],
+      path[i + 1],
     );
     if (d <= eraserReach) return true;
   }

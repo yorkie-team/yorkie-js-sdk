@@ -350,22 +350,25 @@ function DrawingBoard() {
   // --- Pointer -------------------------------------------------------------
   const gestureRef = useRef(null);
 
+  // A gesture belongs to the pointer that started it: a second finger
+  // neither starts another stroke nor feeds or ends this one.
   const onPointerDown = (e) => {
-    if (e.button !== 0 || loading || error) return;
+    if (e.button !== 0 || loading || error || gestureRef.current) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     const pos = toBoard(view, e.clientX, e.clientY);
     if (mode === 'comment' && pen.tool === 'pen') {
       const d = draftRef.current;
       // The first delta of a stroke is the pause since the previous one.
       startStroke(pos, d.strokes.length ? performance.now() - d.lastEnd : 0);
-      gestureRef.current = { type: 'draw' };
+      gestureRef.current = { type: 'draw', pointerId: e.pointerId };
       changed();
     } else if (mode === 'comment') {
-      gestureRef.current = { type: 'erase' };
+      gestureRef.current = { type: 'erase', pointerId: e.pointerId };
       eraseAt(pos);
     } else {
       gestureRef.current = {
         type: 'pan',
+        pointerId: e.pointerId,
         from: { x: e.clientX, y: e.clientY },
         pan,
         moved: false,
@@ -375,7 +378,7 @@ function DrawingBoard() {
 
   const onPointerMove = (e) => {
     const g = gestureRef.current;
-    if (!g) return;
+    if (!g || g.pointerId !== e.pointerId) return;
     if (g.type === 'pan') {
       const dx = e.clientX - g.from.x,
         dy = e.clientY - g.from.y;
@@ -407,12 +410,13 @@ function DrawingBoard() {
     changed();
   };
 
-  const onPointerUp = () => {
+  const onPointerUp = (e) => {
     const g = gestureRef.current;
+    if (!g || g.pointerId !== e.pointerId) return;
     gestureRef.current = null;
-    if (g?.type === 'draw') endStroke();
+    if (g.type === 'draw') endStroke();
     // A click on the empty board closes the open card.
-    if (g?.type === 'pan' && !g.moved) setOpenID(null);
+    if (g.type === 'pan' && !g.moved) setOpenID(null);
   };
 
   const onWheel = (e) => {
