@@ -186,6 +186,8 @@ export class YorkiePresence extends HTMLElement {
   // that does not bring it back.
   private overlayRun = 0;
   private stackKey = '';
+  // The count last announced through `presencechange`; -1 before the first.
+  private announced = -1;
   private renderQueued = false;
   private sendFailed = false;
 
@@ -355,6 +357,15 @@ export class YorkiePresence extends HTMLElement {
       this.core.$('[data-count="here"]'),
       known ? digits(summary.count) : ['–', '–'],
     );
+    // Lets the host page react to who is here, such as a hero that plays a
+    // scripted demo only while the visitor is alone. 0 means unknown.
+    const count = known ? summary.count : 0;
+    if (count !== this.announced) {
+      this.announced = count;
+      this.dispatchEvent(
+        new CustomEvent('presencechange', { detail: { count } }),
+      );
+    }
     const stack = this.core.$('.stack');
     const dots: Array<HTMLElement> = [];
     if (known) {

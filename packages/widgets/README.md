@@ -147,6 +147,12 @@ Three more attributes turn on live cursors and ink:
   or ink, since they have no hover. They still see other visitors' cursors.
 
 Cursors follow `prefers-reduced-motion`: they jump instead of gliding.
+
+The element fires a `presencechange` event whenever the count changes, with
+the count in `event.detail.count` (0 while it is not known yet), so a page
+can react to company, such as playing a scripted demo only while the
+visitor is alone.
+
 Leave `document-key` unset or give the widget its own: its derived key uses
 the prefix `presence-`, and it must not share a key with comments or the
 counter.

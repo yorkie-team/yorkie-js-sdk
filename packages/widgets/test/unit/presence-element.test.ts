@@ -161,6 +161,29 @@ describe('<yorkie-presence>', () => {
     expect(sr(node)).toBe('You and 7 others are here.');
   });
 
+  it('fires presencechange only when the count changes', () => {
+    const node = mount({ 'rpc-addr': 'http://127.0.0.1:1' });
+    const counts: Array<number> = [];
+    node.addEventListener('presencechange', (event) =>
+      counts.push((event as CustomEvent<{ count: number }>).detail.count),
+    );
+    show(node, 'a', [{ clientID: 'a', presence: {} }]);
+    show(node, 'a', [
+      { clientID: 'a', presence: {} },
+      { clientID: 'b', presence: peer('Brave Fox') },
+    ]);
+    // A cursor move from the same visitor keeps the count.
+    show(node, 'a', [
+      { clientID: 'a', presence: {} },
+      {
+        clientID: 'b',
+        presence: { ...peer('Brave Fox'), cursor: { x: 1, y: 2 } },
+      },
+    ]);
+    show(node, 'a', [{ clientID: 'a', presence: {} }]);
+    expect(counts).toEqual([1, 2, 1]);
+  });
+
   it('paints hostile presences only in palette colors and capped names', () => {
     const node = mount({ 'rpc-addr': 'http://127.0.0.1:1' });
     show(node, 'a', [
