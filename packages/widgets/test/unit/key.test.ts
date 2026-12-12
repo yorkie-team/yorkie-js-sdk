@@ -20,6 +20,7 @@ import {
   documentKeyMax,
   hash32,
   isValidDocumentKey,
+  presenceKeyPrefix,
   viewsKeyPrefix,
 } from '../../src/key';
 
@@ -240,5 +241,20 @@ describe('hash32', () => {
     expect(hash32('a')).toMatch(/^[0-9a-f]{8}$/);
     expect(hash32('a')).toBe(hash32('a'));
     expect(hash32('a')).not.toBe(hash32('b'));
+  });
+});
+
+describe('deriveDocumentKey with the presence prefix', () => {
+  it('differs from the other keys of the page only in the prefix', () => {
+    const page = { host: 'blog.example.com', pathname: '/posts/hello world' };
+    const key = deriveDocumentKey(page, presenceKeyPrefix);
+    expect(key).toBe(
+      'presence-blog.example.com-posts-hello-world' +
+        '-' +
+        hash32('blog.example.com/posts/hello world'),
+    );
+    expect(isValidDocumentKey(key)).toBe(true);
+    expect(key.slice(9)).toBe(deriveDocumentKey(page).slice(9));
+    expect(key.slice(9)).toBe(deriveDocumentKey(page, viewsKeyPrefix).slice(6));
   });
 });

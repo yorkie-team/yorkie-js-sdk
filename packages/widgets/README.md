@@ -1,12 +1,14 @@
 # Yorkie Widgets
 
 Drop-in realtime widgets for static pages: one script tag and one element,
-with no build step and no backend of your own. There are two widgets:
+with no build step and no backend of your own. There are three widgets:
 
 - `<yorkie-comments>`: a live comment thread with reactions and a count of
   the people reading the page now.
 - `<yorkie-counter>`: a live page-view count and the same "reading now"
   count, small enough for a post header, a sidebar or a footer.
+- `<yorkie-presence>`: who is on the page right now, with optional live
+  cursors and short-lived ink.
 
 ## Install
 
@@ -18,12 +20,13 @@ with no build step and no backend of your own. There are two widgets:
 
 <yorkie-comments api-key="YOUR_PUBLIC_API_KEY"></yorkie-comments>
 <yorkie-counter api-key="YOUR_PUBLIC_API_KEY"></yorkie-counter>
+<yorkie-presence api-key="YOUR_PUBLIC_API_KEY"></yorkie-presence>
 ```
 
-The one script defines both elements; use either or both. Pin an exact version in the URL, as above, and keep the full
+The one script defines all three elements; use any of them. Pin an exact version in the URL, as above, and keep the full
 `/dist/yorkie-js-widgets.js` path: jsDelivr's bare package URL serves the
 entry from the package's parent directory, where it cannot find its SDK
-chunk. The entry file is small (about 24 KB gzip): it defines the elements and draws their frames, then loads a second
+chunk. The entry file is small (about 30 KB gzip): it defines the elements and draws their frames, then loads a second
 file with `@yorkie-js/sdk` (about 205 KB gzip) from next to itself while the
 page is idle. A range URL such as `@0` or no version at all can serve an
 entry from one release and, after a CDN cache refresh, ask for a chunk only
@@ -33,13 +36,14 @@ public API key from your project in the
 [Yorkie Dashboard](https://yorkie.dev/dashboard).
 
 Comments connect when they scroll within 200px of the viewport. The counter
-connects as soon as it is on the page, once the browser is idle, since it
-counts page loads (see [Counter](#counter)). Both release the connection when
-the element leaves the page.
+and presence connect as soon as they are on the page, once the browser is
+idle, since they count page loads and readers (see [Counter](#counter) and
+[Presence](#presence)). All three release the connection when the element
+leaves the page.
 
 ## Attributes
 
-Both widgets take the same attributes.
+All widgets take the same attributes; `<yorkie-presence>` adds three more (see [Presence](#presence)).
 
 | Attribute      | Default                         | Meaning                                                        |
 | -------------- | ------------------------------- | -------------------------------------------------------------- |
@@ -88,19 +92,100 @@ Up to 999,999 the board shows every digit; from a million it shows `1.2M`,
 `12M`, `1.2B` and so on, cut down rather than rounded up. Screen readers get
 the full number.
 
-Each widget keeps two streams open to the server. Browsers allow six
+Comments and the counter each keep two streams open to the server;
+presence keeps one. Browsers allow six
 HTTP/1.1 connections per host, so on a self-hosted server without HTTP/2
 (plain `http://`), more than two widgets on one page can run out of
 connections and stop receiving updates. The hosted API uses HTTP/2 and
 has no such limit.
 
+## Presence
+
+`<yorkie-presence>` shows who is on the page right now. It loads from the
+same script as the other widgets:
+
+```html
+<yorkie-presence api-key="YOUR_PUBLIC_API_KEY"></yorkie-presence>
+```
+
+Visitors see a small board strip, `● HERE NOW [0][3]`, with up to five
+colored dots carrying each visitor's initial and `+K` for the rest. Their
+own dot comes first, marked as you. Hover a dot for the name; screen readers
+hear "You and 2 others are here." Like the counter, it connects once the
+page is idle, so a strip in a header counts readers who never scroll.
+
+Each visitor gets a random name, such as "Amber Otter", and a color, made
+once and kept in this browser. It is not the name they use in comments.
+
+Three more attributes turn on live cursors and ink:
+
+```html
+<yorkie-presence api-key="YOUR_PUBLIC_API_KEY" cursors ink area="main"></yorkie-presence>
+```
+
+| Attribute | Default | Meaning                                                                        |
+| --------- | ------- | ------------------------------------------------------------------------------ |
+| `cursors` | off     | Show other visitors' cursors over `area`, and share yours                      |
+| `ink`     | off     | Add a draw toggle for short strokes that fade within seconds; needs `cursors`  |
+| `area`    | `body`  | CSS selector of the element cursors and ink are drawn over                     |
+
+- **Cursors.** While a visitor's pointer is over `area`, others see an arrow
+  in that visitor's color with their name, gliding smoothly. Positions are
+  shared as fractions of `area`'s width and height, so pick an element whose
+  layout does not reflow much with window width; on reflowing text, a cursor
+  can land on a different word than the visitor pointed at. Up to 8 cursors
+  show at once. A cursor goes away when the pointer leaves `area`, when the
+  tab is hidden, or after 5 seconds without movement.
+- **Quiet.** With `cursors`, the strip has a Quiet toggle. It stops sharing
+  the visitor's cursor and hides everyone else's. The browser remembers it.
+- **Draw.** With `ink`, the strip has a draw toggle. In draw mode the
+  visitor draws over `area` with a pen cursor, and each stroke fades from
+  its tail within about 1.5 seconds. Escape or the toggle leaves draw mode;
+  the strip stays clickable while drawing, even inside `area`.
+  Outside it the page works as usual, so selecting text and clicking links
+  are untouched.
+- **Touch screens.** Phones and other coarse pointers never share a cursor
+  or ink, since they have no hover. They still see other visitors' cursors,
+  and their ink where the page has `ink`. A page without `ink` draws no
+  one's ink.
+
+Cursors follow `prefers-reduced-motion`: they jump instead of gliding.
+
+Pick an `area` that scrolls with the page itself. Cursors and ink follow
+the window's scroll, not a scroller nested inside the page: over an `area`
+inside such a scroller, they drift when it scrolls. If `area` matches
+nothing yet, nothing is shared or drawn until it does; the widget looks the
+selector up again, so an `area` that a single-page app renders late or
+replaces is picked up.
+
+Cursors and ink draw in a layer above the page, at z-index 2147483000 by
+default. To let a sticky header cover the cursors scrolling under it, set
+`--yorkie-overlay-z-index` to an integer on the widget element or an
+ancestor:
+
+```css
+yorkie-presence {
+  --yorkie-overlay-z-index: 5; /* under a header at z-index 10 */
+}
+```
+
+The element fires a `presencechange` event whenever the count changes, with
+the count in `event.detail.count` (0 while it is not known yet), so a page
+can react to company, such as playing a scripted demo only while the
+visitor is alone.
+
+Leave `document-key` unset or give the widget its own: its derived key uses
+the prefix `presence-`, and it must not share a key with comments or the
+counter.
+
 ## Bundlers and TypeScript
 
 `npm install @yorkie-js/widgets` and `import '@yorkie-js/widgets'` define the
 elements the same way. The package ships type declarations: `YorkieComments`,
-`YorkieCounter`, `defaultRpcAddr`, `deriveDocumentKey`, `isValidDocumentKey`,
-and `HTMLElementTagNameMap` entries, so `document.querySelector('yorkie-comments')`
-and `document.querySelector('yorkie-counter')` are typed. The import defines a Custom Element, so it runs in the browser
+`YorkieCounter`, `YorkiePresence`, `defaultRpcAddr`, `deriveDocumentKey`,
+`isValidDocumentKey`, and `HTMLElementTagNameMap` entries, so
+`document.querySelector('yorkie-comments')`, `'yorkie-counter'` and
+`'yorkie-presence'` are typed. The import defines a Custom Element, so it runs in the browser
 only: with server rendering (Astro frontmatter, a Next.js server
 component), import it from client code.
 
@@ -301,6 +386,10 @@ Protect a project with the server's controls, not the widget's:
   browser.
 
 The same key lets anyone change a page's view count.
+
+Presence names are random and kept in this browser. Nothing is written but
+presence: the presence document's root stays empty, and cursors and ink
+vanish when visitors leave or strokes fade.
 
 There is no moderation yet.
 

@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import type { Channel, Client, Document } from '@yorkie-js/sdk';
+import type { Channel, Client, Document, Indexable } from '@yorkie-js/sdk';
 import { fromTemplate, el } from './dom';
 import { channelKeyFor, deriveDocumentKey, isValidDocumentKey } from './key';
 import {
@@ -78,8 +78,8 @@ const statusText: Record<Phase, string> = {
 };
 
 /**
- * `Session` is one connection: a client, the widget's document and the
- * "reading now" channel, torn down together.
+ * `Session` is one connection: a client, the widget's document and, unless
+ * the widget opts out, the "reading now" channel, torn down together.
  */
 export type Session<R> = {
   client: Client;
@@ -177,11 +177,19 @@ export type WidgetHooks<R> = {
     session: Session<R>,
     documentKey: string,
   ) => Document<R>;
+  // The presence the document is attached with. The SDK otherwise attaches
+  // with an empty one, which other clients would see until a first update.
+  initialPresence?: () => Indexable;
   // Runs once the document is attached and the phase is live or offline,
   // before the "reading now" channel attaches.
   onLoaded: (session: Session<R>) => void;
-  // Shows the "reading now" count; -1 means unknown.
-  setReaders: (count: number) => void;
+  // `false` skips the "reading now" channel: a widget whose document has
+  // presence counts its readers from it, and a second attachment would only
+  // add a heartbeat per visitor. Defaults to true.
+  readers?: boolean;
+  // Shows the "reading now" count; -1 means unknown. Called only while the
+  // channel is on.
+  setReaders?: (count: number) => void;
   // Drops a closed session's state (rows, counts, timers, messages); the
   // core sets the phase to idle right after. The widget resets its readers
   // count here too.
@@ -213,8 +221,8 @@ export type WidgetHooks<R> = {
  * composition: the Shadow DOM, the board's theming against the host page,
  * the lazy connect within 200px of the viewport (or, with `eager`, once the
  * page is idle), and one session of a
- * client, a document and a "reading now" channel, with its status, "Try
- * again" and setup messages. The element forwards its lifecycle callbacks
+ * client, a document and (unless `readers` is false) a "reading now"
+ * channel, with its status, "Try again" and setup messages. The element forwards its lifecycle callbacks
  * to `connected`, `disconnected` and `attributeChanged`.
  *
  * Composition rather than a base class keeps the SDK's types out of the
@@ -489,8 +497,8 @@ export class WidgetCore<R> {
 
   /**
    * `connect` opens a session: it checks the attributes, loads the SDK,
-   * activates a client, attaches the document and then the "reading now"
-   * channel. `recovered` marks the attach that follows an epoch mismatch.
+   * activates a client, attaches the document and then, unless `readers` is
+   * false, the "reading now" channel. `recovered` marks the attach that follows an epoch mismatch.
    */
   async connect(recovered = false): Promise<void> {
     if (this.session || this.phase === 'connecting') return;
@@ -583,13 +591,18 @@ export class WidgetCore<R> {
           this.setPhase(session.streamDown ? 'offline' : 'live');
         }),
       );
-      await session.client.attach(doc);
+      const initialPresence = this.hooks.initialPresence?.();
+      await session.client.attach(
+        doc,
+        initialPresence ? { initialPresence } : undefined,
+      );
       if (session.closed) return;
       this.loaded = true;
       this.setPhase(
         navigator.onLine === false || session.streamDown ? 'offline' : 'live',
       );
       this.hooks.onLoaded(session);
+      if (this.hooks.readers === false) return;
 
       const channel = new sdk.Channel(channelKeyFor(documentKey));
       session.channel = channel;
@@ -597,12 +610,12 @@ export class WidgetCore<R> {
         // This reader is always one of them, even when a background tab's
         // session briefly lapses and the server reports 0.
         channel.subscribe('presence', (event) =>
-          this.hooks.setReaders(Math.max(1, event.count)),
+          this.hooks.setReaders?.(Math.max(1, event.count)),
         ),
       );
       await session.client.attach(channel);
       if (session.closed) return;
-      this.hooks.setReaders(Math.max(1, channel.getSessionCount()));
+      this.hooks.setReaders?.(Math.max(1, channel.getSessionCount()));
     } catch (err) {
       if (session.closed) return;
       this.warn(err);

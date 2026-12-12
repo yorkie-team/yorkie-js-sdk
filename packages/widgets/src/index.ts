@@ -15,15 +15,18 @@
  */
 import { YorkieComments } from './element';
 import { YorkieCounter } from './counter';
+import { YorkiePresence } from './presence';
 
 export { YorkieComments, defaultRpcAddr } from './element';
 export { YorkieCounter } from './counter';
+export { YorkiePresence } from './presence';
 export { deriveDocumentKey, isValidDocumentKey } from './key';
 
 declare global {
   interface HTMLElementTagNameMap {
     'yorkie-comments': YorkieComments;
     'yorkie-counter': YorkieCounter;
+    'yorkie-presence': YorkiePresence;
   }
 }
 
@@ -38,4 +41,10 @@ if (
   !customElements.get('yorkie-counter')
 ) {
   customElements.define('yorkie-counter', YorkieCounter);
+}
+if (
+  typeof customElements !== 'undefined' &&
+  !customElements.get('yorkie-presence')
+) {
+  customElements.define('yorkie-presence', YorkiePresence);
 }

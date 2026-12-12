@@ -285,6 +285,16 @@ Until a post saves a name in this browser, one Ink Text label-type line closes t
 - **No brand mark:** no "Powered by Yorkie" link. In a byline or footer it would be one more link and tab stop in the host's own text, and Brand Commitments allow at most a small mark, not one per widget; the comments widget on the same page carries it.
 - **Setup message:** under the strip, in the same dashed notice as comments, capped at 32em. A failure's reason goes to the status word's title and is announced once; count changes are never announced.
 
+### Presence
+`<yorkie-presence>` is the counter's compact strip with faces instead of a second count: who is on this page right now. Its cursors and ink are the only things any widget draws outside its own box, so they follow the guest's restraint more strictly than the strip.
+- **Anatomy:** the live dot, "Here now" with its flap tiles (the count, at least 1), up to five avatar dots and `+K` for the rest, then the Quiet and Draw toggles when the host turned them on, and the status word with "Try again" in the error phase. A labeled group ("Who is here"); the stack is visual only and the screen-reader sentence carries it: "You and 2 others are here." plus the names while three or fewer others are here. Arrivals are never announced.
+- **Avatar dots:** circles as tall as a flap tile (1.9em of the board label), 0.25em apart, filled with the visitor's palette color and the initial in the palette's text color (Board Ink). The visitor's own dot comes first with a 1.5px ring in the board's figures, offset 1.5px, so "you" reads without a word or a new color. Names show as the dot's `title`. These are the only avatars in the system, and they are dots on the board, not pictures in rows.
+- **Palette:** eight fills (coral, orange, leaf, teal, sky, violet, orchid, pink) at a relative luminance near 0.237, where Board Ink initials clear 4.5:1 and the fill clears 3:1 against Board Ink, the lifted dark-host board and a Flap White board. Amber is left out: it means live. A presence's color is painted only if it is one of these; anything else falls back to a color picked from the name.
+- **Toggles:** 24px icon buttons with 16px stroke icons (Quiet: a pointer arrow struck through; Draw: a pen), Board Muted at rest, the upper flap leaf on hover, and filled with the board's figures and the icon in the board ink when pressed, like a pressed reaction chip. They overhang the strip's padding by 4px instead of growing it. `aria-pressed` and an `aria-label` name the state; Quiet is remembered in this browser, and drawing turns Quiet off. Draw is hidden on coarse pointers, which never send.
+- **Cursors:** a page overlay above `area` (z-index 2147483000, `pointer-events: none`, `aria-hidden`). A cursor is an 18 by 22 arrow in the visitor's color with a 1.5px white edge, so it reads on light and dark pages, and a name tag 13px right and 19px below the tip: the visitor's color, Board Ink text, 600 12px system sans, 3px 6px padding, 4px corners, no shadow. Within 160px of the area's right edge the tag hangs to the left of the arrow so it stays inside the area. At most eight show, the most recently moved; the local visitor's never draws.
+- **Ink:** 3px strokes in the drawer's color with round joins, in six bands rising from 35% to full alpha toward the head, so the tail fades as it is eaten. Bands meet with butt caps; the head ends in a full-alpha dot. While drawing, the pointer is a Board Ink pen with a Flap White edge.
+- **Motion:** cursors glide on a critically damped spring and snap on long jumps, on reappearance and always under reduced motion; the toggles take the 160ms color transition. Nothing else moves.
+
 ### Heading
 A visually hidden `<h2>Comments</h2>` opens the section and labels it, so heading navigation finds the thread; the board stays the visible title.
 
@@ -305,7 +315,7 @@ Motion is limited to the flips, the board opening from its quiet line, the arriv
 ### Don't:
 - **Don't** use signal amber for anything that is not live: not for focus, hover, links, errors or a stale count.
 - **Don't** set the font, text color or background of the composer, rows or notices; they belong to the host.
-- **Don't** add drop shadows, cards, avatars or bordered message boxes.
+- **Don't** add drop shadows, cards, avatars or bordered message boxes. The presence strip's avatar dots are the one exception, on the board only.
 - **Don't** strike a line through a flap figure; the split is a gap behind it.
 - **Don't** fill Delete before it is armed.
 - **Don't** give the counter outer margins, a block display or a link of its own; it is a guest in a line of the host's text.
