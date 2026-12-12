@@ -154,13 +154,16 @@ function CursorsCanvas() {
   const savedRef = useRef(saved);
   const myIDRef = useRef(myID);
   const onlineRef = useRef(new Set());
+  const connectedRef = useRef(false);
+  const absentSinceRef = useRef(new Map());
   useEffect(() => {
     if (me) toolRef.current = toolOf(me);
     if (myID) colorRef.current = peerColor(myID);
     savedRef.current = saved;
     myIDRef.current = myID;
     onlineRef.current = new Set(presences.map((p) => p.clientID));
-  }, [me, myID, saved, presences]);
+    connectedRef.current = connection === 'connected';
+  }, [me, myID, saved, presences, connection]);
 
   useEffect(() => {
     if (loading || error) return;
@@ -398,7 +401,11 @@ function CursorsCanvas() {
       traveled -= whole;
       update((root) => {
         addStat(root, myIDRef.current, 'traveled', whole);
-        pruneStats(root, onlineRef.current);
+        // While our watch is down, presences list only us, so everyone
+        // would look offline: keep counting travel but prune nothing.
+        if (connectedRef.current) {
+          pruneStats(root, onlineRef.current, absentSinceRef.current);
+        }
       });
     }, flushInterval);
 

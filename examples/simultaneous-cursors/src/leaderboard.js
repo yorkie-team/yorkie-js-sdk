@@ -1,10 +1,8 @@
 import { Counter } from '@yorkie-js/react';
 
 // The leaderboard keeps one entry per peer in `root.stats`, keyed by client
-// ID: `{ traveled, created, erased, seenAt }`. The first three are Counters,
-// so increases from different tabs add up instead of overwriting each other.
-// `seenAt` is an ISO string: a millisecond timestamp is past int32 and would
-// be stored as a Long, which reads back as a bigint.
+// ID: `{ traveled, created, erased }`, all Counters, so increases from
+// different tabs add up instead of overwriting each other.
 export const categories = [
   {
     key: 'traveled',
@@ -28,8 +26,9 @@ export const categories = [
 
 // Cursor travel is added up locally and sent this often, not per move.
 export const flushInterval = 1500;
-// An offline peer's entry is removed once it has been idle this long. The
-// grace covers a peer whose entry arrives before its presence does.
+// An offline peer's entry is removed once this tab has seen it offline this
+// long. The grace covers a short disconnect and a peer whose entry arrives
+// before its presence does.
 const staleMs = 60 * 1000;
 
 /**
@@ -44,26 +43,32 @@ export function addStat(root, clientID, key, amount) {
       traveled: new Counter(0),
       created: new Counter(0),
       erased: new Counter(0),
-      seenAt: new Date().toISOString(),
     };
   }
   const entry = root.stats[clientID];
   entry[key].increase(amount);
-  entry.seenAt = new Date().toISOString();
 }
 
 /**
- * `pruneStats` removes the entries of peers that are offline and idle, so
- * the map holds about as many entries as there are peers online.
+ * `pruneStats` removes the entries of peers that have been offline for
+ * `staleMs`, so the map holds about as many entries as there are peers
+ * online. `absentSince` is this tab's record of when it first saw each
+ * entry's peer offline; a peer that comes back is cleared from it.
  */
-export function pruneStats(root, onlineIDs) {
+export function pruneStats(root, onlineIDs, absentSince) {
   if (!root.stats) return;
   const now = Date.now();
+  for (const clientID of absentSince.keys()) {
+    if (onlineIDs.has(clientID)) absentSince.delete(clientID);
+  }
   for (const clientID of Object.keys(root.stats)) {
     if (onlineIDs.has(clientID)) continue;
-    const seenAt = Date.parse(root.stats[clientID].seenAt) || 0;
-    if (now - seenAt > staleMs) {
+    const since = absentSince.get(clientID) ?? now;
+    if (now - since > staleMs) {
       delete root.stats[clientID];
+      absentSince.delete(clientID);
+    } else {
+      absentSince.set(clientID, since);
     }
   }
 }

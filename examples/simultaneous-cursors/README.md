@@ -35,8 +35,10 @@ or a pen and the others see it as you move.
 - **Who is on the leaderboard**: names are picked at random for each visit,
   so there is no identity to carry across reloads. Entries are keyed by
   client ID, only peers online now are ranked, and each update that adds
-  cursor travel also removes the entries of peers who have been offline for
-  a minute. `root.stats` stays about as large as the number of peers online.
+  cursor travel also removes the entries of peers this tab has seen offline
+  for a minute. It prunes nothing while its own connection is down, when
+  every peer looks offline. `root.stats` stays about as large as the number
+  of peers online.
 
 <img width="500" alt="Simultaneous Cursors" src="./thumbnail.jpg">
 
