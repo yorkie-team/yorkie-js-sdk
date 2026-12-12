@@ -11,6 +11,11 @@ once, using the `@yorkie-js/prosemirror` binding. The document lives in a
 Yorkie `Tree`, and each person's name, colour and selection travel as
 Presence, so you see everyone's cursor as they type.
 
+Each person's selection in presence is a position in the `Tree`, not a
+pixel offset. The example maps every position to the paragraph or heading
+that holds it and groups people by that block, which answers "who is in this
+paragraph": their avatars sit in the block's left gutter, yours included.
+
 <img width="500" alt="ProseMirror" src="./thumbnail.jpg">
 
 ## How to run

@@ -8,8 +8,19 @@
 
 A node graph built with React Flow on a shared Yorkie Document: the nodes and
 edges are `JSONArray`s in the document root, so moving, adding, connecting and
-deleting nodes syncs to every peer. Selection stays local to each tab. Add
-`?key=<name>` to the URL to work on a separate graph.
+deleting nodes syncs to every peer. Add `?key=<name>` to the URL to work on a
+separate graph.
+
+The example splits state the way most collaborative editors do:
+
+- **Node positions are document.** They are shared, persisted and edited by
+  everyone, so they live in the document root.
+- **Selection is presence.** It is ephemeral and belongs to one person, so
+  each tab puts its name, color and selected node and edge IDs in presence.
+  Other tabs draw those nodes with a dashed outline in that person's color
+  and a badge with their initial; your own selection keeps the solid accent.
+  Close a tab and its selection disappears with it. The header shows who is
+  online.
 
 <img width="500" alt="React Flow" src="./thumbnail.jpg">
 
@@ -22,4 +33,5 @@ deleting nodes syncs to every peer. Selection stays local to each tab. Add
 3. `pnpm react-flow dev`
 4. Open the printed URL in two tabs (or two browsers). Drag a node, add one,
    connect two handles, or select a node and press Backspace in one tab, and
-   watch the other follow.
+   watch the other follow. Select a node in one tab to see it outlined in the
+   other.

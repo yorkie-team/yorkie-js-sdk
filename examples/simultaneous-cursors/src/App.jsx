@@ -9,6 +9,7 @@ import Header from './components/Header';
 import Cursor from './components/Cursor';
 import CursorSelections from './components/CursorSelections';
 import InkCanvas from './components/InkCanvas';
+import Leaderboard from './components/Leaderboard';
 import {
   chunkPoints,
   decodePoints,
@@ -21,6 +22,7 @@ import {
   toInk,
   touchesStroke,
 } from './ink';
+import { addStat, flushInterval, pruneStats } from './leaderboard';
 import { createLocal } from './local';
 import './App.css';
 
@@ -67,8 +69,9 @@ const initialPresence = {
 
 // Finished strokes are committed to the document, so the ink stays on the
 // canvas and a tab that joins later sees it: `{ tool, color, points }`,
-// with `points` encoded as one string.
-const initialRoot = { strokes: [] };
+// with `points` encoded as one string. `stats` feeds the leaderboard (see
+// `leaderboard.js`).
+const initialRoot = { strokes: [], stats: {} };
 
 // Moves smaller than this fraction of the viewport are not sent while the
 // pointer keeps moving...
@@ -149,11 +152,21 @@ function CursorsCanvas() {
   const toolRef = useRef('cursor');
   const colorRef = useRef(peerColors[0]);
   const savedRef = useRef(saved);
+  const myIDRef = useRef(myID);
+  const onlineRef = useRef(new Set());
+  const connectedRef = useRef(false);
+  const absentSinceRef = useRef(new Map());
   useEffect(() => {
     if (me) toolRef.current = toolOf(me);
     if (myID) colorRef.current = peerColor(myID);
     savedRef.current = saved;
-  }, [me, myID, saved]);
+    myIDRef.current = myID;
+    onlineRef.current = new Set(presences.map((p) => p.clientID));
+    connectedRef.current = connection === 'connected';
+    // Absences seen before an outage say nothing about after it: start the
+    // grace afresh once we are back.
+    if (!connectedRef.current) absentSinceRef.current.clear();
+  }, [me, myID, saved, presences, connection]);
 
   useEffect(() => {
     if (loading || error) return;
@@ -167,6 +180,10 @@ function CursorsCanvas() {
     let lastSent = { x: 0, y: 0 };
     let lastSentAt = 0;
     let erasing = false;
+    // Cursor travel in pixels not yet added to our `traveled` counter, and
+    // the pointer position it was last measured from.
+    let traveled = 0;
+    let lastPointer = null;
     // The local stroke: `{ tool, points, times, ended, dirty }`. `times`
     // holds when each point was drawn, for fading ink.
     let stroke = null;
@@ -207,10 +224,15 @@ function CursorsCanvas() {
       if (!savedRef.current.some((s) => touchesStroke(s.points, px, py, w, h)))
         return;
       update((root) => {
+        let erased = 0;
         for (let i = root.strokes.length - 1; i >= 0; i--) {
           const points = decodePoints(root.strokes[i].points);
-          if (touchesStroke(points, px, py, w, h)) root.strokes.delete(i);
+          if (touchesStroke(points, px, py, w, h)) {
+            root.strokes.delete(i);
+            erased++;
+          }
         }
+        addStat(root, myIDRef.current, 'erased', erased);
       });
     };
 
@@ -255,6 +277,8 @@ function CursorsCanvas() {
         stroke = null;
         update((root, p) => {
           commitStroke(root, tool, colorRef.current, points);
+          // A stroke counts once, however many chunks it was saved in.
+          addStat(root, myIDRef.current, 'created', 1);
           p.set({ pointerDown: false, stroke: null, ...extra });
         });
         // The update above has already put the stroke in `root`, so the
@@ -268,6 +292,7 @@ function CursorsCanvas() {
     const onUp = () => finish();
     const onLeave = () => {
       pending = null;
+      lastPointer = null;
       localPointer.set(null);
       finish({ cursor: null });
     };
@@ -276,6 +301,13 @@ function CursorsCanvas() {
       const pos = position(e);
       const overInteractive = !!e.target.closest(interactiveSelector);
       localPointer.set({ x: e.clientX, y: e.clientY, overInteractive });
+      if (lastPointer) {
+        traveled += Math.hypot(
+          e.clientX - lastPointer.x,
+          e.clientY - lastPointer.y,
+        );
+      }
+      lastPointer = { x: e.clientX, y: e.clientY };
       pending = { ...pos, overInteractive, at: performance.now() };
       if (stroke && !stroke.ended) addPoint(pos);
     };
@@ -363,6 +395,23 @@ function CursorsCanvas() {
     };
     frameID = requestAnimationFrame(loop);
 
+    // Cursor travel goes to the counter in whole pixels every
+    // `flushInterval`, not per move; the remainder waits for the next flush.
+    // Each flush also clears out the entries of peers who left.
+    const flushID = setInterval(() => {
+      const whole = Math.floor(traveled);
+      if (whole < 1) return;
+      traveled -= whole;
+      update((root) => {
+        addStat(root, myIDRef.current, 'traveled', whole);
+        // While our watch is down, presences list only us, so everyone
+        // would look offline: keep counting travel but prune nothing.
+        if (connectedRef.current) {
+          pruneStats(root, onlineRef.current, absentSinceRef.current);
+        }
+      });
+    }, flushInterval);
+
     const root = document.documentElement;
     // The drawn cursor replaces the system one while the canvas is live.
     document.body.classList.add('drawn-cursor');
@@ -373,6 +422,7 @@ function CursorsCanvas() {
     root.addEventListener('pointerleave', onLeave);
     return () => {
       cancelAnimationFrame(frameID);
+      clearInterval(flushID);
       document.body.classList.remove('drawn-cursor');
       window.removeEventListener('pointerdown', onDown);
       window.removeEventListener('pointerup', onUp);
@@ -404,6 +454,7 @@ function CursorsCanvas() {
         </p>
       )}
       <InkCanvas saved={saved} live={live} local={localStroke} />
+      {!loading && !error && <Leaderboard stats={root.stats} peers={peers} />}
       {peers.map(({ clientID, presence, color, isMe }) => (
         <Cursor
           key={clientID}
@@ -427,6 +478,7 @@ function CursorsCanvas() {
           }
           onClear={() =>
             update((root) => {
+              addStat(root, myID, 'erased', root.strokes.length);
               root.strokes = [];
             })
           }

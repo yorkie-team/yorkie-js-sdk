@@ -67,7 +67,8 @@ body {
   left: 16px;
   z-index: 4;
   box-sizing: border-box;
-  max-width: min(440px, calc(100vw - 32px));
+  /* Leave room on the right for the leaderboard button. */
+  max-width: min(440px, calc(100vw - 88px));
   padding: 10px 12px;
   background: var(--gray-000);
   border: 1px solid var(--gray-300);
@@ -263,4 +264,155 @@ body {
 .tool-button img {
   max-width: 28px;
   max-height: 28px;
+}
+
+/* Leaderboard: a trophy button in the top-right corner; the panel opens
+   under it and scrolls when the window is short. */
+.leaderboard-dock {
+  position: fixed;
+  top: 16px;
+  right: 16px;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.leaderboard-toggle {
+  background: var(--gray-000);
+  border: 1px solid var(--gray-300);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-overlay);
+}
+.leaderboard-toggle:hover {
+  background: var(--gray-100);
+}
+.leaderboard-toggle[aria-expanded='true'] {
+  background: var(--orange-0);
+  border-color: var(--orange-0);
+  color: var(--ink-on-accent);
+}
+
+.leaderboard {
+  box-sizing: border-box;
+  width: min(280px, calc(100vw - 32px));
+  max-height: calc(100vh - 80px);
+  overflow-y: auto;
+  padding: 10px 12px 12px;
+  background: var(--gray-000);
+  border: 1px solid var(--gray-300);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-overlay);
+}
+
+.leaderboard-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.leaderboard-title {
+  margin: 0;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 600;
+}
+
+.leaderboard-close {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--gray-700);
+}
+.leaderboard-close:hover {
+  background: var(--gray-100);
+}
+
+.leaderboard-tabs {
+  display: flex;
+  margin-top: 6px;
+  border-bottom: 1px solid var(--gray-300);
+}
+
+.leaderboard-tab {
+  flex: 1;
+  padding: 6px 0;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  background: transparent;
+  color: var(--gray-600);
+  font: inherit;
+  font-size: 13px;
+  line-height: 20px;
+}
+.leaderboard-tab:hover {
+  color: var(--gray-900);
+}
+.leaderboard-tab[aria-selected='true'] {
+  border-bottom-color: var(--orange-0);
+  color: var(--gray-900);
+  font-weight: 600;
+}
+
+.leaderboard-description {
+  margin: 8px 0 4px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--gray-700);
+}
+
+.leaderboard-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.leaderboard-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  font-size: 13px;
+  line-height: 20px;
+}
+.leaderboard-row .avatar {
+  flex: none;
+  margin-left: 0;
+}
+
+.leaderboard-rank {
+  width: 14px;
+  color: var(--gray-600);
+  text-align: right;
+}
+
+.leaderboard-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.leaderboard-value {
+  color: var(--gray-700);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Your own row: highlighted in the ranking, or pinned under it. */
+.leaderboard-row[data-me='true'] {
+  background: var(--gray-100);
+  border-radius: var(--radius-sm);
+}
+.leaderboard-mine {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--gray-300);
 }

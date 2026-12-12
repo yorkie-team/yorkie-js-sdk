@@ -24,6 +24,21 @@ or a pen and the others see it as you move.
 - **Your own cursor and ink** are drawn straight from pointer events, not
   from your presence: presence goes out at most every 40ms, so drawing
   yourself from it would step behind your hand.
+- **The leaderboard** (the trophy button) ranks who moved their cursor the
+  farthest, drew the most strokes and erased the most. Each peer's numbers
+  are `Counter`s in `root.stats`, so increases from many tabs at once add up
+  instead of overwriting each other: no tab has to read, add and write back.
+  Cursor travel is summed locally and added once every 1.5 seconds in whole
+  pixels, not on every move. A stroke counts once when the pen lifts, however
+  many chunks it was saved in; the eraser and "Clear canvas" count every
+  stroke they remove.
+- **Who is on the leaderboard**: names are picked at random for each visit,
+  so there is no identity to carry across reloads. Entries are keyed by
+  client ID, only peers online now are ranked, and each update that adds
+  cursor travel also removes the entries of peers this tab has seen offline
+  for a minute. It prunes nothing while its own connection is down, when
+  every peer looks offline. `root.stats` stays about as large as the number
+  of peers online.
 
 <img width="500" alt="Simultaneous Cursors" src="./thumbnail.jpg">
 

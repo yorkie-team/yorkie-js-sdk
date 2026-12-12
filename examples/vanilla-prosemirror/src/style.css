@@ -176,7 +176,8 @@ main {
    prosemirror-example-setup; these set the size and family type. */
 .ProseMirror {
   min-height: 260px;
-  padding: 8px 16px;
+  /* The left padding is the gutter for the paragraph avatars. */
+  padding: 8px 16px 8px 56px;
   font-size: 16px;
   line-height: 24px;
   outline: none;
@@ -214,6 +215,57 @@ main {
   color: var(--ink-on-accent) !important;
   font-family: var(--font);
   font-weight: 600;
+}
+
+/* Paragraph avatars: one stack per paragraph that has someone's caret in
+   it, right-aligned to the text and centred on its first line. A stack holds
+   at most three chips, overlapped so they fit in the gutter. */
+#block-avatars {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 5;
+}
+
+.block-avatars {
+  position: absolute;
+  display: flex;
+  padding: 0;
+  /* The space between the stack and the text. */
+  margin: 0 6px 0 0;
+  list-style: none;
+  transform: translateY(-50%);
+}
+
+.block-avatar {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--gray-000);
+  background: var(--gray-300);
+  color: var(--ink-on-accent);
+  font-size: 10px;
+  font-weight: 600;
+  pointer-events: auto;
+  cursor: default;
+}
+
+.block-avatar + .block-avatar {
+  margin-left: -4px;
+}
+
+.block-avatar.is-me {
+  box-shadow:
+    0 0 0 1px var(--gray-000),
+    0 0 0 2px var(--gray-900);
+}
+
+.block-avatar.more {
+  background: var(--gray-200);
+  color: var(--gray-800);
+  font-size: 9px;
 }
 
 /* Menu bar, from prosemirror-menu (not a direct dependency, so its
@@ -369,6 +421,23 @@ main {
 
 .ProseMirror-textblock-dropdown {
   min-width: 3em;
+}
+
+/* On narrow screens, a slimmer gutter with smaller avatars. */
+@media (max-width: 600px) {
+  .ProseMirror {
+    padding-left: 48px;
+  }
+
+  .block-avatars {
+    margin-right: 4px;
+  }
+
+  .block-avatar {
+    width: 16px;
+    height: 16px;
+    font-size: 9px;
+  }
 }
 
 /* In the small yorkie.dev preview, keep only what the editor needs. */

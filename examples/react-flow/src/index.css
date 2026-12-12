@@ -92,8 +92,8 @@ body {
   cursor: not-allowed;
 }
 
-/* Tint React Flow's own chrome with the family palette. Selection is local
- * (only you see it), so it uses the accent. */
+/* Tint React Flow's own chrome with the family palette. Your own selection
+ * uses the accent; peers' selections use their color (see below). */
 .react-flow {
   --xy-node-border: 1px solid var(--gray-700);
   --xy-node-border-radius: var(--radius-sm);
@@ -114,6 +114,76 @@ body {
 
 .react-flow__node.selected {
   border-color: var(--orange-0);
+}
+
+/* A node or edge another peer has selected: a dashed outline in their color
+ * and, on nodes, a badge with their initial. `--peer-color` and
+ * `--peer-badge` are set per item in `markPeers`. */
+/* A border on a pseudo-element rather than `outline`, which Chromium draws
+ * doubled once the viewport zooms out. */
+.react-flow__node.peer-selected::after {
+  content: '';
+  position: absolute;
+  inset: -5px;
+  border: 1.5px dashed var(--peer-color);
+  border-radius: calc(var(--radius-sm) + 4px);
+  pointer-events: none;
+}
+
+.react-flow__node.peer-selected::before {
+  content: var(--peer-badge);
+  position: absolute;
+  top: -15px;
+  left: -15px;
+  min-width: 18px;
+  height: 18px;
+  box-sizing: border-box;
+  padding: 0 4px;
+  border-radius: 9px;
+  background: var(--peer-color);
+  box-shadow: 0 0 0 2px var(--gray-000);
+  color: var(--ink-on-accent);
+  font: 600 11px/18px var(--font);
+  text-align: center;
+  pointer-events: none;
+}
+
+.react-flow__edge.peer-selected .react-flow__edge-path {
+  stroke: var(--peer-color);
+  stroke-dasharray: 6 4;
+}
+
+.react-flow__edge.peer-selected.selected .react-flow__edge-path {
+  stroke: var(--xy-edge-stroke-selected);
+}
+
+/* Who is online */
+.peers {
+  display: flex;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.peers__avatar {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--gray-000);
+  color: var(--ink-on-accent);
+  font: 600 12px/24px var(--font);
+  text-align: center;
+  cursor: default;
+}
+
+.peers__avatar + .peers__avatar {
+  margin-left: -4px;
+}
+
+.peers__avatar[data-me] {
+  box-shadow:
+    0 0 0 2px var(--gray-000),
+    0 0 0 3px var(--gray-700);
 }
 
 /* Example header */

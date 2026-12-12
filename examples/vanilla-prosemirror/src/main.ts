@@ -1,4 +1,8 @@
-import yorkie, { DocEventType, type Tree } from '@yorkie-js/sdk';
+import yorkie, {
+  DocEventType,
+  type Tree,
+  type TreePosStructRange,
+} from '@yorkie-js/sdk';
 import { EditorState } from 'prosemirror-state';
 import { EditorView } from 'prosemirror-view';
 import { Schema } from 'prosemirror-model';
@@ -9,6 +13,7 @@ import {
   YorkieProseMirrorBinding,
   remoteSelectionPlugin,
 } from '@yorkie-js/prosemirror';
+import { blockAvatarsPlugin } from './gutter';
 import { displayError, displayStatus, statusListener } from './network';
 import {
   PEER_COLORS,
@@ -24,13 +29,19 @@ import 'prosemirror-example-setup/style/style.css';
 import './style.css';
 
 type YorkieDoc = { tree: Tree };
-type YorkiePresence = { username: string; color: string };
+// The binding adds `selection` to presence; the gutter avatars read it too.
+type YorkiePresence = {
+  username: string;
+  color: string;
+  selection?: TreePosStructRange;
+};
 
 const statusElem = document.getElementById('network-status')!;
 const peersElem = document.getElementById('peers')!;
 const errorElem = document.getElementById('error')!;
 const editorEl = document.getElementById('editor')!;
 const cursorOverlayEl = document.getElementById('cursor-overlay')!;
+const blockAvatarsEl = document.getElementById('block-avatars')!;
 const editorWrapperEl = document.getElementById('editor-wrapper')!;
 const shareLinkElem = document.getElementById(
   'share-link',
@@ -86,7 +97,12 @@ async function main() {
   // 03. create the editor and bind it to the document's `tree`.
   const state = EditorState.create({
     doc: initialDoc,
-    plugins: [...exampleSetup({ schema: mySchema }), remoteSelectionPlugin()],
+    plugins: [
+      ...exampleSetup({ schema: mySchema }),
+      remoteSelectionPlugin(),
+      // Avatars in each paragraph's gutter for everyone whose caret is in it.
+      blockAvatarsPlugin(blockAvatarsEl, doc, client.getActorID()!),
+    ],
   });
   const view = new EditorView(editorEl, { state });
 
