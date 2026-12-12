@@ -7,6 +7,14 @@ and Yorkie JS SDK adheres to [Semantic Versioning](https://semver.org/spec/v2.0.
 
 ## [Unreleased]
 
+## [v0.7.32] - 2026-12-13
+
+### Added
+
+- Add a live `<yorkie-counter>` page-view widget by @hackerwins in https://github.com/yorkie-team/yorkie-js-sdk/pull/1584. It shows a page's view count and how many people are reading it now, from the same script tag as `<yorkie-comments>` and with no backend. The widgets now share one core for the shell, theming, lazy connection, page lifecycle and status.
+- Add a live `<yorkie-presence>` widget with cursors and fading ink by @hackerwins in https://github.com/yorkie-team/yorkie-js-sdk/pull/1587. It shows who is on the page now as a strip of anonymous avatars; the opt-in `cursors` attribute shows other visitors' cursors over an area, with a Quiet toggle, and `ink` adds a Draw toggle whose strokes fade within about a second and a half and are never stored.
+- Expose `serverSeq` and `epoch` on `RevisionSummary` by @hackerwins in https://github.com/yorkie-team/yorkie-js-sdk/pull/1586. They locate the state a revision was taken at (yorkie-team/yorkie#2450 in yorkie v0.7.32), so a server can pass them to the Admin API `ListChanges` to list the changes made since. Both are `0n` from servers before v0.7.32, which means no anchor.
+
 ## [v0.7.31] - 2026-12-11
 
 ### Added
