@@ -14,8 +14,8 @@ Design: [widgets.md](../../../../design/widgets.md)
       default, so live threads keep their keys; the counter passes `views-`
 - [x] Data layer: `{ views: Counter }`, attached with `disablePresence`;
       increment once per page load per key (module-level set), at most once;
-      create `new Counter(0)` when absent; defensive read (not a Counter
-      shows unknown and is never written; negative shows 0)
+      create a Long `new Counter(BigInt(0))` when absent; defensive read
+      (not a Counter shows unknown and is never written; negative shows 0)
 - [x] Element `<yorkie-counter>`: compact board strip (reading now, views,
       status), full digits up to 999,999 and truncated compact faces from
       1M, screen-reader text with en-US grouping, no live announcement of

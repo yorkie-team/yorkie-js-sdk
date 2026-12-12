@@ -184,8 +184,12 @@ export class YorkieCounter extends HTMLElement {
     if (session.doc && this.sdk) {
       // Scoped by server and project too: two counters on one page that
       // share a document-key but count for different projects each count.
+      // Trailing slashes go, as the transport drops them too.
       const scope = [
-        this.getAttribute('rpc-addr')?.trim() || defaultRpcAddr,
+        (this.getAttribute('rpc-addr')?.trim() || defaultRpcAddr).replace(
+          /\/+$/,
+          '',
+        ),
         this.getAttribute('api-key')?.trim() ?? '',
         session.doc.getKey(),
       ].join(' ');
