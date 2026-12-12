@@ -21,11 +21,10 @@ made since. Both are 0 for revisions created before yorkie v0.7.32.
       int64 above `Number.MAX_SAFE_INTEGER`, and the `0n` default
 - [x] `pnpm verify:fast`
 
-## Out of scope
+## Follow-up done
 
-- An integration assertion that a fresh revision has a non-zero anchor.
-  CI runs against `yorkieteam/yorkie:latest`, which returns 0 until the
-  server change is released.
+- An integration assertion that a fresh revision has a non-zero anchor,
+  added once yorkie/yorkie#2450 reached `yorkieteam/yorkie:latest`.
 - A client API that lists changes since a revision. It needs the
   `ListChanges` RPC, which the SDK does not call yet.
 - A CHANGELOG entry. The maintainer writes it from the release notes at
