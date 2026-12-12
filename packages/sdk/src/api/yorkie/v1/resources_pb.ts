@@ -2603,9 +2603,10 @@ export type RevisionSummary = Message<"yorkie.v1.RevisionSummary"> & {
 
   /**
    * server_seq and epoch locate the document state this revision was taken
-   * at. Pass them to ListChanges as previous_seq and expected_epoch to list
-   * the changes made since. Both are 0 for revisions created before v0.7.32;
-   * a server_seq of 0 means the revision has no anchor.
+   * at. Pass them to ListChanges as previous_seq and expected_epoch, with
+   * is_forward set, to list the changes made since. Both are 0 for revisions
+   * created before v0.7.32; a server_seq of 0 means the revision has no
+   * anchor.
    *
    * @generated from field: int64 server_seq = 6;
    */
