@@ -53,8 +53,8 @@ export interface RevisionSummary {
   createdAt: Date;
 
   /**
-   * `serverSeq` is the server sequence of the last change the document had
-   * when this revision was taken. Together with `epoch`, it anchors the
+   * `serverSeq` is the server sequence of the last change included in this
+   * revision's snapshot. Together with `epoch`, it anchors the
    * revision in the document's change history: changes after this revision
    * are those with a larger `serverSeq` within the same `epoch`.
    *
