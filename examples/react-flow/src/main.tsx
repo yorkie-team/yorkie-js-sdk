@@ -4,6 +4,7 @@ import { DocumentProvider, YorkieProvider } from '@yorkie-js/react';
 import '@xyflow/react/dist/style.css';
 import './index.css';
 import App from './App';
+import { createPeer } from './peer';
 
 const initialNodes = [
   {
@@ -48,13 +49,21 @@ const docKey =
   new URLSearchParams(window.location.search).get('key') ||
   `react-flow-${new Date().toISOString().substring(0, 10).replace(/-/g, '')}`;
 
+// Each tab is a new peer with its own name and color, made outside React so
+// StrictMode's double render does not make two.
+const initialPresence = createPeer();
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <YorkieProvider
       apiKey={import.meta.env.VITE_YORKIE_API_KEY}
       rpcAddr={import.meta.env.VITE_YORKIE_API_ADDR}
     >
-      <DocumentProvider docKey={docKey} initialRoot={initialGraph}>
+      <DocumentProvider
+        docKey={docKey}
+        initialRoot={initialGraph}
+        initialPresence={initialPresence}
+      >
         <App />
       </DocumentProvider>
     </YorkieProvider>
