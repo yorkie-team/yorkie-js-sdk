@@ -163,6 +163,9 @@ function CursorsCanvas() {
     myIDRef.current = myID;
     onlineRef.current = new Set(presences.map((p) => p.clientID));
     connectedRef.current = connection === 'connected';
+    // Absences seen before an outage say nothing about after it: start the
+    // grace afresh once we are back.
+    if (!connectedRef.current) absentSinceRef.current.clear();
   }, [me, myID, saved, presences, connection]);
 
   useEffect(() => {
