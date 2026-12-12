@@ -20,7 +20,7 @@ import {
   XYPosition,
 } from '@xyflow/react';
 import ExampleHeader, { type Status } from './ExampleHeader';
-import type { Peer } from './peer';
+import { toPeer, type Peer } from './peer';
 
 type Graph = {
   nodes: JSONArray<Node>;
@@ -86,8 +86,9 @@ function App() {
     const byID = new Map<string, Array<Peer>>();
     for (const { clientID, presence } of presences) {
       if (clientID === myID) continue;
-      for (const id of presence.selection ?? []) {
-        byID.set(id, [...(byID.get(id) ?? []), presence]);
+      const peer = toPeer(presence);
+      for (const id of peer.selection) {
+        byID.set(id, [...(byID.get(id) ?? []), peer]);
       }
     }
     return byID;
@@ -192,7 +193,7 @@ function App() {
         .map(({ clientID, presence }) => ({
           clientID,
           isMe: clientID === myID,
-          ...presence,
+          ...toPeer(presence),
         })),
     [presences, myID],
   );

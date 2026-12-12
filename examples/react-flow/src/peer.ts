@@ -25,3 +25,19 @@ const pick = <T>(items: Array<T>): T =>
 export function createPeer(): Peer {
   return { name: pick(names), color: pick(peerColors), selection: [] };
 }
+
+/**
+ * `toPeer` reads a peer's presence defensively. A tab still running an older
+ * build of this example shares `{}`, so missing fields fall back to a
+ * neutral guest instead of breaking the page.
+ */
+export function toPeer(presence: Partial<Peer> | undefined): Peer {
+  return {
+    name:
+      typeof presence?.name === 'string' && presence.name
+        ? presence.name
+        : 'Guest',
+    color: typeof presence?.color === 'string' ? presence.color : '#c2bdba',
+    selection: Array.isArray(presence?.selection) ? presence.selection : [],
+  };
+}
