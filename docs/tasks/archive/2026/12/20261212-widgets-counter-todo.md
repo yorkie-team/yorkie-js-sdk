@@ -2,7 +2,7 @@
 
 # Widgets: `<yorkie-counter>`
 
-Design: [widgets.md](../../design/widgets.md)
+Design: [widgets.md](../../../../design/widgets.md)
 
 ## Plan
 
@@ -27,7 +27,7 @@ Design: [widgets.md](../../design/widgets.md)
       about 4 KB gzip or less; update the sizes in the README and design doc
 - [x] Docs: design doc, README, PRODUCT.md, dev page
 - [x] Review: code, accessibility, visual check at 390 and 1280 widths, light and dark
-- [ ] PR
+- [x] PR (#1584)
 
 ## Decided
 
