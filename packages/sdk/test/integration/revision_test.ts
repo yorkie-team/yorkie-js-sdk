@@ -63,6 +63,40 @@ describe('Revision', function () {
     await client.deactivate();
   });
 
+  it('Records the server_seq and epoch a revision was taken at', async function ({
+    task,
+  }) {
+    type TestDoc = { k1?: string; k2?: string };
+    const docKey = toDocKey(`${task.name}-${new Date().getTime()}`);
+    const doc = new yorkie.Document<TestDoc>(docKey);
+
+    const client = new yorkie.Client({ rpcAddr: testRPCAddr });
+    await client.activate();
+    await client.attach(doc, { syncMode: SyncMode.Manual });
+
+    doc.update((r) => (r.k1 = 'v1'), 'add k1');
+    await client.sync();
+    const rev1 = await client.createRevision(doc, 'v1.0');
+
+    doc.update((r) => (r.k2 = 'v2'), 'add k2');
+    await client.sync();
+    const rev2 = await client.createRevision(doc, 'v2.0');
+
+    // The anchor is the server_seq of the state each revision snapshots, so a
+    // later revision sits further along the same epoch.
+    assert.isTrue(rev1.serverSeq > 0n);
+    assert.isTrue(rev2.serverSeq > rev1.serverSeq);
+    assert.equal(rev1.epoch, doc.getEpoch());
+    assert.equal(rev2.epoch, rev1.epoch);
+
+    const [listed] = await client.listRevisions(doc, { pageSize: 1 });
+    assert.equal(listed.serverSeq, rev2.serverSeq);
+    assert.equal(listed.epoch, rev2.epoch);
+
+    await client.detach(doc);
+    await client.deactivate();
+  });
+
   it('Should handle revision pagination', async function ({ task }) {
     type TestDoc = { count: number };
     const docKey = toDocKey(`${task.name}-${new Date().getTime()}`);

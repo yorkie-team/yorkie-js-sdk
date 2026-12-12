@@ -44,7 +44,11 @@ message ChangePack {
   Checkpoint checkpoint = 2;
   bytes snapshot = 3;
   repeated Change changes = 4;
-  TimeTicket min_synced_ticket = 5; // deprecated
+  // min_synced_ticket is superseded by version_vector and is written by no
+  // SDK and read by no server. It stays declared rather than `reserved`
+  // because the repository gates proto changes on buf's FILE category, whose
+  // FIELD_NO_DELETE fires on a removed number even when it is reserved.
+  TimeTicket min_synced_ticket = 5 [deprecated = true];
   bool is_removed = 6;
   VersionVector version_vector = 7;
   int64 epoch = 8;
@@ -66,6 +70,40 @@ message Change {
   string message = 2;
   repeated Operation operations = 3;
   PresenceChange presence_change = 4;
+}
+
+// ChangeDigest is the metadata of a stored change without its operations.
+message ChangeDigest {
+  int64 server_seq = 1;
+  uint32 client_seq = 2;
+  int64 lamport = 3;
+  bytes actor_id = 4;
+  // client_key is the key of the client the actor belongs to, or empty when
+  // it is unknown or the change is a system change. A client key identifies
+  // whoever activated a client with it, not an authenticated person.
+  string client_key = 5;
+  // system is true when the change is stamped with the initial actor: a
+  // server-side write, a revision restore, compaction, or a client that
+  // skipped SetActor.
+  bool system = 6;
+  // compacted_base is true for a system change at server_seq 1 of a
+  // compacted document, which is normally the change compaction writes.
+  bool compacted_base = 7;
+  string message = 8;
+  google.protobuf.Timestamp created_at = 9;
+  // operation_counts counts the change's operations by type. Keys are the
+  // Operation body names: set, add, move, remove, edit, style, increase,
+  // tree_edit, tree_style and array_set.
+  map<string, int32> operation_counts = 10;
+}
+
+// HistoryRange describes which part of a document's change history is
+// available. server_seq is only meaningful within an epoch.
+message HistoryRange {
+  int64 epoch = 1;
+  int64 last_seq = 2;
+  // compacted_at is unset when the document has never been compacted.
+  google.protobuf.Timestamp compacted_at = 3;
 }
 
 message ChangeID {
@@ -110,7 +148,10 @@ message Operation {
     TimeTicket parent_created_at = 1;
     TextNodePos from = 2;
     TextNodePos to = 3;
-    map<string, TimeTicket> created_at_map_by_actor = 4; // deprecated
+    // created_at_map_by_actor is superseded by the change's version vector and
+    // is written by no SDK. See ChangePack.min_synced_ticket for why it is
+    // deprecated rather than reserved.
+    map<string, TimeTicket> created_at_map_by_actor = 4 [deprecated = true];
     string content = 5;
     TimeTicket executed_at = 6;
     map<string, string> attributes = 7;
@@ -129,7 +170,8 @@ message Operation {
     TextNodePos to = 3;
     map<string, string> attributes = 4;
     TimeTicket executed_at = 5;
-    map<string, TimeTicket> created_at_map_by_actor = 6; // deprecated
+    // Deprecated for the same reason as Edit.created_at_map_by_actor.
+    map<string, TimeTicket> created_at_map_by_actor = 6 [deprecated = true];
     repeated string attributes_to_remove = 7;
   }
   message Increase {
@@ -142,7 +184,8 @@ message Operation {
     TimeTicket parent_created_at = 1;
     TreePos from = 2;
     TreePos to = 3;
-    map<string, TimeTicket> created_at_map_by_actor = 4; // deprecated
+    // Deprecated for the same reason as Edit.created_at_map_by_actor.
+    map<string, TimeTicket> created_at_map_by_actor = 4 [deprecated = true];
     repeated TreeNodes contents = 5;
     int32 split_level = 7;
     TimeTicket executed_at = 6;
@@ -162,7 +205,8 @@ message Operation {
     map<string, string> attributes = 4;
     TimeTicket executed_at = 5;
     repeated string attributes_to_remove = 6;
-    map<string, TimeTicket> created_at_map_by_actor = 7; // deprecated
+    // Deprecated for the same reason as Edit.created_at_map_by_actor.
+    map<string, TimeTicket> created_at_map_by_actor = 7 [deprecated = true];
   }
   message ArraySet {
     TimeTicket parent_created_at = 1;
@@ -186,10 +230,17 @@ message Operation {
   }
 }
 
+// JSONElementSimple is the value an operation carries: the element's identity
+// plus its encoded contents. Its moved_at and removed_at carry no lifecycle
+// state -- nothing ever wrote them, because an element reaching a replica
+// inside an operation has neither moved nor been removed yet. The snapshot
+// form, JSONElement, is where both are actually populated.
 message JSONElementSimple {
   TimeTicket created_at = 1;
-  TimeTicket moved_at = 2;
-  TimeTicket removed_at = 3;
+  // Never written. See the message comment; deprecated rather than reserved
+  // for the reason given on ChangePack.min_synced_ticket.
+  TimeTicket moved_at = 2 [deprecated = true];
+  TimeTicket removed_at = 3 [deprecated = true];
   ValueType type = 4;
   bytes value = 5;
 }
@@ -263,8 +314,16 @@ message RHTNode {
   JSONElement element = 2;
 }
 
+// RGANode is one position slot of an array, serialized as a flat repeated
+// field by its container rather than as a linked list. The recursive `next`
+// is a leftover of the linked-list form: nothing writes it, and because it
+// stays declared, a server unmarshalling element bytes is still obliged to be
+// ready to parse a chain as deep as the array is long.
 message RGANode {
-  RGANode next = 1;
+  // Never written; the container's flat `nodes` carries the order instead.
+  // Deprecated rather than reserved for the reason given on
+  // ChangePack.min_synced_ticket.
+  RGANode next = 1 [deprecated = true];
   JSONElement element = 2;
   TimeTicket position_created_at = 3;
   TimeTicket position_moved_at = 4;
@@ -379,6 +438,13 @@ message Project {
   bool remove_on_detach = 16;
   bool auto_revision_enabled = 27;
   string channel_session_ttl = 28;
+  // channel_batch_window is the project's batch window for channel events
+  // (a Go duration within [0s, 1s]); empty means the server default.
+  string channel_batch_window = 29;
+  // webhook_signing_key is the HMAC-SHA256 key of the X-Signature-256 header
+  // on event and auth webhook requests. Empty on a project created before it
+  // existed, whose webhooks are then signed with secret_key.
+  string webhook_signing_key = 30;
   repeated string allowed_origins = 14;
   google.protobuf.Timestamp created_at = 12;
   google.protobuf.Timestamp updated_at = 13;
@@ -424,6 +490,7 @@ message UpdatableProjectFields {
   google.protobuf.BoolValue remove_on_detach = 11;
   google.protobuf.BoolValue auto_revision_enabled = 22;
   google.protobuf.StringValue channel_session_ttl = 23;
+  google.protobuf.StringValue channel_batch_window = 24;
   AllowedOrigins allowed_origins = 9;
 }
 
@@ -637,4 +704,11 @@ message RevisionSummary {
   string description = 3;
   string snapshot = 4;
   google.protobuf.Timestamp created_at = 5;
+  // server_seq and epoch locate the document state this revision was taken
+  // at. Pass them to ListChanges as previous_seq and expected_epoch, with
+  // is_forward set, to list the changes made since. Both are 0 for revisions
+  // created before v0.7.32; a server_seq of 0 means the revision has no
+  // anchor.
+  int64 server_seq = 6;
+  int64 epoch = 7;
 }
