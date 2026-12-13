@@ -51,6 +51,8 @@ const mockDocument = {
   detach: vi.fn(),
 };
 
+const mockClientRetry = vi.fn();
+
 const mockDocumentStore = {
   subscribe: vi.fn(),
   getSnapshot: vi.fn(() => ({
@@ -61,6 +63,7 @@ const mockDocumentStore = {
     update: vi.fn(),
     loading: false,
     error: undefined,
+    retry: vi.fn(),
   })),
   setState: vi.fn(),
 };
@@ -70,6 +73,7 @@ vi.mock('../../src/YorkieProvider', () => ({
     client: mockClient,
     loading: false,
     error: undefined,
+    retry: mockClientRetry,
   })),
 }));
 
@@ -116,6 +120,7 @@ describe('useYorkieDoc', () => {
       expect(result.current).toHaveProperty('update');
       expect(result.current).toHaveProperty('loading');
       expect(result.current).toHaveProperty('error');
+      expect(result.current).toHaveProperty('retry');
     });
 
     it('should return document state from selector', () => {
@@ -179,6 +184,7 @@ describe('useYorkieDoc', () => {
         undefined,
         undefined,
         mockDocumentStore,
+        mockClientRetry,
       );
     });
 
