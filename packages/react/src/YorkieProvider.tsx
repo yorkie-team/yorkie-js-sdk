@@ -17,24 +17,35 @@
 import {
   createContext,
   PropsWithChildren,
+  useCallback,
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
-import { Client, ClientOptions } from '@yorkie-js/sdk';
+import { Client, ClientOptions, isRetryableError } from '@yorkie-js/sdk';
 import pkg from '../package.json';
+import { scheduleRetry } from './retry';
 
 type YorkieContextType = {
   client: Client | undefined;
   loading: boolean;
   error: Error | undefined;
+
+  /**
+   * `retry` activates the client again right away after `error` was set,
+   * whether or not the error is one the provider retries on its own. It does
+   * nothing while there is no error or an attempt is already running.
+   */
+  retry: () => void;
 };
 
 const YorkieContext = createContext<YorkieContextType>({
   client: undefined,
   loading: true,
   error: undefined,
+  retry: () => {},
 });
 
 /**
@@ -46,12 +57,24 @@ const YorkieContext = createContext<YorkieContextType>({
  * lazy-attaches the client on the first RefreshChannel heartbeat, so
  * skipping the explicit activate/deactivate round trips removes two
  * unused RPCs per page load.
+ *
+ * A failed activation sets `error`. When `isRetryableError` says calling
+ * again may succeed (a network blip, a token endpoint failing once, a server
+ * that is restarting), the hook activates the same client again with
+ * backoff, or as soon as the browser comes back online or the page becomes
+ * visible, for as long as it is mounted. Any other error stays until `retry`
+ * is called. `loading` is true only until the first attempt settles: while
+ * retrying, `loading` stays false and `error` stays set, so children keep
+ * showing the error instead of flickering, and a success clears `error`.
  */
 export function useYorkieClient(opts: ClientOptions, activate: boolean = true) {
   const [client, setClient] = useState<Client | undefined>(undefined);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<Error | undefined>(undefined);
   const [didMount, setDidMount] = useState(false);
+  // `retryRef` holds the current effect run's manual retry, so that `retry`
+  // keeps one identity across renders and never reaches a stale run.
+  const retryRef = useRef<() => void>(() => {});
 
   // NOTE(hackerwins): In StrictMode, the component will call twice
   // useEffect in development mode. To prevent creating a new client
@@ -63,39 +86,103 @@ export function useYorkieClient(opts: ClientOptions, activate: boolean = true) {
   useEffect(() => {
     setLoading(true);
     setError(undefined);
+    if (!didMount) {
+      return;
+    }
+
+    // Everything below belongs to this run of the effect. The cleanup must
+    // deactivate the client this run created, not the `client` state of the
+    // render it closed over, which is still `undefined` when the run starts.
+    let cancelled = false;
+    let newClient: Client | undefined;
+    let inFlight = false;
+    let failed = false;
+    let failures = 0;
+    let cancelRetry: (() => void) | undefined;
+
+    // Mirror the SDK's own default: a client with a `store` keeps its
+    // attachment across an unload so that a later launch can resume, so it
+    // is not deactivated on unmount either unless the app asks for it.
+    const deactivateOnUnmount =
+      activate && (opts.deactivateOnUnload ?? !opts.store);
 
     /**
-     * `activateClient` activates the Yorkie client.
+     * `attempt` creates the client if this run has none yet and activates it.
+     * A retry reuses the same client: `activate()` can be called again after
+     * it failed, and the client carries the key its store is scoped by.
      */
-    async function activateClient() {
-      if (!didMount) {
+    async function attempt() {
+      if (cancelled || inFlight) {
         return;
       }
+      inFlight = true;
+      cancelRetry?.();
+      cancelRetry = undefined;
 
       try {
-        const newClient = new Client(opts);
+        if (!newClient) {
+          newClient = new Client(opts);
+        }
         if (activate) {
           await newClient.activate();
         }
+        if (cancelled) {
+          // The effect was cleaned up while `activate()` was running, and the
+          // cleanup left the deactivation to the attempt that would land.
+          if (deactivateOnUnmount && newClient.isActive()) {
+            newClient.deactivate({ keepalive: true });
+          }
+          return;
+        }
+        failed = false;
+        failures = 0;
         setClient(newClient);
+        setError(undefined);
       } catch (e) {
+        if (cancelled) {
+          return;
+        }
+        failed = true;
+        failures++;
         setError(
           e instanceof Error ? e : new Error('Failed to activate client'),
         );
+        if (isRetryableError(e)) {
+          cancelRetry = scheduleRetry(failures, attempt);
+        }
       } finally {
-        setLoading(false);
+        inFlight = false;
+        if (!cancelled) {
+          setLoading(false);
+        }
       }
     }
-    activateClient();
+
+    retryRef.current = () => {
+      if (cancelled || inFlight || !failed) {
+        return;
+      }
+      failures = 0;
+      attempt();
+    };
+
+    attempt();
 
     return () => {
-      if (activate && client?.isActive() && opts.deactivateOnUnload !== false) {
-        client.deactivate({ keepalive: true });
+      cancelled = true;
+      cancelRetry?.();
+      retryRef.current = () => {};
+      // While an attempt is running, it deactivates the client once
+      // `activate()` lands; deactivating here as well would race with it.
+      if (!inFlight && deactivateOnUnmount && newClient?.isActive()) {
+        newClient.deactivate({ keepalive: true });
       }
     };
   }, [opts.apiKey, opts.rpcAddr, opts.key, didMount, activate]);
 
-  return { client, loading, error };
+  const retry = useCallback(() => retryRef.current(), []);
+
+  return { client, loading, error, retry };
 }
 
 /**
@@ -147,18 +234,22 @@ export const YorkieProvider: React.FC<
       ...(clientKey !== undefined ? { key: clientKey } : {}),
     };
   }, [opts.apiKey, opts.rpcAddr, clientKey]);
-  const { client, loading, error } = useYorkieClient(clientOpts, activate);
+  const { client, loading, error, retry } = useYorkieClient(
+    clientOpts,
+    activate,
+  );
 
   return (
-    <YorkieContext.Provider value={{ client, loading, error }}>
+    <YorkieContext.Provider value={{ client, loading, error, retry }}>
       {children}
     </YorkieContext.Provider>
   );
 };
 
 /**
- * `useYorkie` is a custom hook that returns the Yorkie client and its loading state.
- * @returns
+ * `useYorkie` is a custom hook that returns the Yorkie client, its loading
+ * and error state, and `retry`, which activates the client again right away
+ * after an error.
  */
 export const useYorkie = () => {
   const context = useContext(YorkieContext);
@@ -170,5 +261,6 @@ export const useYorkie = () => {
     client: context.client,
     loading: context.loading,
     error: context.error,
+    retry: context.retry,
   };
 };
