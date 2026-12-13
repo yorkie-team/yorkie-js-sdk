@@ -557,6 +557,31 @@ describe('YorkieProvider activation failures', () => {
     expect(mocks.clients[1].activate).not.toHaveBeenCalled();
   });
 
+  it('deactivates the old client when the new one fails to activate', async () => {
+    const { rerender } = render(
+      <YorkieProvider apiKey="k" rpcAddr="http://a.localhost">
+        <YorkieProbe />
+      </YorkieProvider>,
+    );
+    await flush();
+    const oldClient = mocks.clients[0];
+
+    // A non-retryable failure: if the rejection beats the `loading` render,
+    // only `error` changes, and the old client must still be deactivated.
+    mocks.activateSpy.mockRejectedValueOnce(
+      new YorkieError(Code.ErrPermissionDenied, 'signed out'),
+    );
+    rerender(
+      <YorkieProvider apiKey="k" rpcAddr="http://b.localhost">
+        <YorkieProbe />
+      </YorkieProvider>,
+    );
+    await flush();
+
+    expect(yorkieState?.error).toBeDefined();
+    expect(oldClient.deactivate).toHaveBeenCalledTimes(1);
+  });
+
   it('cancels a pending retry when rpcAddr changes', async () => {
     mocks.activateSpy.mockRejectedValueOnce(new Error('server down'));
     const { rerender } = render(

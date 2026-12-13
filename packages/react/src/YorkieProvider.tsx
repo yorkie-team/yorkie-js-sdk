@@ -112,9 +112,9 @@ function deactivateLater(client: Client) {
  * after the children's cleanups have queued their detaches, so their
  * unsynced changes are pushed first. When the client options change while
  * the children stay mounted, the old client is deactivated in the next
- * commit that changes `client` or `loading` (usually `loading` turning
- * true), after the cleanups of the children's effects that depend on them,
- * as those of `DocumentProvider` and `ChannelProvider` do. A client with a
+ * commit that changes `client`, `loading` or `error` (usually `loading`
+ * turning true), after the cleanups of the children's effects that depend on
+ * them, as those of `DocumentProvider` and `ChannelProvider` do. A client with a
  * `store` and no `deactivateOnUnload` is left activated, as the SDK leaves
  * it on unload by default.
  */
@@ -238,8 +238,9 @@ export function useYorkieClient(opts: ClientOptions, activate: boolean = true) {
   }, [opts.apiKey, opts.rpcAddr, opts.key, didMount, activate]);
 
   // An option change: the next run of the effect above set `loading` (and,
-  // once its client lands, `client`), and the children's effects that depend
-  // on them clean up from the retired client in the commit that shows the
+  // once its client lands, `client`; or `error`, when the new client fails
+  // before React renders the `loading` update, which batches both away), and
+  // the children's effects that depend on them clean up from the retired client in the commit that shows the
   // change. React runs every cleanup of a commit before any effect body, so
   // by the time this body runs their detaches are queued, and a plain
   // `deactivate()` is queued behind them. A timer would not be ordered: it
@@ -250,7 +251,7 @@ export function useYorkieClient(opts: ClientOptions, activate: boolean = true) {
     for (const c of retired) {
       deactivateNow(c);
     }
-  }, [client, loading]);
+  }, [client, loading, error]);
 
   // An unmount: declared after the client effect, so React runs this cleanup
   // after the one that retires the client. Unmounting runs the parent's
