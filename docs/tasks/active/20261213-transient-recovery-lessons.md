@@ -44,3 +44,22 @@ Kept on purpose:
 - A client with a `store` is not deactivated on unmount, matching the SDK's
   `deactivateOnUnload` default.
 - `webhook_test.ts` ran green (15/15) against a throwaway server on 18080.
+
+### Round 2 (one reviewer on the round 1 fixes)
+
+- On an option change with the document still mounted, the one-task
+  deactivate timer could fire before the commit that runs the child's
+  detach, dropping unpushed changes. A replaced client is now deactivated
+  from a provider effect keyed on `client` and `loading`; unmount keeps the
+  timer. The ordering test fails on the previous commit.
+- Pre-existing, left for the follow-up: with two providers on one key, the
+  one that failed with `ErrAlreadyAttached` detaches the other's document
+  on unmount, because the cleanup checks `client.has(key)`.
+
+### CI
+
+- `package-exports` failed: a react test imported `@yorkie-js/sdk/src/...`,
+  which widened tsc's `rootDir` (tsconfig includes `test`) and emptied the
+  rolled-up `.d.ts`. `verify:fast` does not run `verify:exports`; run it
+  (after building all published packages) when a test imports across
+  packages.
