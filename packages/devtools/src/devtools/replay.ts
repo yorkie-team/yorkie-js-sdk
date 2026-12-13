@@ -167,7 +167,8 @@ export function runReplay<T>(
  * NOTE(hackerwins): The replay mutates one document in place while it follows
  * the tail, but the tabs re-read it in effects keyed on its identity. Handing
  * them a fresh view of the same document after every step makes them re-read
- * it without rebuilding anything.
+ * it without rebuilding anything. The view is not the document: pass it only
+ * to calls that read it, never to an API keyed on the Document's identity.
  */
 export function createView<T extends object>(target: T): T {
   return new Proxy(target, {

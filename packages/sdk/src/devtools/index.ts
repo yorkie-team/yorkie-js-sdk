@@ -404,6 +404,22 @@ export function setupDevtools<T, P extends Indexable>(
     return registered[registered.length - 1] === registration;
   };
 
+  /**
+   * `restartRecording` throws the recording away and starts it again from the
+   * given baseline, telling the panel, which has no way to notice on its own.
+   * The array is the one `claimKey` handed to `docEventsForReplayByDocKey`, so
+   * it is emptied in place rather than replaced.
+   */
+  const restartRecording = (baseline?: DocEventsForReplay) => {
+    registration.events.length = 0;
+    if (baseline?.length) {
+      registration.events.push(baseline);
+    }
+    if (isOwner()) {
+      sendFullSync(doc.getKey());
+    }
+  };
+
   const unsub = doc.subscribe('all', (events) => {
     // NOTE(hackerwins): One transaction can carry both replayable events and
     // events that cannot be replayed, so the batch is split by hand.
@@ -436,14 +452,8 @@ export function setupDevtools<T, P extends Indexable>(
         // and online clients an attached document would otherwise lose with
         // the dropped `StatusChanged` and `Initialized` events. The callback
         // runs after this batch has been applied, so the baseline already
-        // contains it and the batch itself is not recorded. The array is the
-        // one `claimKey` handed to `docEventsForReplayByDocKey`, so it is
-        // emptied in place.
-        registration.events.length = 0;
-        registration.events.push(doc.toReplayBaselineBatch());
-        if (isOwner()) {
-          sendFullSync(doc.getKey());
-        }
+        // contains it and the batch itself is not recorded.
+        restartRecording(doc.toReplayBaselineBatch());
       } else {
         registration.events.push(eventsForReplay);
         if (isOwner() && getDevtoolsStatus(doc.getKey()) === 'synced') {
@@ -595,17 +605,7 @@ export function setupDevtools<T, P extends Indexable>(
   // re-runs, and a registration nobody releases leaves a window listener, a
   // subscription and a recording that grows with every event behind on each
   // remount. `teardownDevtools` is how the holder of the Document says so.
-  recordingResetByDoc.set(doc, (baseline?: DocEventsForReplay) => {
-    // The array is the one `claimKey` handed to `docEventsForReplayByDocKey`,
-    // so it is emptied in place rather than replaced.
-    registration.events.length = 0;
-    if (baseline?.length) {
-      registration.events.push(baseline);
-    }
-    if (isOwner()) {
-      sendFullSync(doc.getKey());
-    }
-  });
+  recordingResetByDoc.set(doc, restartRecording);
 
   teardownByDoc.set(doc, () => {
     teardownByDoc.delete(doc);

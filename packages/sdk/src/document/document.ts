@@ -2675,10 +2675,8 @@ export class Document<
    * (`applyDocEventsForReplay`). A recording restarts from
    * `toReplayBaselineBatch`, which wraps it with the actor and the online
    * clients the snapshot does not carry.
-   *
-   * @internal
    */
-  public toReplayBaseline(): Devtools.DocEventForReplay<P> {
+  private toReplayBaseline(): Devtools.DocEventForReplay<P> {
     return {
       type: DocEventType.Snapshot,
       source: OpSource.Remote,
