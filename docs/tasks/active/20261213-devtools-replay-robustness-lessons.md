@@ -44,3 +44,14 @@ branch diff (SDK recording, panel replay, guards and tooling).
   `scripts/README.md` row. Left as is: the semver parser handles an
   extension pre-release that a manifest cannot carry; it is a few lines and
   keeps the compare symmetric.
+- Round 3 (security, docs, design docs): blocked on two Important
+  findings — `docs/design/devtools.md` still described an unbounded
+  recording with no version check, and the panel kept every notification
+  partial while the SDK kept 500. Both fixed, with stale comments, the
+  reissue design doc, the devtools README, a 64-character limit on the
+  page-controlled version string, and the capture script's scenario check
+  and URL encoding. The loop stops here at its bound of three rounds; the
+  round-3 fixes went through `verify:fast` but no fourth review round.
+- `node <dir>` resolves `index.js`, not `index.mjs`. Moving the capture
+  entry into a directory broke the documented command until the docs named
+  the file.
