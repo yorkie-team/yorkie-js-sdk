@@ -20,6 +20,7 @@ import { create } from '@bufbuild/protobuf';
 import { ErrorInfoSchema } from '@buf/googleapis_googleapis.bufbuild_es/google/rpc/error_details_pb';
 import yorkie from '@yorkie-js/sdk/src/yorkie';
 import { Code } from '@yorkie-js/sdk/src/util/error';
+import { isRetryableError } from '@yorkie-js/sdk/src/client/retryable';
 import { ClientStatus, SyncMode } from '@yorkie-js/sdk/src/client/client';
 import { Attachment } from '@yorkie-js/sdk/src/client/attachment';
 import { Channel } from '@yorkie-js/sdk/src/channel/channel';
@@ -662,5 +663,28 @@ describe('Token refresh on activate', () => {
     expect(injector).toHaveBeenNthCalledWith(2, ExpiredToken);
     expect(activateClient).toHaveBeenCalledTimes(1);
     expect(client.isActive()).toBe(false);
+  });
+
+  it("marks the injector's rejection as retryable at both call sites", async () => {
+    // A token API that is itself a Connect service rejects with codes of its
+    // own, which would otherwise read as a final server refusal.
+    const upFront = new ConnectError('token api failed', ConnectCode.Internal);
+    const first = inactiveClient(vi.fn().mockRejectedValue(upFront), vi.fn());
+    await expect(first.activate()).rejects.toBe(upFront);
+    expect(isRetryableError(upFront)).toBe(true);
+
+    const onRefresh = new ConnectError(
+      'token api failed',
+      ConnectCode.Internal,
+    );
+    const second = inactiveClient(
+      vi
+        .fn<(reason?: string) => Promise<string>>()
+        .mockResolvedValueOnce('token-1')
+        .mockRejectedValue(onRefresh),
+      vi.fn().mockRejectedValue(unauthenticated()),
+    );
+    await expect(second.activate()).rejects.toBe(onRefresh);
+    expect(isRetryableError(onRefresh)).toBe(true);
   });
 });

@@ -75,6 +75,7 @@ import {
   BroadcastOptions,
 } from '@yorkie-js/sdk/src/channel/channel';
 import { Attachable } from './attachable';
+import { markInjectorError } from '@yorkie-js/sdk/src/client/retryable';
 import { DocStore, StoredChange } from '@yorkie-js/sdk/src/client/doc-store';
 import {
   PersistState,
@@ -1029,7 +1030,12 @@ export class Client {
     }
 
     if (this.authTokenInjector) {
-      const token = await this.authTokenInjector();
+      let token: string;
+      try {
+        token = await this.authTokenInjector();
+      } catch (err) {
+        throw markInjectorError(err);
+      }
       this.setAuthToken(token);
       this.authRefreshFailures = 0;
       this.authRefreshRetryAt = 0;
@@ -5112,6 +5118,7 @@ export class Client {
         this.authRefreshRetryAt = 0;
       }
     } catch (err) {
+      markInjectorError(err);
       logger.error(`[AT] c:"${this.getKey()}" token refresh failed:`, err);
       if (
         generation > this.authTokenGeneration &&

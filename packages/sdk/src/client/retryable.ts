@@ -19,6 +19,37 @@ import { errorCodeOf } from '@yorkie-js/sdk/src/api/converter';
 import { Code, YorkieError } from '@yorkie-js/sdk/src/util/error';
 
 /**
+ * `injectorErrors` holds what `authTokenInjector` rejected with, as the
+ * client recorded it where it awaits the injector. Its class or code says
+ * nothing about the SDK: an injector may reject with a `ConnectError` of its
+ * own token client, whose code would otherwise read as a server refusal.
+ */
+const injectorErrors = new WeakSet<object>();
+
+/**
+ * `markInjectorError` records `err` as a rejection of `authTokenInjector` and
+ * returns it, for the client to rethrow.
+ */
+export function markInjectorError(err: unknown): unknown {
+  if (typeof err === 'object' && err !== null) {
+    injectorErrors.add(err);
+  }
+  return err;
+}
+
+/**
+ * `unretryableCodes` are the server codes for a request refused on its
+ * content or on a project limit: the same request is refused again. They
+ * are checked before the transport code, because the server sends some of
+ * them as `ResourceExhausted`.
+ */
+const unretryableCodes: ReadonlyArray<string> = [
+  Code.ErrDocumentSizeExceedsLimit,
+  Code.ErrChangeTooLarge,
+  Code.ErrTooManyAttachments,
+];
+
+/**
  * `isRetryableError` tells whether a failed one-shot call, such as
  * `Client.activate` or `Client.attach`, may succeed if the app calls it again
  * later without changing anything. It has no side effects: unlike the
@@ -26,25 +57,36 @@ import { Code, YorkieError } from '@yorkie-js/sdk/src/util/error';
  * deactivates the client, so bindings (such as `@yorkie-js/react`) can use it
  * to decide whether to schedule a retry.
  *
+ * - A rejection of `authTokenInjector` (a token endpoint returning 5xx or
+ *   429, a network blip, a device that just woke up) is retryable whatever
+ *   its class, unless it is a `YorkieError` with a code other than
+ *   `ErrUnauthenticated`: that is how an injector says the failure is final,
+ *   such as a signed-out user.
  * - A `ConnectError` follows the client's own sync loop and Watch stream:
  *   transport failures (`Canceled`, `Unknown`, `ResourceExhausted`,
  *   `Unavailable`), `ErrUnauthenticated` (the token is refreshed on the next
- *   call) and `ErrTooManySubscribers` are retryable. Writes refused on their
- *   content, and every other server code, are not.
+ *   call) and `ErrTooManySubscribers` are retryable. Requests refused on
+ *   their content or on a project limit (`ErrDocumentSizeExceedsLimit`,
+ *   `ErrChangeTooLarge`, `ErrTooManyAttachments`), and every other server
+ *   code, are not.
  * - A `YorkieError` is raised by the SDK itself on a misuse or an invalid
  *   state, which calling again does not fix; only `ErrUnauthenticated` is
  *   retryable.
- * - Any other error comes from outside the SDK: `authTokenInjector`
- *   rejecting (a token endpoint returning 5xx or 429, a network blip, a
- *   device that just woke up) or the platform's `fetch`. It is retryable.
+ * - Any other error comes from outside the SDK, such as the platform's
+ *   `fetch`. It is retryable.
  */
 export function isRetryableError(err: unknown): boolean {
+  if (err instanceof YorkieError) {
+    return err.code === Code.ErrUnauthenticated;
+  }
+
+  if (typeof err === 'object' && err !== null && injectorErrors.has(err)) {
+    return true;
+  }
+
   if (err instanceof ConnectError) {
     const code = errorCodeOf(err);
-    if (
-      code === Code.ErrDocumentSizeExceedsLimit ||
-      code === Code.ErrChangeTooLarge
-    ) {
+    if (unretryableCodes.includes(code)) {
       return false;
     }
 
@@ -60,10 +102,6 @@ export function isRetryableError(err: unknown): boolean {
     return (
       code === Code.ErrUnauthenticated || code === Code.ErrTooManySubscribers
     );
-  }
-
-  if (err instanceof YorkieError) {
-    return err.code === Code.ErrUnauthenticated;
   }
 
   return true;

@@ -19,6 +19,7 @@ import { ConnectError, Code as ConnectCode } from '@connectrpc/connect';
 import { create } from '@bufbuild/protobuf';
 import { ErrorInfoSchema } from '@buf/googleapis_googleapis.bufbuild_es/google/rpc/error_details_pb';
 import { isRetryableError } from '@yorkie-js/sdk/src/yorkie';
+import { markInjectorError } from '@yorkie-js/sdk/src/client/retryable';
 import { Code, YorkieError } from '@yorkie-js/sdk/src/util/error';
 
 /**
@@ -79,7 +80,7 @@ describe('isRetryableError', () => {
     ).toBe(false);
     expect(
       isRetryableError(
-        yorkieError(Code.ErrTooManyAttachments, ConnectCode.FailedPrecondition),
+        yorkieError(Code.ErrTooManyAttachments, ConnectCode.ResourceExhausted),
       ),
     ).toBe(false);
     expect(
@@ -89,6 +90,40 @@ describe('isRetryableError', () => {
     ).toBe(false);
     expect(
       isRetryableError(new ConnectError('bad', ConnectCode.InvalidArgument)),
+    ).toBe(false);
+  });
+
+  it('does not retry an attachment limit sent as ResourceExhausted', () => {
+    // The server sends ErrTooManyAttachments as ResourceExhausted, a
+    // transport code that is otherwise retried.
+    expect(
+      isRetryableError(
+        yorkieError(Code.ErrTooManyAttachments, ConnectCode.ResourceExhausted),
+      ),
+    ).toBe(false);
+    expect(
+      isRetryableError(new ConnectError('busy', ConnectCode.ResourceExhausted)),
+    ).toBe(true);
+  });
+
+  it("retries an injector's rejection whatever its class", () => {
+    // A token API that is itself a Connect service rejects with its own
+    // codes; they say nothing about the Yorkie server.
+    const internal = markInjectorError(
+      new ConnectError('token api failed', ConnectCode.Internal),
+    );
+    expect(isRetryableError(internal)).toBe(true);
+    expect(
+      isRetryableError(new ConnectError('server failed', ConnectCode.Internal)),
+    ).toBe(false);
+
+    // A YorkieError is how an injector says the failure is final.
+    expect(
+      isRetryableError(
+        markInjectorError(
+          new YorkieError(Code.ErrPermissionDenied, 'signed out'),
+        ),
+      ),
     ).toBe(false);
   });
 
