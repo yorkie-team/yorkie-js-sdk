@@ -27,13 +27,13 @@
  *
  * Run the commands from the repo root; relative paths resolve from there.
  *
- *   node scripts/capture-before-after.mjs shoot --root ../main \
+ *   node scripts/capture-before-after shoot --root ../main \
  *     --scenario full --out .captures/before/full.png
- *   node scripts/capture-before-after.mjs shoot \
+ *   node scripts/capture-before-after shoot \
  *     --scenario full --out .captures/after/full.png
- *   node scripts/capture-before-after.mjs compose \
+ *   node scripts/capture-before-after compose \
  *     --out .captures/pr --pair "Full|.captures/before/full.png|.captures/after/full.png"
- *   node scripts/capture-before-after.mjs publish --pr 1600 --dir .captures/pr \
+ *   node scripts/capture-before-after publish --pr 1600 --dir .captures/pr \
  *     [--remote upstream] [--dry-run]
  *
  * `publish` pushes to `--remote` (default `origin`), and the Markdown links
@@ -44,7 +44,7 @@
  *
  * The panel has no URL: it needs the extension APIs. `shoot` esbuild-bundles
  * `packages/devtools/src/devtools/panel/index.tsx` of `--root` (default: this
- * checkout), a fake `chrome` (`capture-before-after/mock-chrome.ts`, whose
+ * checkout), a fake `chrome` (`mock-chrome.ts` next to this file, whose
  * port relays `window.postMessage` like `src/content.ts`) and the scenario
  * page, serves them on an ephemeral localhost port and opens the page. The
  * scenario imports `@yorkie-js/sdk` from `--root` too, so before and after
@@ -80,6 +80,7 @@ import { URL, fileURLToPath, pathToFileURL } from 'node:url';
 
 const repoRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
+  '..',
   '..',
 );
 const toolDir = path.join(repoRoot, 'scripts', 'capture-before-after');
@@ -293,9 +294,14 @@ async function shoot(args) {
     fs.readFileSync(path.join(root, 'packages/devtools/package.json'), 'utf8'),
   );
   const files = await bundle(root, scenarioFile);
-  const css = fs
-    .readdirSync(path.join(root, panelDir))
-    .filter((f) => f.endsWith('.css'));
+  // NOTE(hackerwins): The stylesheets load in the order the real panel page
+  // links them, read from `--root`'s own `index.html`, so a rule that depends
+  // on the cascade renders here as it does in the extension.
+  const css = [
+    ...fs
+      .readFileSync(path.join(root, panelDir, 'index.html'), 'utf8')
+      .matchAll(/<link[^>]*href="\.\/([^"]+\.css)"/g),
+  ].map((m) => m[1]);
   for (const f of css) {
     files[f] = fs.readFileSync(path.join(root, panelDir, f));
   }
@@ -488,7 +494,7 @@ const [command, ...rest] = process.argv.slice(2);
 const commands = { shoot, compose, publish };
 if (!Object.hasOwn(commands, command ?? '')) {
   console.error(
-    'usage: capture-before-after.mjs <shoot|compose|publish> [--options]',
+    'usage: node scripts/capture-before-after <shoot|compose|publish> [--options]',
   );
   process.exit(2);
 }

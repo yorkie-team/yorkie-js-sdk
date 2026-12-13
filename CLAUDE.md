@@ -48,7 +48,7 @@ pnpm sdk test      # plus the integration suites, with the server above running
 
 A PR that changes what the devtools panel shows puts a Before → After pair per
 affected view in its body. Logic-only changes skip this. The script is
-`scripts/capture-before-after.mjs`; its header lists every option.
+`scripts/capture-before-after/index.mjs`; its header lists every option.
 
 - The panel needs extension APIs, so `shoot` bundles it with a mocked `chrome`
   and a scripted document from `scripts/capture-before-after/scenarios/`
@@ -69,11 +69,11 @@ affected view in its body. Logic-only changes skip this. The script is
 
 ```sh
 git worktree add ../js-sdk-main origin/main && (cd ../js-sdk-main && pnpm i)
-node scripts/capture-before-after.mjs shoot --root ../js-sdk-main --scenario full --out .captures/before/full.png
-node scripts/capture-before-after.mjs shoot --scenario full --out .captures/after/full.png
-node scripts/capture-before-after.mjs compose --out .captures/pr \
+node scripts/capture-before-after shoot --root ../js-sdk-main --scenario full --out .captures/before/full.png
+node scripts/capture-before-after shoot --scenario full --out .captures/after/full.png
+node scripts/capture-before-after compose --out .captures/pr \
   --pair "Full|.captures/before/full.png|.captures/after/full.png"
-node scripts/capture-before-after.mjs publish --pr <n> --dir .captures/pr   # prints the Markdown
+node scripts/capture-before-after publish --pr <n> --dir .captures/pr   # prints the Markdown
 ```
 
 ## Project Docs

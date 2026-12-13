@@ -17,7 +17,7 @@
 // A stand-in for the Chrome extension APIs the devtools panel touches, so the
 // panel runs as a plain page. The port plays `src/content.ts`: it relays what
 // the SDK posts on this window to the panel, and what the panel sends back to
-// the SDK. `capture-before-after.mjs` sets `window.__capture` before this runs.
+// the SDK. `index.mjs` sets `window.__capture` before this runs.
 
 type Listener = (...args: Array<any>) => void;
 

@@ -17,4 +17,4 @@ Fixes #
 - [ ] Added relevant tests or not required
 - [ ] Addressed and resolved all CodeRabbit review comments
 - [ ] Didn't break anything
-- [ ] Devtools UI changes: Before → After screenshots in this PR (`scripts/capture-before-after.mjs`), or not a UI change
+- [ ] Devtools UI changes: Before → After screenshots in this PR (`scripts/capture-before-after/`), or not a UI change
