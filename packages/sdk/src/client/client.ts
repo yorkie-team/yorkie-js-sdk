@@ -75,6 +75,7 @@ import {
   BroadcastOptions,
 } from '@yorkie-js/sdk/src/channel/channel';
 import { Attachable } from './attachable';
+import { markInjectorError } from '@yorkie-js/sdk/src/client/retryable';
 import { DocStore, StoredChange } from '@yorkie-js/sdk/src/client/doc-store';
 import {
   PersistState,
@@ -1017,6 +1018,11 @@ export class Client {
    * `activate` activates this client. That is, it registers itself to the server
    * and receives a unique ID from the server. The given ID is used to
    * distinguish different clients.
+   *
+   * If `ActivateClient` is refused with `ErrUnauthenticated`, it asks
+   * `authTokenInjector` for a new token and sends it once more (see
+   * {@link retryAfterTokenRefresh}). A second 401, or a rejection from the
+   * injector, is thrown.
    */
   public async activate(): Promise<void> {
     if (this.isActive()) {
@@ -1024,7 +1030,12 @@ export class Client {
     }
 
     if (this.authTokenInjector) {
-      const token = await this.authTokenInjector();
+      let token: string;
+      try {
+        token = await this.authTokenInjector();
+      } catch (err) {
+        throw markInjectorError(err);
+      }
       this.setAuthToken(token);
       this.authRefreshFailures = 0;
       this.authRefreshRetryAt = 0;
@@ -1033,12 +1044,19 @@ export class Client {
 
     return this.enqueueTask(async () => {
       try {
-        const res = await this.rpcClient.activateClient(
-          {
-            clientKey: this.key,
-            metadata: this.metadata,
-          },
-          { headers: { 'x-shard-key': `${this.apiKey}/${this.key}` } },
+        const res = await this.retryAfterTokenRefresh(
+          () =>
+            this.rpcClient.activateClient(
+              {
+                clientKey: this.key,
+                metadata: this.metadata,
+              },
+              { headers: { 'x-shard-key': `${this.apiKey}/${this.key}` } },
+            ),
+          // There is no session to lose yet: nothing of it is set until
+          // `ActivateClient` answers, and `deactivate` returns early while
+          // the client is still deactivated.
+          () => {},
         );
 
         this.id = res.clientId;
@@ -1063,7 +1081,9 @@ export class Client {
         }
       } catch (err) {
         logger.error(`[AC] c:"${this.getKey()}" err :`, err);
-        await this.handleConnectError(err);
+        if (!isTokenRetryHandled(err)) {
+          await this.handleConnectError(err);
+        }
         throw err;
       }
     });
@@ -4416,13 +4436,18 @@ export class Client {
    * none. The loops recover from that on their own, but an attach is a single
    * call, and rethrowing the 401 after the refresh left the app to retry an
    * attach it already holds a good token for. Apps did not: a document stayed
-   * unopened until a reload.
+   * unopened until a reload. `activate` asks for a token right before it
+   * sends, but the injector can still hand over one the server refuses, such
+   * as a cached token that has just expired, and a client that failed to
+   * activate stayed inactive the same way.
    *
-   * Resending an attach is safe. The server consults the auth webhook before
-   * it touches the document, except when it rebinds a schema: that check runs
-   * after the document row and the client's attaching mark are written. A
-   * resend reuses both (`clients.AttachDocument` skips `TryAttaching` for a
-   * document already attaching), as an app-driven retry always did.
+   * Resending is safe. For `ActivateClient`, the server consults the auth
+   * webhook before it registers the client, so a refused activation wrote
+   * nothing. For an attach, it does so before it touches the document, except
+   * when it rebinds a schema: that check runs after the document row and the
+   * client's attaching mark are written. A resend reuses both
+   * (`clients.AttachDocument` skips `TryAttaching` for a document already
+   * attaching), as an app-driven retry always did.
    *
    * `assertSession` runs before the refresh and again before the resend, so
    * a session that went away asks for no token and sends nothing; its throw
@@ -5093,6 +5118,7 @@ export class Client {
         this.authRefreshRetryAt = 0;
       }
     } catch (err) {
+      markInjectorError(err);
       logger.error(`[AT] c:"${this.getKey()}" token refresh failed:`, err);
       if (
         generation > this.authTokenGeneration &&

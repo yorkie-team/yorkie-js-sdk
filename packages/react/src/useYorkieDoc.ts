@@ -31,6 +31,11 @@ import { useSelector } from './useSelector';
 /**
  * `useYorkieDoc` is a custom hook that initializes a Yorkie Client and a
  * document in a single hook.
+ *
+ * A transient failure to activate the client or attach the document is
+ * retried with a growing backoff while `error` stays set; any other failure
+ * stays until `retry` is called. `retry` retries the client when the client
+ * failed, and the attach otherwise.
  */
 export function useYorkieDoc<R, P extends Indexable = Indexable>(
   apiKey: string,
@@ -68,6 +73,7 @@ export function useYorkieDoc<R, P extends Indexable = Indexable>(
   update: (callback: (root: R, presence: Presence<P>) => void) => void;
   loading: boolean;
   error: Error | undefined;
+  retry: () => void;
 } {
   const documentStoreRef = useRef<
     ReturnType<typeof createDocumentStore<R, P>> | undefined
@@ -82,6 +88,8 @@ export function useYorkieDoc<R, P extends Indexable = Indexable>(
       update: () => {},
       loading: true,
       error: undefined,
+      // Replaced by `useYorkieDocument` once it mounts.
+      retry: () => {},
     });
   }
 
@@ -102,6 +110,7 @@ export function useYorkieDoc<R, P extends Indexable = Indexable>(
     client,
     loading: clientLoading,
     error: clientError,
+    retry: clientRetry,
   } = useYorkieClient(clientOpts);
 
   useYorkieDocument<R, P>(
@@ -117,6 +126,7 @@ export function useYorkieDoc<R, P extends Indexable = Indexable>(
     opts?.disableGC,
     opts?.disablePresence,
     documentStore,
+    clientRetry,
   );
 
   const documentState = useSelector(documentStore);
@@ -128,5 +138,6 @@ export function useYorkieDoc<R, P extends Indexable = Indexable>(
     update: documentState.update,
     loading: documentState.loading,
     error: documentState.error,
+    retry: documentState.retry,
   };
 }

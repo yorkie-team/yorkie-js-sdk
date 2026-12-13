@@ -149,6 +149,9 @@ vi.mock('../../src/YorkieProvider', () => ({
 
 vi.mock('@yorkie-js/sdk', () => ({
   teardownDevtools: vi.fn(),
+  // No attach failure here is retried, so a rejected attach leaves the
+  // error in place without scheduling another attempt.
+  isRetryableError: () => false,
   Document: vi.fn(
     class {
       constructor() {
