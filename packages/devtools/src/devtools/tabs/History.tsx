@@ -21,6 +21,7 @@ import { JSONView } from '../components/JsonView';
 import { replaceBigInts } from '../stringify';
 import { CursorIcon, DocumentIcon } from '../icons';
 import { DocEventScope, useDocEventsForReplay } from '../contexts/YorkieSource';
+import type { ReplayFailure } from '../replay';
 
 // eslint-disable-next-line @typescript-eslint/naming-convention
 const SLIDER_MARK_WIDTH = 24;
@@ -42,24 +43,38 @@ const getEventInfo = (event: Devtools.DocEventsForReplay) => {
       docEvent.type === DocEventType.LocalChange ||
       docEvent.type === DocEventType.RemoteChange
     ) {
-      const change = Change.fromStruct(docEvent.rawChange);
-      info.push({
-        type: docEvent.type,
-        value: docEvent.value,
-        changeInfo: {
-          operations: change.getOperations().map((op) => {
-            // TODO(chacha912): Enhance to show the operation structure.
-            return {
-              desc: op.toTestString(),
-              executedAt: op.getExecutedAt().toTestString(),
-            };
-          }),
-          presenceChange: change.getPresenceChange(),
-          actor: change.getID().getActorID(),
-          changeID: change.getID().toTestString(),
-          message: change.getMessage(),
-        },
-      });
+      // NOTE(hackerwins): This runs while rendering, so a struct the SDK
+      // cannot read would throw to the error boundary and take the whole
+      // panel with it, and "Try again" would fail the same way. Show what
+      // went wrong in place of this event's change instead.
+      try {
+        const change = Change.fromStruct(docEvent.rawChange);
+        info.push({
+          type: docEvent.type,
+          value: docEvent.value,
+          changeInfo: {
+            operations: change.getOperations().map((op) => {
+              // TODO(chacha912): Enhance to show the operation structure.
+              return {
+                desc: op.toTestString(),
+                executedAt: op.getExecutedAt().toTestString(),
+              };
+            }),
+            presenceChange: change.getPresenceChange(),
+            actor: change.getID().getActorID(),
+            changeID: change.getID().toTestString(),
+            message: change.getMessage(),
+          },
+        });
+      } catch (error) {
+        info.push({
+          type: docEvent.type,
+          value: docEvent.value,
+          error: `Cannot read this change: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        });
+      }
       continue;
     }
     info.push({
@@ -77,13 +92,16 @@ const getEventInfo = (event: Devtools.DocEventsForReplay) => {
  * @param props.selectedEvent - The currently selected event.
  * @param props.selectedEventIndexInfo - The index and last status of the selected event.
  * @param props.setSelectedEventIndexInfo - Setter function to update the selected event index.
+ * @param props.replayFailure - The event the replay could not apply, if any.
  */
 export function History({
   style,
   selectedEvent,
   selectedEventIndexInfo,
   setSelectedEventIndexInfo,
+  replayFailure,
 }) {
+  const failure = replayFailure as ReplayFailure | undefined;
   const [openHistory, setOpenHistory] = useState(false);
   const [sliderMarks, setSliderMarks] = useState({});
   const scrollRef = useRef(null);
@@ -162,11 +180,24 @@ export function History({
               {openHistory ? '▾' : '▸'}
             </button>
           </span>
+          {failure && (
+            <span
+              className="history-replay-failure"
+              role="status"
+              title={failure.message}
+            >
+              Replay stopped at event {failure.index + 1} of {events.length} —
+              showing the state before it
+            </span>
+          )}
           {openHistory && (
             <span>
               <span className="devtools-history-buttons">
                 <span className="history-index">
-                  {selectedEventIndexInfo.index + 1} / {events.length}
+                  {events.length === 0 || selectedEventIndexInfo.index === null
+                    ? 0
+                    : selectedEventIndexInfo.index + 1}{' '}
+                  / {events.length}
                 </span>
                 <button
                   onClick={() => {

@@ -15,7 +15,7 @@
  */
 
 import { createRoot } from 'react-dom/client';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import yorkie from '@yorkie-js/sdk';
 import { useResizable } from 'react-resizable-layout';
 import { SelectedNodeProvider } from '../contexts/SelectedNode';
@@ -32,6 +32,15 @@ import { History } from '../tabs/History';
 import { Notifications } from '../tabs/Notifications';
 import { Separator } from '../components/ResizableSeparator';
 import { ErrorBoundary } from '../components/ErrorBoundary';
+import {
+  createView,
+  planReplay,
+  replayLength,
+  runReplay,
+  visibleIndex,
+  type ReplayFailure,
+  type ReplayProgress,
+} from '../replay';
 
 const Panel = () => {
   const currentDocKey = useCurrentDocKey();
@@ -47,6 +56,14 @@ const Panel = () => {
     isLast: true,
   });
   const [selectedEvent, setSelectedEvent] = useState([]);
+  // NOTE(hackerwins): The replayed document and how far it got are kept across
+  // renders so that following the tail applies only the appended events. A
+  // ref, not state: advancing it must not render the panel again.
+  const replayRef = useRef<{
+    doc: InstanceType<typeof yorkie.Document>;
+    progress: ReplayProgress;
+  }>(undefined);
+  const [replayFailure, setReplayFailure] = useState<ReplayFailure>();
   const {
     isDragging: isHistoryDragging,
     position: historyH,
@@ -77,6 +94,8 @@ const Panel = () => {
       // is null, so the detail pane would keep showing the event of the
       // previously selected document. Clear it here.
       setSelectedEvent([]);
+      replayRef.current = undefined;
+      setReplayFailure(undefined);
       return;
     }
 
@@ -99,46 +118,67 @@ const Panel = () => {
   useEffect(() => {
     if (selectedEventIndexInfo.index === null) return;
 
-    const doc = new yorkie.Document(currentDocKey);
+    // NOTE(hackerwins): While the user follows the tail, every appended event
+    // moves the selection, and rebuilding from an empty document each time
+    // made one change cost as much as the whole history. `planReplay` keeps
+    // the replayed document and applies only what lies past it, and rebuilds
+    // when it cannot: the list was replaced (`syncGeneration`), the document
+    // or the presence filter changed, or the target lies before what was
+    // applied. `replayLength` maps the listed index to original events, since
+    // hidden presence events are applied too.
+    const key = {
+      docKey: currentDocKey,
+      syncGeneration,
+      hidePresenceEvents,
+    };
+    const target = replayLength(originalEvents, selectedEventIndexInfo.index);
+    const prev = replayRef.current;
+    const step = planReplay(prev?.progress, key, target);
+    const doc = step.rebuild ? new yorkie.Document(currentDocKey) : prev.doc;
 
-    let eventIndex = 0;
-    let filteredEventIndex = 0;
-
-    // NOTE(hackerwins): A re-announced document answers `devtools::subscribe`
-    // with a fresh, shorter log while the slider still points at an old
-    // position. Walking past the end would throw and take the whole panel down
-    // to the error boundary.
-    while (
-      filteredEventIndex <= selectedEventIndexInfo.index &&
-      eventIndex < originalEvents.length
-    ) {
-      if (!originalEvents[eventIndex].isFiltered) {
-        filteredEventIndex++;
-      }
-
-      // NOTE(hackerwins): The replay assumes the log is a complete history
-      // from the document's start, and a log that is not one makes it throw:
-      // an operation whose target this replay never created, a position no
-      // node of its root resolves. The SDK avoids that by seeding a dropped
-      // recording with a snapshot of the document it restarts from
-      // (`resetDevtoolsRecording`), but the panel cannot verify that a log it
-      // was handed is complete, and the alternative to stopping here is the
-      // error boundary replacing the whole panel. Show the state reached so
-      // far instead, and report the event that could not be applied.
-      try {
-        doc.applyDocEventsForReplay(originalEvents[eventIndex].event);
-      } catch (error) {
-        console.error(
-          `[YD] Failed to replay event ${eventIndex} of ${currentDocKey}. ` +
-            `Showing the document as of the previous event.`,
-          error,
-        );
-        break;
-      }
-      eventIndex++;
+    // NOTE(hackerwins): The replay assumes the log is a complete history
+    // from the document's start, and a log that is not one makes it throw:
+    // an operation whose target this replay never created, a position no
+    // node of its root resolves. The SDK avoids that by seeding a dropped
+    // recording with a snapshot of the document it restarts from
+    // (`resetDevtoolsRecording`), but the panel cannot verify that a log it
+    // was handed is complete, and the alternative to stopping here is the
+    // error boundary replacing the whole panel. Show the state reached so
+    // far instead, and report the event that could not be applied, both in
+    // the console and in the History toolbar. `runReplay` also stops at the
+    // end of a re-announced list shorter than the held position.
+    const result = runReplay(originalEvents, step.from, step.to, (entry) => {
+      doc.applyDocEventsForReplay(entry.event);
+    });
+    let failedAt = step.rebuild ? undefined : prev.progress.failedAt;
+    if ('error' in result) {
+      console.error(
+        `[YD] Failed to replay event ${result.applied} of ${currentDocKey}. ` +
+          `Showing the document as of the previous event.`,
+        result.error,
+      );
+      failedAt = result.applied;
+      setReplayFailure({
+        index: visibleIndex(originalEvents, result.applied),
+        message:
+          result.error instanceof Error
+            ? result.error.message
+            : String(result.error),
+      });
+    } else if (failedAt === undefined) {
+      setReplayFailure(undefined);
     }
+    replayRef.current = {
+      doc,
+      progress: { key, applied: result.applied, failedAt },
+    };
 
-    setDoc(doc);
+    // NOTE(hackerwins): The document is mutated in place while following the
+    // tail, and the Document and Presence tabs re-read it in effects keyed on
+    // its identity, so each step hands them a fresh view of it.
+    if (step.rebuild || step.to > step.from) {
+      setDoc(createView(doc));
+    }
     setSelectedEvent(events[selectedEventIndexInfo.index]?.event || []);
     // NOTE(hackerwins): `syncGeneration` belongs in the dependencies. When a
     // re-announced document answers with a new list and the held index stays
@@ -177,6 +217,7 @@ const Panel = () => {
         selectedEvent={selectedEvent}
         selectedEventIndexInfo={selectedEventIndexInfo}
         setSelectedEventIndexInfo={setSelectedEventIndexInfo}
+        replayFailure={replayFailure}
       />
 
       <Separator
