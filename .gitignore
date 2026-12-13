@@ -157,3 +157,6 @@ packages/prosemirror/lib/
 # Claude Code hook wiring, written per clone by scripts/hooks/install.mjs.
 # Never tracked: Claude Code runs what it names straight out of a checkout.
 .claude/settings.local.json
+
+# Before → After screenshots (scripts/capture-before-after.mjs)
+/.captures
