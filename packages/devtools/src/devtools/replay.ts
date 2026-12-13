@@ -93,6 +93,12 @@ export function visibleIndex(
 
 /**
  * `sameKey` returns whether two keys name the same replay source.
+ *
+ * NOTE(hackerwins): `hidePresenceEvents` only changes which events the slider
+ * lists, not which ones the replay applies, so a filter toggle could keep the
+ * replayed document. It is part of the key on purpose: the listed index means
+ * a different original position after a toggle, and rebuilding once per
+ * toggle is cheaper to reason about than mapping the held position across.
  */
 function sameKey(a: ReplayKey, b: ReplayKey): boolean {
   return (
@@ -123,13 +129,10 @@ export function planReplay(
 
   if (prev.failedAt !== undefined) {
     // NOTE(hackerwins): Replaying is deterministic, so the event that threw
-    // throws again: a target past it leaves the document where it stopped.
-    // A target at it asks for the state before it, which the document no
-    // longer is once the failed event has been partly applied.
-    if (target > prev.failedAt) {
-      return { rebuild: false, from: prev.applied, to: prev.applied };
-    }
-    return { rebuild: true, from: 0, to: target };
+    // throws again. `advanceReplay` leaves a failed document at exactly the
+    // events before it (`applied === failedAt`), so a target at or past it
+    // has nothing left to apply.
+    return { rebuild: false, from: prev.applied, to: prev.applied };
   }
 
   return { rebuild: false, from: prev.applied, to: target };
@@ -173,4 +176,97 @@ export function createView<T extends object>(target: T): T {
       return typeof value === 'function' ? value.bind(obj) : value;
     },
   });
+}
+
+/**
+ * `ReplayState` is what the panel keeps between replays: the replayed
+ * document, how far it got, and the failure that stopped it, if one did.
+ * `failure` is kept while `progress.failedAt` is set, shown or not.
+ */
+export type ReplayState<D> = {
+  doc: D;
+  progress: ReplayProgress;
+  failure?: ReplayFailure;
+};
+
+/**
+ * `ReplayOutcome` is the result of `advanceReplay`. `failure` is the failure
+ * to show for the selected event, absent when there is none to show.
+ * `docChanged` tells whether `state.doc` is a new document or was mutated.
+ * `thrown` is set only when this call ran into the failure.
+ */
+export type ReplayOutcome<D> = {
+  state: ReplayState<D>;
+  failure?: ReplayFailure;
+  docChanged: boolean;
+  thrown?: { index: number; error: unknown };
+};
+
+/**
+ * `advanceReplay` takes the replayed document from `prev` to the listed event
+ * at `listedIndex` of `entries`, building a new one with `makeDoc` when it
+ * cannot continue the old one.
+ *
+ * When an event throws, the document may already be partly changed by it:
+ * `apply` hands one recorded batch to the document, which applies its events
+ * one by one. The replay is then rebuilt once up to the event before it, so
+ * the shown state is really the state before the failed event. Failures are
+ * rare, so the second replay costs little in practice.
+ */
+export function advanceReplay<D, E extends ReplayEntry>(
+  prev: ReplayState<D> | undefined,
+  key: ReplayKey,
+  entries: ReadonlyArray<E>,
+  listedIndex: number,
+  makeDoc: () => D,
+  apply: (doc: D, entry: E, index: number) => void,
+): ReplayOutcome<D> {
+  const target = replayLength(entries, listedIndex);
+  const step = planReplay(prev?.progress, key, target);
+  let doc = step.rebuild ? makeDoc() : prev!.doc;
+  const run = (from: number, to: number) =>
+    runReplay(entries, from, to, (entry, i) => apply(doc, entry, i));
+
+  let result = run(step.from, step.to);
+  if ('error' in result) {
+    const thrown = { index: result.applied, error: result.error };
+    // NOTE(hackerwins): A deterministic replay does not throw before the
+    // event that threw last time, but if it does, the earlier event is the
+    // one that stops it, so loop until a rebuild runs clean.
+    let failedAt = result.applied;
+    let error = result.error;
+    for (;;) {
+      doc = makeDoc();
+      result = run(0, failedAt);
+      if (!('error' in result)) break;
+      failedAt = result.applied;
+      error = result.error;
+    }
+    const failure: ReplayFailure = {
+      index: visibleIndex(entries, failedAt),
+      message: error instanceof Error ? error.message : String(error),
+    };
+    return {
+      state: { doc, progress: { key, applied: failedAt, failedAt }, failure },
+      failure,
+      docChanged: true,
+      thrown,
+    };
+  }
+
+  const failedAt = step.rebuild ? undefined : prev!.progress.failedAt;
+  const failure = failedAt === undefined ? undefined : prev!.failure;
+  return {
+    state: {
+      doc,
+      progress: { key, applied: result.applied, failedAt },
+      failure,
+    },
+    // NOTE(hackerwins): A failed document still holds every event before the
+    // failure, so a selection at or before it shows the right state and needs
+    // no notice. The kept object is handed back as is, so setting it as state
+    // again does not render the panel.
+    failure: failedAt !== undefined && target > failedAt ? failure : undefined,
+    docChanged: step.rebuild || result.applied > step.from,
+  };
 }
