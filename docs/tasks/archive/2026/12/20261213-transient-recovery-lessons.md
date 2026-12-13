@@ -74,3 +74,19 @@ Kept on purpose:
   The added test passes either way under `act`, which renders `loading`
   first; the scenario was traced by reading, not reproduced.
 - Stopped here: three rounds, the last one finding only this.
+
+### CodeRabbit (after the three rounds)
+
+Three findings, all confirmed and fixed:
+
+- The server sends `ErrTooManyAttachments` as `ResourceExhausted`, which
+  `isRetryableError` retried as a transport failure. Content and limit
+  codes are now checked first. The unit test had modelled it as
+  `FailedPrecondition`: check the server's mapping before writing an error
+  fixture.
+- An injector rejecting with a `ConnectError` of its own (a token API that
+  is a Connect service) was classified by its code. The client now records
+  injector rejections where it awaits the injector.
+- `retry()` batched with a key change counted as a retry of the new key and
+  kept the old key's error. A run is a retry only when `attempt` alone
+  changed.
