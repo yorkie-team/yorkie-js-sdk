@@ -49,26 +49,35 @@ const YorkieContext = createContext<YorkieContextType>({
 });
 
 /**
- * `deactivateLater` deactivates `client` one task from now, without
- * `keepalive`.
+ * `deactivateNow` deactivates `client` without `keepalive` and logs a
+ * failure instead of leaving it unhandled.
+ *
+ * A plain `deactivate()` is queued behind the detaches already in the
+ * client's task queue, so they push the documents' unsynced changes first.
+ * The page is still alive when the provider lets a client go, so `keepalive`
+ * is not needed; the SDK keeps it for `beforeunload`.
+ */
+function deactivateNow(client: Client) {
+  client.deactivate().catch((err) => {
+    console.error('Failed to deactivate client:', err);
+  });
+}
+
+/**
+ * `deactivateLater` deactivates `client` one task from now, as
+ * `deactivateNow` does.
  *
  * React runs the effect cleanups of an unmounted tree parent first, so this
  * provider's cleanup runs before the cleanups of the `DocumentProvider`s
  * under it. Deactivating right away would take the client down before their
  * detaches are queued, and the documents' unsynced changes would ride on a
  * keepalive request, which the browser caps at 64 KiB and which fails
- * offline. Waiting one task lets those cleanups run first; a plain
- * `deactivate()` is then queued behind their detaches in the client's task
- * queue. The page is still alive on unmount, so `keepalive` is not needed;
- * the SDK keeps it for `beforeunload`. Nothing cancels the timer: each run
- * of the effect creates its own client, so no later run can reuse this one.
+ * offline. Waiting one task lets those cleanups run first. Nothing cancels
+ * the timer: each run of the effect creates its own client, so no later run
+ * can reuse this one.
  */
 function deactivateLater(client: Client) {
-  setTimeout(() => {
-    client.deactivate().catch((err) => {
-      console.error('Failed to deactivate client:', err);
-    });
-  }, 0);
+  setTimeout(() => deactivateNow(client), 0);
 }
 
 /**
@@ -99,11 +108,15 @@ function deactivateLater(client: Client) {
  * `Code.ErrUnauthenticated`, such as `Code.ErrPermissionDenied`, which is not
  * retried.
  *
- * On unmount, or when the client options change, the client this hook
- * activated is deactivated one task later, after the children's cleanups
- * have queued their detaches, so their unsynced changes are pushed first. A
- * client with a `store` and no `deactivateOnUnload` is left activated, as
- * the SDK leaves it on unload by default.
+ * On unmount, the client this hook activated is deactivated one task later,
+ * after the children's cleanups have queued their detaches, so their
+ * unsynced changes are pushed first. When the client options change while
+ * the children stay mounted, the old client is deactivated in the next
+ * commit that changes `client` or `loading` (usually `loading` turning
+ * true), after the cleanups of the children's effects that depend on them,
+ * as those of `DocumentProvider` and `ChannelProvider` do. A client with a
+ * `store` and no `deactivateOnUnload` is left activated, as the SDK leaves
+ * it on unload by default.
  */
 export function useYorkieClient(opts: ClientOptions, activate: boolean = true) {
   const [client, setClient] = useState<Client | undefined>(undefined);
@@ -113,6 +126,9 @@ export function useYorkieClient(opts: ClientOptions, activate: boolean = true) {
   // `retryRef` holds the current effect run's manual retry, so that `retry`
   // keeps one identity across renders and never reaches a stale run.
   const retryRef = useRef<() => void>(() => {});
+  // `retiredRef` holds the activated clients that a cleanup let go and that
+  // are not deactivated yet. See the two effects after the client effect.
+  const retiredRef = useRef<Array<Client>>([]);
 
   // NOTE(hackerwins): In StrictMode, the component will call twice
   // useEffect in development mode. To prevent creating a new client
@@ -212,11 +228,42 @@ export function useYorkieClient(opts: ClientOptions, activate: boolean = true) {
       retryRef.current = () => {};
       // While an attempt is running, it deactivates the client once
       // `activate()` lands; deactivating here as well would race with it.
+      // Otherwise the children may still hold the client, so it is retired
+      // here and deactivated by one of the effects below, whichever runs
+      // first.
       if (!inFlight && deactivateOnUnmount && newClient?.isActive()) {
-        deactivateLater(newClient);
+        retiredRef.current.push(newClient);
       }
     };
   }, [opts.apiKey, opts.rpcAddr, opts.key, didMount, activate]);
+
+  // An option change: the next run of the effect above set `loading` (and,
+  // once its client lands, `client`), and the children's effects that depend
+  // on them clean up from the retired client in the commit that shows the
+  // change. React runs every cleanup of a commit before any effect body, so
+  // by the time this body runs their detaches are queued, and a plain
+  // `deactivate()` is queued behind them. A timer would not be ordered: it
+  // can fire before React renders the `loading` update.
+  useEffect(() => {
+    const retired = retiredRef.current;
+    retiredRef.current = [];
+    for (const c of retired) {
+      deactivateNow(c);
+    }
+  }, [client, loading]);
+
+  // An unmount: declared after the client effect, so React runs this cleanup
+  // after the one that retires the client. Unmounting runs the parent's
+  // cleanups before the children's, so the deactivation waits one task.
+  useEffect(() => {
+    return () => {
+      const retired = retiredRef.current;
+      retiredRef.current = [];
+      for (const c of retired) {
+        deactivateLater(c);
+      }
+    };
+  }, []);
 
   const retry = useCallback(() => retryRef.current(), []);
 

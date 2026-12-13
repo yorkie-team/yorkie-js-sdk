@@ -18,7 +18,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, render, waitFor } from '@testing-library/react';
 import { StrictMode, useEffect } from 'react';
 import type { DocStore, Document } from '@yorkie-js/sdk';
-import { Code, YorkieError } from '@yorkie-js/sdk/src/util/error';
+import { Code, YorkieError } from '@yorkie-js/sdk';
 import { YorkieProvider, useYorkie } from '../../src/YorkieProvider';
 
 type MockClient = {
@@ -38,13 +38,16 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@yorkie-js/sdk', async () => {
   // The real classifier, so that the tests below exercise the same split
-  // between retryable and fatal errors that apps get.
-  const { isRetryableError } = await vi.importActual<{
-    isRetryableError: (err: unknown) => boolean;
-  }>('@yorkie-js/sdk/src/client/retryable');
+  // between retryable and fatal errors that apps get. Taken from the public
+  // entry: a react test that imports the SDK's source files widens tsc's
+  // `rootDir` and empties the package's declaration rollup.
+  const actual =
+    await vi.importActual<typeof import('@yorkie-js/sdk')>('@yorkie-js/sdk');
 
   return {
-    isRetryableError,
+    isRetryableError: actual.isRetryableError,
+    YorkieError: actual.YorkieError,
+    Code: actual.Code,
     Client: vi.fn(function MockClient(opts: { rpcAddr?: string }) {
       mocks.constructorSpy(opts);
       // Each client has its own state, so that a test with two clients can
@@ -461,6 +464,97 @@ describe('YorkieProvider activation failures', () => {
     expect(mocks.clients[0].deactivate).toHaveBeenCalledWith();
     expect(mocks.clients[1].deactivate).not.toHaveBeenCalled();
     expect(yorkieState?.client).toBe(mocks.clients[1]);
+  });
+
+  it("detaches the children's documents before it deactivates the old client when rpcAddr changes", async () => {
+    let fireTimersOnLoading = false;
+
+    /**
+     * `LoadingDetachingChild` detaches a document in the cleanup of an effect
+     * that depends on `client` and `loading`, as `DocumentProvider` does. On
+     * an option change only the `loading` render runs that cleanup, one
+     * commit after the provider's own cleanup.
+     */
+    function LoadingDetachingChild() {
+      const { client, loading } = useYorkie();
+      if (fireTimersOnLoading && loading && client) {
+        // The `loading` update is a separate render, and nothing orders it
+        // before a timer the provider armed in the commit before: a browser
+        // can run that timer first. Run it here, before this render commits.
+        fireTimersOnLoading = false;
+        vi.runOnlyPendingTimers();
+      }
+      useEffect(() => {
+        if (!client || loading) {
+          return;
+        }
+        return () => {
+          client.detach({} as Document<unknown>);
+        };
+      }, [client, loading]);
+      return null;
+    }
+
+    const { rerender, unmount } = render(
+      <YorkieProvider apiKey="k" rpcAddr="http://a.localhost">
+        <LoadingDetachingChild />
+      </YorkieProvider>,
+    );
+    await flush();
+    const oldClient = mocks.clients[0];
+    expect(oldClient.isActive()).toBe(true);
+
+    fireTimersOnLoading = true;
+    rerender(
+      <YorkieProvider apiKey="k" rpcAddr="http://b.localhost">
+        <LoadingDetachingChild />
+      </YorkieProvider>,
+    );
+    await flush();
+
+    expect(oldClient.detach).toHaveBeenCalledTimes(1);
+    expect(oldClient.deactivate).toHaveBeenCalledTimes(1);
+    expect(oldClient.deactivate).toHaveBeenCalledWith();
+    expect(oldClient.detach.mock.invocationCallOrder[0]).toBeLessThan(
+      oldClient.deactivate.mock.invocationCallOrder[0],
+    );
+
+    const newClient = mocks.clients[1];
+    expect(newClient.isActive()).toBe(true);
+    expect(newClient.deactivate).not.toHaveBeenCalled();
+
+    unmount();
+    await flush();
+    expect(newClient.detach).toHaveBeenCalledTimes(1);
+    expect(newClient.deactivate).toHaveBeenCalledTimes(1);
+    expect(newClient.detach.mock.invocationCallOrder[0]).toBeLessThan(
+      newClient.deactivate.mock.invocationCallOrder[0],
+    );
+  });
+
+  it('deactivates the old client when activate turns false', async () => {
+    const { rerender } = render(
+      <YorkieProvider apiKey="k" rpcAddr="http://localhost">
+        <YorkieProbe />
+      </YorkieProvider>,
+    );
+    await flush();
+    const oldClient = mocks.clients[0];
+    expect(oldClient.isActive()).toBe(true);
+
+    // The next client is not activated, so it lands in the same batch as
+    // `loading` turning true and back to false: only `client` changes.
+    rerender(
+      <YorkieProvider apiKey="k" rpcAddr="http://localhost" activate={false}>
+        <YorkieProbe />
+      </YorkieProvider>,
+    );
+    await flush();
+
+    expect(yorkieState?.client).toBe(mocks.clients[1]);
+    expect(yorkieState?.loading).toBe(false);
+    expect(oldClient.deactivate).toHaveBeenCalledTimes(1);
+    expect(mocks.clients[1].activate).not.toHaveBeenCalled();
   });
 
   it('cancels a pending retry when rpcAddr changes', async () => {
