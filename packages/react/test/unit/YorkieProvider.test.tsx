@@ -16,8 +16,8 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, render, waitFor } from '@testing-library/react';
-import { StrictMode } from 'react';
-import type { DocStore } from '@yorkie-js/sdk';
+import { StrictMode, useEffect } from 'react';
+import type { DocStore, Document } from '@yorkie-js/sdk';
 import { Code, YorkieError } from '@yorkie-js/sdk/src/util/error';
 import { YorkieProvider, useYorkie } from '../../src/YorkieProvider';
 
@@ -25,6 +25,7 @@ type MockClient = {
   opts: { rpcAddr?: string };
   activate: ReturnType<typeof vi.fn>;
   deactivate: ReturnType<typeof vi.fn>;
+  detach: ReturnType<typeof vi.fn>;
   isActive: () => boolean;
 };
 
@@ -59,6 +60,7 @@ vi.mock('@yorkie-js/sdk', async () => {
           await mocks.deactivateSpy(deactivateOpts);
           active = false;
         }),
+        detach: vi.fn(async () => {}),
         isActive: () => active,
       };
       mocks.clients.push(client);
@@ -138,7 +140,11 @@ describe('YorkieProvider deactivateOnUnload prop', () => {
     );
     await waitFor(() => expect(mocks.activateSpy).toHaveBeenCalled());
     unmount();
-    expect(mocks.deactivateSpy).not.toHaveBeenCalled();
+    // The deactivation is deferred by a task, so wait past it. Check this
+    // test's client: the previous tests' clients, unmounted by the automatic
+    // cleanup, are deactivated in the same window.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 10)));
+    expect(mocks.clients[0].deactivate).not.toHaveBeenCalled();
   });
 });
 
@@ -330,7 +336,7 @@ describe('YorkieProvider activation failures', () => {
     await flush();
 
     expect(mocks.activateSpy).toHaveBeenCalledTimes(1);
-    expect(mocks.deactivateSpy).not.toHaveBeenCalled();
+    expect(mocks.clients[0].deactivate).not.toHaveBeenCalled();
   });
 
   it('deactivates the client it activated, once, on unmount', async () => {
@@ -344,12 +350,75 @@ describe('YorkieProvider activation failures', () => {
     expect(yorkieState?.client?.isActive()).toBe(true);
 
     unmount();
+    // Deferred by a task, so that the children's detaches are queued first.
+    expect(mocks.clients[0].deactivate).not.toHaveBeenCalled();
+    await flush();
+
+    // Not `keepalive`: the page is still alive, and a keepalive request
+    // would carry unsynced changes under the browser's 64 KiB cap.
+    expect(mocks.clients[0].deactivate).toHaveBeenCalledTimes(1);
+    expect(mocks.clients[0].deactivate).toHaveBeenCalledWith();
+  });
+
+  it("detaches the children's documents before it deactivates", async () => {
+    /**
+     * `DetachingChild` detaches a document in its effect cleanup, as
+     * `DocumentProvider` does when it unmounts.
+     */
+    function DetachingChild() {
+      const { client } = useYorkie();
+      useEffect(() => {
+        if (!client) {
+          return;
+        }
+        return () => {
+          client.detach({} as Document<unknown>);
+        };
+      }, [client]);
+      return null;
+    }
+
+    const { unmount } = render(
+      <YorkieProvider apiKey="k" rpcAddr="http://localhost">
+        <DetachingChild />
+      </YorkieProvider>,
+    );
+    await flush();
+    const client = mocks.clients[0];
+    expect(client.isActive()).toBe(true);
+
+    unmount();
+    await flush();
+
+    // React runs the provider's cleanup before the child's, so a deactivate
+    // that did not wait would come first and leave the detach no client.
+    expect(client.detach).toHaveBeenCalledTimes(1);
+    expect(client.deactivate).toHaveBeenCalledTimes(1);
+    expect(client.detach.mock.invocationCallOrder[0]).toBeLessThan(
+      client.deactivate.mock.invocationCallOrder[0],
+    );
+  });
+
+  it('logs a failed deactivation instead of leaving it unhandled', async () => {
+    const consoleError = vi
+      .spyOn(console, 'error')
+      .mockImplementation(() => {});
+    mocks.deactivateSpy.mockRejectedValueOnce(new Error('offline'));
+    const { unmount } = render(
+      <YorkieProvider apiKey="k" rpcAddr="http://localhost">
+        <YorkieProbe />
+      </YorkieProvider>,
+    );
+    await flush();
+
+    unmount();
     await flush();
 
     expect(mocks.clients[0].deactivate).toHaveBeenCalledTimes(1);
-    expect(mocks.clients[0].deactivate).toHaveBeenCalledWith({
-      keepalive: true,
-    });
+    expect(consoleError).toHaveBeenCalledWith(
+      'Failed to deactivate client:',
+      expect.objectContaining({ message: 'offline' }),
+    );
   });
 
   it('creates one client under StrictMode and deactivates it on unmount', async () => {
@@ -389,6 +458,7 @@ describe('YorkieProvider activation failures', () => {
     expect(mocks.clients).toHaveLength(2);
     expect(mocks.clients[1].opts.rpcAddr).toBe('http://b.localhost');
     expect(mocks.clients[0].deactivate).toHaveBeenCalledTimes(1);
+    expect(mocks.clients[0].deactivate).toHaveBeenCalledWith();
     expect(mocks.clients[1].deactivate).not.toHaveBeenCalled();
     expect(yorkieState?.client).toBe(mocks.clients[1]);
   });
@@ -441,9 +511,7 @@ describe('YorkieProvider activation failures', () => {
     await flush();
 
     expect(mocks.clients[0].deactivate).toHaveBeenCalledTimes(1);
-    expect(mocks.clients[0].deactivate).toHaveBeenCalledWith({
-      keepalive: true,
-    });
+    expect(mocks.clients[0].deactivate).toHaveBeenCalledWith();
   });
 
   it('keeps a client with a store activated on unmount, as the SDK does on unload', async () => {

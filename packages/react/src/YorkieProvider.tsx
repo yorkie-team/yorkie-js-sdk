@@ -49,6 +49,29 @@ const YorkieContext = createContext<YorkieContextType>({
 });
 
 /**
+ * `deactivateLater` deactivates `client` one task from now, without
+ * `keepalive`.
+ *
+ * React runs the effect cleanups of an unmounted tree parent first, so this
+ * provider's cleanup runs before the cleanups of the `DocumentProvider`s
+ * under it. Deactivating right away would take the client down before their
+ * detaches are queued, and the documents' unsynced changes would ride on a
+ * keepalive request, which the browser caps at 64 KiB and which fails
+ * offline. Waiting one task lets those cleanups run first; a plain
+ * `deactivate()` is then queued behind their detaches in the client's task
+ * queue. The page is still alive on unmount, so `keepalive` is not needed;
+ * the SDK keeps it for `beforeunload`. Nothing cancels the timer: each run
+ * of the effect creates its own client, so no later run can reuse this one.
+ */
+function deactivateLater(client: Client) {
+  setTimeout(() => {
+    client.deactivate().catch((err) => {
+      console.error('Failed to deactivate client:', err);
+    });
+  }, 0);
+}
+
+/**
  * `useYorkieClient` is a custom hook that initializes a Yorkie client.
  *
  * When `activate` is true (default) the client is activated against the
@@ -62,10 +85,25 @@ const YorkieContext = createContext<YorkieContextType>({
  * again may succeed (a network blip, a token endpoint failing once, a server
  * that is restarting), the hook activates the same client again with
  * backoff, or as soon as the browser comes back online or the page becomes
- * visible, for as long as it is mounted. Any other error stays until `retry`
- * is called. `loading` is true only until the first attempt settles: while
- * retrying, `loading` stays false and `error` stays set, so children keep
- * showing the error instead of flickering, and a success clears `error`.
+ * visible. Any other error stays until `retry` is called. `loading` is true
+ * only until the first attempt settles: while retrying, `loading` stays false
+ * and `error` stays set, so children keep showing the error instead of
+ * flickering, and a success clears `error`.
+ *
+ * A retryable failure is retried for as long as the hook is mounted, with no
+ * cap on attempts: the wait doubles up to 30 seconds, and coming back online
+ * or becoming visible retries sooner. That includes `authTokenInjector`
+ * rejecting with an error of its own, so a token endpoint that keeps refusing
+ * a signed-out user is asked again on every retry. To stop, unmount the
+ * provider, or have the injector throw a `YorkieError` with a code other than
+ * `Code.ErrUnauthenticated`, such as `Code.ErrPermissionDenied`, which is not
+ * retried.
+ *
+ * On unmount, or when the client options change, the client this hook
+ * activated is deactivated one task later, after the children's cleanups
+ * have queued their detaches, so their unsynced changes are pushed first. A
+ * client with a `store` and no `deactivateOnUnload` is left activated, as
+ * the SDK leaves it on unload by default.
  */
 export function useYorkieClient(opts: ClientOptions, activate: boolean = true) {
   const [client, setClient] = useState<Client | undefined>(undefined);
@@ -130,7 +168,7 @@ export function useYorkieClient(opts: ClientOptions, activate: boolean = true) {
           // The effect was cleaned up while `activate()` was running, and the
           // cleanup left the deactivation to the attempt that would land.
           if (deactivateOnUnmount && newClient.isActive()) {
-            newClient.deactivate({ keepalive: true });
+            deactivateLater(newClient);
           }
           return;
         }
@@ -175,7 +213,7 @@ export function useYorkieClient(opts: ClientOptions, activate: boolean = true) {
       // While an attempt is running, it deactivates the client once
       // `activate()` lands; deactivating here as well would race with it.
       if (!inFlight && deactivateOnUnmount && newClient?.isActive()) {
-        newClient.deactivate({ keepalive: true });
+        deactivateLater(newClient);
       }
     };
   }, [opts.apiKey, opts.rpcAddr, opts.key, didMount, activate]);
@@ -218,6 +256,15 @@ export type YorkieProviderProps = Omit<ClientOptions, 'key'> & {
 /**
  * `YorkieProvider` is a component that provides the Yorkie client to its children.
  * It initializes the Yorkie client with the given API key and RPC address.
+ *
+ * A failed activation is retried as `useYorkieClient` describes: a retryable
+ * failure, including `authTokenInjector` rejecting, is retried for as long as
+ * the provider is mounted, with backoff up to 30 seconds and sooner when the
+ * browser comes back online or the page becomes visible. To stop, unmount the
+ * provider, or have the injector throw a `YorkieError` with a code other than
+ * `Code.ErrUnauthenticated`. On unmount the client is deactivated after the
+ * children's detaches, except a client with a `store` and no
+ * `deactivateOnUnload`, which the SDK keeps activated on unload as well.
  */
 export const YorkieProvider: React.FC<
   PropsWithChildren<YorkieProviderProps>
@@ -250,6 +297,13 @@ export const YorkieProvider: React.FC<
  * `useYorkie` is a custom hook that returns the Yorkie client, its loading
  * and error state, and `retry`, which activates the client again right away
  * after an error.
+ *
+ * A retryable error, including `authTokenInjector` rejecting, is also retried
+ * on its own for as long as the provider is mounted (backoff up to 30
+ * seconds, sooner on `online` or when the page becomes visible), so `retry`
+ * is for errors that are not, or for a "try again" button. To stop the
+ * automatic retries, unmount the provider or have the injector throw a
+ * `YorkieError` with a code other than `Code.ErrUnauthenticated`.
  */
 export const useYorkie = () => {
   const context = useContext(YorkieContext);

@@ -45,6 +45,11 @@ export function retryDelay(failures: number): number {
  * the moments a device that slept or lost its network is most likely to
  * succeed. It returns a function that cancels the call; cancelling after
  * `run` was called does nothing.
+ *
+ * It schedules one call and keeps no count: there is no cap on attempts.
+ * Callers schedule again after each retryable failure, and stop by not
+ * scheduling or by cancelling, as `YorkieProvider` and `DocumentProvider` do
+ * on unmount.
  */
 export function scheduleRetry(failures: number, run: () => void): () => void {
   let settled = false;
