@@ -31,24 +31,136 @@ import {
   RevisionSummary,
   SyncMode,
   teardownDevtools,
+  isRetryableError,
+  Code,
 } from '@yorkie-js/sdk';
 import { useYorkie } from './YorkieProvider';
+import { scheduleRetry } from './retry';
 import { createDocumentStore } from './createDocumentStore';
 import { useSelector } from './useSelector';
 import { Store } from './createStore';
 import { shallowEqual } from './shallowEqual';
 
 /**
+ * `detachDocument` detaches `doc` from `client` if the client holds its key.
+ *
+ * `detach` can fail, and the callers have nowhere to put the failure: an
+ * unmount cleanup runs while the component is going away, and an attach that
+ * lands after its cleanup has no one left to report to. It can also fail
+ * *synchronously* — before the detach RPC is ever enqueued — when the client
+ * is no longer activated or the document is mid-recovery; `await` inside the
+ * `try` covers both. The check and the call run synchronously, before the
+ * first `await`, so a cleanup that calls this has started the detach by the
+ * time it returns.
+ */
+async function detachDocument<R, P extends Indexable>(
+  client: Client,
+  docKey: string,
+  doc: Document<R, P>,
+): Promise<void> {
+  if (!client.has(docKey)) {
+    return;
+  }
+  try {
+    await client.detach(doc);
+  } catch {
+    // The detach failed or could not even be started. Nothing to do.
+  }
+}
+
+/**
+ * `pendingSettles` holds, per client and document key, the attaches and
+ * detaches that have not settled yet. An attach of a key waits for them: the
+ * client refuses a second attach of a key it is still attaching or holding
+ * (`ErrAlreadyAttached`), an attach still in flight at cleanup is not
+ * visible to `client.has` until it lands, and a detach takes a round trip.
+ *
+ * It is kept per key rather than for the last run, so that a key that comes
+ * back before its detach settled (K, then K2, then K) still waits, and it is
+ * shared by every provider on the client, so that a provider remounted for
+ * the same key (a route change) waits for the detach of the one it replaces.
+ * An entry goes away once everything in it has settled, and the entries of a
+ * client go away with the client.
+ */
+const pendingSettles = new WeakMap<Client, Map<string, Promise<void>>>();
+
+/**
+ * `trackSettle` adds `settle` to what the next attach of `docKey` on `client`
+ * waits for.
+ */
+function trackSettle(
+  client: Client,
+  docKey: string,
+  settle: Promise<void>,
+): void {
+  let byKey = pendingSettles.get(client);
+  if (!byKey) {
+    byKey = new Map();
+    pendingSettles.set(client, byKey);
+  }
+  const prev = byKey.get(docKey);
+  const tail = Promise.allSettled(prev ? [prev, settle] : [settle]).then(
+    () => undefined,
+  );
+  byKey.set(docKey, tail);
+  const entries = byKey;
+  void tail.then(() => {
+    if (entries.get(docKey) === tail) {
+      entries.delete(docKey);
+    }
+  });
+}
+
+/**
+ * `isClientGone` reports whether `err` is the client refusing an attach
+ * because it was deactivated on this side — before the attach was called, or
+ * while the attach waited in its queue — rather than an answer from the
+ * server. This is what a provider that replaces its client leaves behind
+ * when the old client goes away in the same render as the document key.
+ */
+function isClientGone(client: Client, err: unknown): boolean {
+  return (
+    !client.isActive() &&
+    (err as { code?: unknown } | undefined)?.code === Code.ErrClientNotActivated
+  );
+}
+
+/**
+ * `ClientGoneGraceMs` is how long a document whose client went away waits for
+ * the provider to hand it a new client before it reports the error. The
+ * provider's next render, which replaces the client or marks it loading,
+ * comes well within it.
+ */
+const ClientGoneGraceMs = 1000;
+
+/**
  * `useYorkieDocument` is a custom hook that initializes a Yorkie document.
+ *
+ * It attaches a new `Document` for `docKey` once the client is ready. When the
+ * attach fails with an error `isRetryableError` accepts (the network, the
+ * server or the auth token endpoint being briefly unavailable), it keeps the
+ * error in the store and attaches again with a growing backoff, for as long as
+ * the hook is mounted. Any other error stops there until the store's `retry`
+ * is called. While retrying, `loading` stays false and `error` stays set until
+ * an attach succeeds. While the client itself has failed, its error is the
+ * document error, and the document attaches as soon as the client recovers.
+ * An attach refused because the client was deactivated under it is not
+ * retried: the document waits for the provider to hand over the next client,
+ * and reports the error only if none comes.
  * @param client
  * @param clientLoading
  * @param clientError
  * @param docKey
  * @param initialRoot
  * @param initialPresence
+ * @param enableDevtools
+ * @param syncMode
+ * @param documentPollInterval
+ * @param disableGC
+ * @param disablePresence
  * @param docStore
- * @param docOpts
- * @returns
+ * @param clientRetry - retries the client; the store's `retry` calls it
+ * while `clientError` is set.
  */
 export function useYorkieDocument<R, P extends Indexable = Indexable>(
   client: Client | undefined,
@@ -63,10 +175,32 @@ export function useYorkieDocument<R, P extends Indexable = Indexable>(
   disableGC: boolean | undefined,
   disablePresence: boolean | undefined,
   docStore: Store<DocumentContextType<R, P>>,
+  clientRetry?: () => void,
 ) {
   const initialRootRef = useRef(initialRoot);
   const initialPresenceRef = useRef(initialPresence);
   const [didMount, setDidMount] = useState(false);
+
+  // `attempt` re-runs the attach effect for a retry. `failures` counts the
+  // failed attaches in a row for the backoff; any other re-run (a new key, a
+  // new client) starts from zero.
+  const [attempt, setAttempt] = useState(0);
+  const lastAttemptRef = useRef(attempt);
+  // The attach configuration of the previous run. A run is a retry only when
+  // `attempt` alone changed: `retry()` batched with a key change, in one
+  // event handler, is a fresh attach of the new key.
+  const lastConfigRef = useRef<ReadonlyArray<unknown>>([]);
+  const failuresRef = useRef(0);
+
+  // What `retry` does right now: re-run the attach after it failed, retry the
+  // client while the client is what failed, or nothing while an attach is in
+  // flight or the document is attached.
+  const recoverRef = useRef<(() => void) | undefined>(undefined);
+  const clientRetryRef = useRef(clientRetry);
+
+  const retry = useCallback(() => {
+    recoverRef.current?.();
+  }, []);
 
   // NOTE(hackerwins): In StrictMode, the component will call twice
   // useEffect in development mode. To prevent attaching a document
@@ -76,29 +210,74 @@ export function useYorkieDocument<R, P extends Indexable = Indexable>(
   }, []);
 
   useEffect(() => {
+    clientRetryRef.current = clientRetry;
+  }, [clientRetry]);
+
+  useEffect(() => {
+    docStore.setState((state) =>
+      state.retry === retry ? state : { ...state, retry },
+    );
+  }, [docStore, retry]);
+
+  useEffect(() => {
+    const config = [
+      client,
+      clientLoading,
+      clientError,
+      docKey,
+      docStore,
+      didMount,
+      syncMode,
+      documentPollInterval,
+      disableGC,
+      disablePresence,
+    ];
+    const sameConfig =
+      config.length === lastConfigRef.current.length &&
+      config.every((value, i) => Object.is(value, lastConfigRef.current[i]));
+    const isRetry = attempt !== lastAttemptRef.current && sameConfig;
+    lastAttemptRef.current = attempt;
+    lastConfigRef.current = config;
+    if (!isRetry) {
+      failuresRef.current = 0;
+    }
+
     if (clientError) {
+      recoverRef.current = () => clientRetryRef.current?.();
       docStore.setState((state) => ({
         ...state,
         loading: false,
         error: clientError,
       }));
-      return;
+      return () => {
+        recoverRef.current = undefined;
+      };
     }
 
     if (!client || clientLoading || !didMount) {
+      // A new client or key starts clean, as below: an attach error belongs
+      // to the client or key it was for, and must not outlive it while the
+      // next client is loading. A retry keeps it, as below.
       docStore.setState((state) => ({
         ...state,
         loading: true,
+        error: isRetry ? state.error : undefined,
       }));
       return;
     }
 
-    docStore.setState((state) => ({
-      ...state,
-      loading: true,
-      error: undefined,
-    }));
+    // A retry leaves `loading` false and the previous error set until it
+    // succeeds, as `useYorkieClient` does, so the UI does not flicker between
+    // the error and a spinner on every attempt. Anything else starts clean.
+    if (!isRetry) {
+      docStore.setState((state) => ({
+        ...state,
+        loading: true,
+        error: undefined,
+      }));
+    }
 
+    const currentClient = client;
     const newDoc = new Document<R, P>(docKey, {
       enableDevtools,
       disablePresence,
@@ -132,12 +311,31 @@ export function useYorkieDocument<R, P extends Indexable = Indexable>(
       }),
     );
 
+    // Nothing below writes to the store or schedules a retry once `cancelled`
+    // is set: the cleanup has run, and a newer run (or nobody) owns the store.
+    let cancelled = false;
+    let phase: 'waiting' | 'attaching' | 'settled' = 'waiting';
+    let cancelRetry: (() => void) | undefined;
+
+    const waitFor = pendingSettles.get(currentClient)?.get(docKey);
+
     /**
-     * `attachDocument` attaches a new document to the client.
+     * `attachDocument` attaches the new document to the client, after every
+     * earlier run for the same client and key has let go of it.
      */
     async function attachDocument() {
+      if (waitFor) {
+        await waitFor;
+      }
+      if (cancelled) {
+        return;
+      }
+
+      phase = 'attaching';
+      let failed = false;
+      let failure: unknown;
       try {
-        await client?.attach(newDoc, {
+        await currentClient.attach(newDoc, {
           initialRoot: initialRootRef.current,
           initialPresence: initialPresenceRef.current,
           syncMode,
@@ -145,58 +343,100 @@ export function useYorkieDocument<R, P extends Indexable = Indexable>(
           disableGC,
           disablePresence,
         });
+      } catch (err) {
+        failed = true;
+        failure = err;
+      }
+      phase = 'settled';
 
-        const update = (callback: (root: R, presence: Presence<P>) => void) => {
-          try {
-            newDoc.update(callback);
-          } catch (err) {
-            docStore.setState((state) => ({
-              ...state,
-              error:
-                err instanceof Error
-                  ? err
-                  : new Error('Failed to update document'),
-            }));
-          }
+      if (cancelled) {
+        // The cleanup ran while the attach was in flight, when `client.has`
+        // could not see it yet. Let go of it now, or the client would keep
+        // syncing it and refuse the next attach of this key.
+        await detachDocument(currentClient, docKey, newDoc);
+        return;
+      }
+
+      if (failed) {
+        failuresRef.current += 1;
+        recoverRef.current = () => {
+          recoverRef.current = undefined;
+          failuresRef.current = 0;
+          setAttempt((n) => n + 1);
+        };
+        const report = () => {
+          docStore.setState((state) => ({
+            ...state,
+            loading: false,
+            error:
+              failure instanceof Error
+                ? failure
+                : new Error('Failed to attach document'),
+          }));
         };
 
-        docStore.setState((state) => ({
-          ...state,
-          doc: newDoc,
-          root: newDoc.getRoot(),
-          presences: newDoc.getPresences(),
-          update,
-        }));
-      } catch (err) {
-        docStore.setState((state) => ({
-          ...state,
-          error:
-            err instanceof Error ? err : new Error('Failed to attach document'),
-        }));
-      } finally {
-        docStore.setState((state) => ({
-          ...state,
-          loading: false,
-        }));
+        if (isClientGone(currentClient, failure)) {
+          // The client was deactivated under this run. When the provider did
+          // it to replace the client, its next render hands over a new
+          // client or marks this one loading, which cleans this run up; the
+          // error is the old client's, not the document's, and attaching to
+          // it again cannot succeed. Report it only if no such render comes.
+          const timer = setTimeout(report, ClientGoneGraceMs);
+          cancelRetry = () => clearTimeout(timer);
+          return;
+        }
+
+        if (isRetryableError(failure)) {
+          cancelRetry = scheduleRetry(failuresRef.current, () => {
+            setAttempt((n) => n + 1);
+          });
+        }
+        report();
+        return;
       }
+
+      const update = (callback: (root: R, presence: Presence<P>) => void) => {
+        try {
+          newDoc.update(callback);
+        } catch (err) {
+          docStore.setState((state) => ({
+            ...state,
+            error:
+              err instanceof Error
+                ? err
+                : new Error('Failed to update document'),
+          }));
+        }
+      };
+
+      failuresRef.current = 0;
+      docStore.setState((state) => ({
+        ...state,
+        doc: newDoc,
+        root: newDoc.getRoot(),
+        presences: newDoc.getPresences(),
+        update,
+        loading: false,
+        error: undefined,
+      }));
     }
 
-    attachDocument();
+    trackSettle(currentClient, docKey, attachDocument());
 
     return () => {
-      if (client && client.has(docKey)) {
-        // `detach` can fail, and an unmount cleanup has nowhere to put the
-        // failure: the component is already going away, and an exception
-        // thrown here aborts the rest of this cleanup (the subscriptions and
-        // the devtools teardown below). It can also fail *synchronously* —
-        // before the detach RPC is ever enqueued — when the client is no
-        // longer activated or the document is mid-recovery, so both sides of
-        // the call are covered.
-        try {
-          void Promise.resolve(client.detach(newDoc)).catch(() => {});
-        } catch {
-          // The detach could not even be started. Nothing a cleanup can do.
-        }
+      cancelled = true;
+      cancelRetry?.();
+      recoverRef.current = undefined;
+
+      // An attach still waiting for an earlier run never starts, and one in
+      // flight detaches itself when it lands (see `attachDocument`). A settled
+      // one is detached here, and the next attach of this key waits for it.
+      if (phase === 'settled') {
+        trackSettle(
+          currentClient,
+          docKey,
+          detachDocument(currentClient, docKey, newDoc),
+        );
       }
 
       for (const unsub of unsubs) {
@@ -222,6 +462,7 @@ export function useYorkieDocument<R, P extends Indexable = Indexable>(
     documentPollInterval,
     disableGC,
     disablePresence,
+    attempt,
   ]);
 }
 
@@ -233,6 +474,14 @@ export type DocumentContextType<R, P extends Indexable = Indexable> = {
   update: (callback: (root: R, presence: Presence<P>) => void) => void;
   loading: boolean;
   error: Error | undefined;
+  /**
+   * `retry` attaches the document again now, after an attach failed, without
+   * waiting for the next scheduled retry and whether or not the error looked
+   * transient. While the client is what failed, it retries the client
+   * instead, and the document attaches once the client is ready. It does
+   * nothing while an attach is in flight or the document is attached.
+   */
+  retry: () => void;
 };
 
 const DocumentContext = createContext<
@@ -287,7 +536,12 @@ export const DocumentProvider = <R, P extends Indexable = Indexable>({
   disablePresence?: boolean;
   children?: React.ReactNode;
 }) => {
-  const { client, loading: clientLoading, error: clientError } = useYorkie();
+  const {
+    client,
+    loading: clientLoading,
+    error: clientError,
+    retry: clientRetry,
+  } = useYorkie();
 
   /**
    * Initialize the document store only once per component instance.
@@ -306,6 +560,8 @@ export const DocumentProvider = <R, P extends Indexable = Indexable>({
       update: () => {},
       loading: true,
       error: undefined,
+      // Replaced by `useYorkieDocument` once it mounts.
+      retry: () => {},
     });
   }
 
@@ -324,6 +580,7 @@ export const DocumentProvider = <R, P extends Indexable = Indexable>({
     disableGC,
     disablePresence,
     documentStore,
+    clientRetry,
   );
 
   return (

@@ -20,6 +20,7 @@ import { create } from '@bufbuild/protobuf';
 import { ErrorInfoSchema } from '@buf/googleapis_googleapis.bufbuild_es/google/rpc/error_details_pb';
 import yorkie from '@yorkie-js/sdk/src/yorkie';
 import { Code } from '@yorkie-js/sdk/src/util/error';
+import { isRetryableError } from '@yorkie-js/sdk/src/client/retryable';
 import { ClientStatus, SyncMode } from '@yorkie-js/sdk/src/client/client';
 import { Attachment } from '@yorkie-js/sdk/src/client/attachment';
 import { Channel } from '@yorkie-js/sdk/src/channel/channel';
@@ -590,5 +591,100 @@ describe('Token refresh on attach', () => {
 
     await expect(attaching).rejects.toThrow(/lost its session/);
     expect(attachDocument).toHaveBeenCalledTimes(1);
+  });
+});
+
+/**
+ * `inactiveClient` returns a client that has not activated yet, with the
+ * given injector and `ActivateClient`. The sync loop is stubbed out, so an
+ * activation that succeeds starts nothing.
+ */
+function inactiveClient(
+  authTokenInjector: (reason?: string) => Promise<string>,
+  activateClient: (...args: Array<unknown>) => Promise<unknown>,
+) {
+  const client = newClient(authTokenInjector);
+  client.rpcClient = { activateClient };
+  client.runSyncLoop = vi.fn();
+  return client;
+}
+
+describe('Token refresh on activate', () => {
+  it('resends ActivateClient once with the refreshed token', async () => {
+    let issued = 0;
+    const injector = vi.fn(async () => `token-${++issued}`);
+    const activateClient = vi
+      .fn()
+      .mockRejectedValueOnce(unauthenticated())
+      .mockResolvedValue({ clientId: 'client-id', actorId: 'client-id' });
+    const client = inactiveClient(injector, activateClient);
+
+    await client.activate();
+    expect(injector).toHaveBeenCalledTimes(2);
+    expect(injector).toHaveBeenNthCalledWith(1);
+    expect(injector).toHaveBeenNthCalledWith(2, ExpiredToken);
+    expect(activateClient).toHaveBeenCalledTimes(2);
+    expect(client.isActive()).toBe(true);
+  });
+
+  it('throws the second 401 without asking the injector again', async () => {
+    const injector = vi.fn(async () => 'refused-token');
+    const second = unauthenticated();
+    const activateClient = vi
+      .fn()
+      .mockRejectedValueOnce(unauthenticated())
+      .mockRejectedValueOnce(second);
+    const client = inactiveClient(injector, activateClient);
+
+    await expect(client.activate()).rejects.toBe(second);
+    expect(injector).toHaveBeenCalledTimes(2);
+    expect(activateClient).toHaveBeenCalledTimes(2);
+    expect(client.isActive()).toBe(false);
+  });
+
+  it("throws the injector's rejection on the refresh as is", async () => {
+    // A signed-out user's token API, itself a Connect service, can answer
+    // with a 401 of its own. Taken for the server's, it would ask the
+    // injector once more.
+    const injectorErr = yorkieError(
+      Code.ErrUnauthenticated,
+      ConnectCode.Unauthenticated,
+      'signed out',
+    );
+    const injector = vi
+      .fn<(reason?: string) => Promise<string>>()
+      .mockResolvedValueOnce('token-1')
+      .mockRejectedValue(injectorErr);
+    const activateClient = vi.fn().mockRejectedValue(unauthenticated());
+    const client = inactiveClient(injector, activateClient);
+
+    await expect(client.activate()).rejects.toBe(injectorErr);
+    expect(injector).toHaveBeenCalledTimes(2);
+    expect(injector).toHaveBeenNthCalledWith(2, ExpiredToken);
+    expect(activateClient).toHaveBeenCalledTimes(1);
+    expect(client.isActive()).toBe(false);
+  });
+
+  it("marks the injector's rejection as retryable at both call sites", async () => {
+    // A token API that is itself a Connect service rejects with codes of its
+    // own, which would otherwise read as a final server refusal.
+    const upFront = new ConnectError('token api failed', ConnectCode.Internal);
+    const first = inactiveClient(vi.fn().mockRejectedValue(upFront), vi.fn());
+    await expect(first.activate()).rejects.toBe(upFront);
+    expect(isRetryableError(upFront)).toBe(true);
+
+    const onRefresh = new ConnectError(
+      'token api failed',
+      ConnectCode.Internal,
+    );
+    const second = inactiveClient(
+      vi
+        .fn<(reason?: string) => Promise<string>>()
+        .mockResolvedValueOnce('token-1')
+        .mockRejectedValue(onRefresh),
+      vi.fn().mockRejectedValue(unauthenticated()),
+    );
+    await expect(second.activate()).rejects.toBe(onRefresh);
+    expect(isRetryableError(onRefresh)).toBe(true);
   });
 });

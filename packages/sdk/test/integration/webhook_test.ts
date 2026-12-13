@@ -328,10 +328,7 @@ describe('Auth Webhook', () => {
   }) => {
     const TokenExpirationMs = 500;
     const authTokenInjector = vi.fn(async (reason) => {
-      if (
-        reason === ExpiredTokenErrorMessage ||
-        authTokenInjector.mock.calls.length === 3
-      ) {
+      if (reason === ExpiredTokenErrorMessage) {
         return `token-${Date.now() + TokenExpirationMs}`;
       }
       return `token-${Date.now() - TokenExpirationMs}`; // token expired
@@ -343,20 +340,12 @@ describe('Auth Webhook', () => {
       authTokenInjector,
     });
 
-    await assertThrowsAsync(
-      async () => {
-        await client.activate();
-      },
-      ConnectError,
-      /^\[unauthenticated\]/i,
-    );
+    // activate retries on its own once the token is refreshed.
+    await client.activate();
     expect(authTokenInjector).toBeCalledTimes(2);
     expect(authTokenInjector).nthCalledWith(1);
     expect(authTokenInjector).nthCalledWith(2, ExpiredTokenErrorMessage);
-    // retry activate
-    await client.activate();
-    expect(authTokenInjector).nthCalledWith(3);
-    expect(authTokenInjector).nthCalledWith(3);
+    expect(client.isActive()).toBe(true);
 
     const doc = new yorkie.Document<{ k1: string }>(
       toDocKey(`${task.name}-${new Date().getTime()}`),
@@ -365,8 +354,8 @@ describe('Auth Webhook', () => {
     // attach retries on its own once the token is refreshed.
     await new Promise((res) => setTimeout(res, TokenExpirationMs));
     await client.attach(doc, { syncMode: SyncMode.Manual });
-    expect(authTokenInjector).toBeCalledTimes(4);
-    expect(authTokenInjector).nthCalledWith(4, ExpiredTokenErrorMessage);
+    expect(authTokenInjector).toBeCalledTimes(3);
+    expect(authTokenInjector).nthCalledWith(3, ExpiredTokenErrorMessage);
 
     doc.update((root) => {
       root.k1 = 'v1';
@@ -380,8 +369,8 @@ describe('Auth Webhook', () => {
       ConnectError,
       /^\[unauthenticated\]/i,
     );
-    expect(authTokenInjector).toBeCalledTimes(5);
-    expect(authTokenInjector).nthCalledWith(5, ExpiredTokenErrorMessage);
+    expect(authTokenInjector).toBeCalledTimes(4);
+    expect(authTokenInjector).nthCalledWith(4, ExpiredTokenErrorMessage);
     // retry sync in manual mode
     await client.sync(doc);
 
@@ -393,8 +382,8 @@ describe('Auth Webhook', () => {
       ConnectError,
       /^\[unauthenticated\]/i,
     );
-    expect(authTokenInjector).toBeCalledTimes(6);
-    expect(authTokenInjector).nthCalledWith(6, ExpiredTokenErrorMessage);
+    expect(authTokenInjector).toBeCalledTimes(5);
+    expect(authTokenInjector).nthCalledWith(5, ExpiredTokenErrorMessage);
     // retry detach
     await client.detach(doc);
 
@@ -406,8 +395,8 @@ describe('Auth Webhook', () => {
       ConnectError,
       /^\[unauthenticated\]/i,
     );
-    expect(authTokenInjector).toBeCalledTimes(7);
-    expect(authTokenInjector).nthCalledWith(7, ExpiredTokenErrorMessage);
+    expect(authTokenInjector).toBeCalledTimes(6);
+    expect(authTokenInjector).nthCalledWith(6, ExpiredTokenErrorMessage);
     // retry deactivate
     await client.deactivate();
   });
