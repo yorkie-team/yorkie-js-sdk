@@ -15,15 +15,14 @@
  */
 
 import classNames from 'classnames';
-import { useState, useCallback } from 'react';
+import { memo, useMemo, useState } from 'react';
 
 import { Code } from './Code';
-import type { RootTreeNode } from './Tree';
-import { CodeIcon, GraphIcon } from '../icons';
 import type { Devtools, CRDTTreeNodeIDStruct } from '@yorkie-js/sdk';
 import { stringifyValue } from '../stringify';
+import { DetailMaxLines, GraphMaxNodes, limitLines } from './document/model';
 
-type FlatTreeNodeInfo = Devtools.TreeNodeInfo & {
+export type FlatTreeNodeInfo = Devtools.TreeNodeInfo & {
   depth: number;
   childIndex: number;
 };
@@ -69,7 +68,12 @@ function TreeNode({ node }: { node: FlatTreeNodeInfo }) {
     >
       <span className="node-item">
         <span>{node.type === 'text' ? node.value : node.type}</span>
-        <span className="timeticket">{node.id}</span>
+        <span
+          className="timeticket"
+          title="Timeticket (lamport:actor:delimiter)"
+        >
+          {node.id}
+        </span>
       </span>
       <div className="node-tooltip">
         <div>
@@ -104,89 +108,104 @@ function TreeNode({ node }: { node: FlatTreeNodeInfo }) {
 }
 
 /**
- * Flatten the tree and render each node via TreeNode.
- *
- * @param props.tree - Root Devtools.TreeNodeInfo to flatten and display.
+ * `flattenTree` lists the nodes of a tree in document order with their
+ * depth and index among siblings.
  */
-function TreeGraph({ tree }: { tree: Devtools.TreeNodeInfo }) {
-  const flattenTreeWithDepth = useCallback(
-    (
-      node: Devtools.TreeNodeInfo,
-      depth = 0,
-      i = 0,
-    ): Array<FlatTreeNodeInfo> => {
-      const nodeWithDepth = { ...node, depth, childIndex: i };
-      const children = (node.children || []).flatMap((child, i) =>
-        flattenTreeWithDepth(child, depth + 1, i),
-      );
-      return [nodeWithDepth, ...children];
-    },
-    [],
-  );
-
-  return (
-    <>
-      {flattenTreeWithDepth(tree).map((node) => (
-        <TreeNode key={node.id} node={node} />
-      ))}
-    </>
-  );
+export function flattenTree(
+  tree: Devtools.TreeNodeInfo | undefined,
+): Array<FlatTreeNodeInfo> {
+  const out: Array<FlatTreeNodeInfo> = [];
+  const walk = (node: Devtools.TreeNodeInfo, depth: number, i: number) => {
+    out.push({ ...node, depth, childIndex: i });
+    (node.children || []).forEach((child, j) => walk(child, depth + 1, j));
+  };
+  if (tree) walk(tree, 0, 0);
+  return out;
 }
 
 /**
- * Show selected node details with JSON or graph view toggle.
- *
- * @param props.node - The currently selected RootTreeNode.
- * @param props.tree - The full Devtools.TreeNodeInfo for graph mode.
+ * `CapNotice` says how much of a long view is shown and offers the rest.
  */
-export function TreeDetail({
-  node,
-  tree,
+function CapNotice({
+  shown,
+  total,
+  unit,
+  onShowAll,
 }: {
-  node: RootTreeNode;
-  tree: Devtools.TreeNodeInfo;
+  shown: number;
+  total: number;
+  unit: string;
+  onShowAll: () => void;
 }) {
-  const [viewType, setViewType] = useState<'json' | 'graph'>('graph');
-
   return (
-    <div className="selected-view-tab">
-      <div className="selected-view-tabmenu">
-        <button
-          className={classNames(
-            'selected-view-btn',
-            viewType === 'json' && 'is-selected',
-          )}
-          onClick={() => {
-            setViewType('json');
-          }}
-        >
-          <CodeIcon />
-        </button>
-        <button
-          className={classNames(
-            'selected-view-btn',
-            viewType === 'graph' && 'is-selected',
-          )}
-          onClick={() => {
-            setViewType('graph');
-          }}
-        >
-          <GraphIcon />
-        </button>
-      </div>
-      {viewType === 'json' && (
-        <JSONDetail json={stringifyValue(node.value, 2)} />
-      )}
-      {viewType === 'graph' && tree && <TreeGraph tree={tree} />}
+    <div className="detail-cap">
+      <span>
+        Showing {shown.toLocaleString('en-US')} of{' '}
+        {total.toLocaleString('en-US')} {unit}
+      </span>
+      <button type="button" className="text-btn" onClick={onShowAll}>
+        Show all
+      </button>
     </div>
   );
 }
 
 /**
- * Display a JSON string in a syntax‑highlighted code block with line numbers.
+ * Render the flattened tree, at most `GraphMaxNodes` nodes until "Show all".
+ *
+ * NOTE(hackerwins): A 5,000-node Tree used to put ~92k DOM nodes in Detail on
+ * every document change. Detail now re-renders only when the Tree itself
+ * changed (Document compares a version key), and the cap bounds the rest.
+ *
+ * @param props.nodes - The flattened nodes, removed ones already filtered.
+ */
+export const TreeGraph = memo(function TreeGraph({
+  nodes,
+}: {
+  nodes: Array<FlatTreeNodeInfo>;
+}) {
+  const [showAll, setShowAll] = useState(false);
+  const shown = showAll ? nodes : nodes.slice(0, GraphMaxNodes);
+  return (
+    <div className="tree-graph">
+      {shown.map((node) => (
+        <TreeNode key={node.id} node={node} />
+      ))}
+      {shown.length < nodes.length && (
+        <CapNotice
+          shown={shown.length}
+          total={nodes.length}
+          unit="nodes"
+          onShowAll={() => setShowAll(true)}
+        />
+      )}
+    </div>
+  );
+});
+
+/**
+ * Display a JSON string in a syntax‑highlighted code block with line numbers,
+ * at most `DetailMaxLines` lines until "Show all".
  *
  * @param props.json - The JSON text to render.
  */
-export function JSONDetail({ json }: { json: string }) {
-  return <Code code={json ?? ''} language="json" withLineNumbers />;
-}
+export const JSONDetail = memo(function JSONDetail({ json }: { json: string }) {
+  const [showAll, setShowAll] = useState(false);
+  const limited = useMemo(
+    () => limitLines(json ?? '', showAll ? Infinity : DetailMaxLines),
+    [json, showAll],
+  );
+  return (
+    <div className="json-detail">
+      <Code code={limited.text} language="json" withLineNumbers />
+      {limited.shown < limited.total && (
+        <CapNotice
+          shown={limited.shown}
+          total={limited.total}
+          unit="lines"
+          onShowAll={() => setShowAll(true)}
+        />
+      )}
+    </div>
+  );
+});

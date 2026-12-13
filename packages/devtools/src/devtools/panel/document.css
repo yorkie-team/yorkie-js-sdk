@@ -138,123 +138,283 @@
   font-size: var(--fs-small);
 }
 
-/* Detail: the selected node */
-.selected-content {
-  display: flex;
-  flex-direction: column;
-  height: 86%;
-  border-top: 1px solid var(--border);
+.arborist-tree .tree-count {
+  flex-shrink: 0;
+  margin-left: var(--space-1);
+  color: var(--text-secondary);
 }
 
-.selected-view {
-  flex: 1;
-  min-height: 0;
+.arborist-tree .search-hit {
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--warn-icon) 35%, transparent);
+  color: inherit;
 }
 
-.selected-title {
-  display: flex;
+/* Rows the selected change touched: a 2px accent bar and a tint. */
+.arborist-tree .tree-wrap.is-changed {
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.arborist-tree .tree-wrap.contains-change {
+  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+.arborist-tree-row:focus-within .tree-item.is-focused,
+.arborist-tree:focus-within .tree-item.is-focused {
+  outline: 1px solid var(--focus-ring);
+  outline-offset: -1px;
+}
+
+/* Row actions appear on hover and on the keyboard-focused row. */
+.arborist-tree .tree-actions {
+  display: none;
   flex-shrink: 0;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--space-1);
-  height: var(--toolbar-h);
-  padding: 0 var(--space-1) 0 var(--space-2);
-  overflow: hidden;
-  border-bottom: 1px solid var(--border);
-  background: var(--surface-toolbar);
-  font-family: var(--font-mono);
-  font-size: var(--fs-mono);
-  font-weight: var(--fw-strong);
-  white-space: nowrap;
+  margin-left: auto;
+  padding-left: var(--space-1);
 }
 
-.selected-title > div {
+.arborist-tree-row:hover .tree-actions,
+.arborist-tree .tree-item.is-focused .tree-actions {
   display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
 }
 
-.selected-title button {
-  font-family: var(--font-ui);
-}
-
-.selected-close-btn {
+.arborist-tree .row-action {
+  position: relative;
   display: inline-flex;
-  flex-shrink: 0;
   align-items: center;
   justify-content: center;
   width: var(--hit);
-  height: var(--hit);
+  height: var(--row-h);
   padding: 0;
   border: 0;
   border-radius: var(--radius);
   background: transparent;
   color: var(--text-secondary);
+  cursor: pointer;
 }
 
-.selected-close-btn:hover {
-  background: var(--surface-hover);
+/* NOTE(hackerwins): Rows are 20px; the pseudo-element gives the 24px hit area. */
+.arborist-tree .row-action::before {
+  position: absolute;
+  inset: -2px 0;
+  content: '';
+}
+
+.arborist-tree .row-action:hover {
+  background: var(--surface-active);
   color: var(--text);
 }
 
-.toggle-removed-node-btn {
+.arborist-tree .row-action svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* Toolbar: document key, search, copy status, Presence pane toggle */
+.document-toolbar .doc-select {
+  min-width: 0;
+  max-width: 40%;
   height: var(--row-h);
-  padding: 0 var(--space-2);
-  border: 1px solid var(--border);
+  padding: 0 var(--space-1);
+  border: 1px solid transparent;
   border-radius: var(--radius);
-  background: var(--surface);
-  color: var(--accent-text);
-  font-size: var(--fs-small);
-  font-weight: 400;
-}
-
-.toggle-removed-node-btn:hover {
-  background: var(--surface-hover);
-}
-
-.selected-view-tabmenu {
-  position: absolute;
-  top: var(--space-1);
-  right: 0;
-  z-index: 2;
-  display: flex;
-  margin-right: var(--space-3);
-  overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--surface);
-}
-
-.selected-view-btn {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: var(--hit);
-  height: var(--hit);
-  border: none;
-  border-right: 1px solid var(--border);
   background: transparent;
+  color: var(--text);
+  font-size: var(--fs-ui);
+  font-weight: var(--fw-strong);
+}
+
+.document-toolbar .doc-select:hover {
+  border-color: var(--border);
+  background: var(--surface);
+}
+
+.document-toolbar .toolbar-title {
+  flex-shrink: 1;
+  max-width: 40%;
+}
+
+.document-search {
+  display: inline-flex;
+  flex: 0 1 260px;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 96px;
+  height: var(--row-h);
+  padding: 0 var(--space-1);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
   color: var(--text-secondary);
 }
 
-.selected-view-btn:last-child {
-  border-right: none;
+.document-search:focus-within {
+  border-color: var(--accent);
 }
 
-.selected-view-btn:hover {
-  background: var(--surface-hover);
-  color: var(--text);
+.document-search svg {
+  flex-shrink: 0;
+  width: 12px;
+  height: 12px;
 }
 
-.selected-view-btn.is-selected {
-  background: var(--surface-selected);
-  color: var(--accent-text);
-}
-
-.selected-view-tab {
-  position: relative;
+.document-search input {
+  flex: 1;
+  min-width: 0;
   height: 100%;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-ui);
+}
+
+.document-search input::placeholder {
+  color: var(--text-secondary);
+}
+
+.document-search input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.document-search-count {
+  flex-shrink: 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-small);
+  font-variant-numeric: tabular-nums;
+}
+
+.document-copied {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-size: var(--fs-small);
+  text-overflow: ellipsis;
+}
+
+/* Split: Detail below the tree, or beside it in a wide pane */
+.document-split {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+
+.document-split.is-stacked {
+  flex-direction: column;
+}
+
+.document-split-tree {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-width: 120px;
+  min-height: 120px;
+}
+
+.document-split-detail {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.document-split-separator {
+  flex-shrink: 0;
+  background: var(--border);
+  touch-action: none;
+}
+
+.is-stacked > .document-split-separator {
+  height: 1px;
+  margin: -2px 0;
+  border-block: 2px solid transparent;
+  background-clip: padding-box;
+  cursor: row-resize;
+}
+
+.is-side > .document-split-separator {
+  width: 1px;
+  margin: 0 -2px;
+  border-inline: 2px solid transparent;
+  background-clip: padding-box;
+  cursor: col-resize;
+}
+
+.document-split-separator:hover,
+.document-split-separator:focus-visible {
+  background-color: var(--accent);
+}
+
+/* Detail: the selected node */
+.selected-content {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.selected-view {
+  flex: 1;
+  min-height: 0;
   overflow: auto;
+}
+
+.detail-header {
+  padding-left: var(--space-2);
+}
+
+.detail-path {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: var(--fs-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.detail-header .text-btn {
+  height: var(--row-h);
+  font-size: var(--fs-small);
+}
+
+.json-detail {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+
+.json-detail .prism-code {
+  flex: 1;
+  height: auto;
+  overflow: visible;
+}
+
+.detail-cap {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  border-top: 1px solid var(--divider);
+  color: var(--text-secondary);
+  font-size: var(--fs-small);
+}
+
+.detail-cap .text-btn {
+  height: var(--row-h);
+  font-size: var(--fs-small);
+}
+
+.tree-graph {
+  padding-top: var(--space-1);
   white-space: nowrap;
 }
 
@@ -271,10 +431,6 @@
 
 .tree-node.text {
   display: inline-block;
-}
-
-.selected-content.hide-removed-node .tree-node.removed {
-  display: none;
 }
 
 .tree-node .node-item {

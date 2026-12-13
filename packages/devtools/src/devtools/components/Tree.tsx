@@ -15,49 +15,51 @@
  */
 
 import classNames from 'classnames';
-import { useMemo } from 'react';
+import type { MutableRefObject, ReactNode } from 'react';
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { Tree as ArboristTree } from 'react-arborist';
-import type { NodeRendererProps } from 'react-arborist';
+import type { NodeApi, NodeRendererProps, TreeApi } from 'react-arborist';
 import useResizeObserver from 'use-resize-observer';
 
 import { useSelectedNode } from '../contexts/SelectedNode';
-import { useSelectedPresence } from '../contexts/SelectedPresence';
-import type { Devtools, Json } from '@yorkie-js/sdk';
+import type { Devtools } from '@yorkie-js/sdk';
 
 import {
   ArrayIcon,
   ChevronDownIcon,
   ChevronRightIcon,
+  CopyIcon,
   CounterIcon,
   ObjectIcon,
   PrimitiveIcon,
   TextIcon,
   TreeIcon,
-  UserIcon,
 } from '../icons';
-import { stringifyValue } from '../stringify';
+import {
+  changeRelation,
+  childCountLabel,
+  childPath,
+  collapsedState,
+  forEachElement,
+  isContainer,
+  matchesQuery,
+  previewValue,
+  rowPreview,
+  shouldStartCollapsed,
+} from './document/model';
 
 export type RootTreeNode = Devtools.JSONElement & {
   id: string;
   path: string;
   isLastChild?: boolean;
 };
-
-export type UserNode = Devtools.Client & {
-  id: string;
-  type: 'USER';
-};
-export type PresenceJsonNode = {
-  id: string;
-  // NOTE(hackerwins): The owner and the key are carried apart from `id`. A
-  // presence key may contain `-`, so splitting the id cannot recover them.
-  clientID: string;
-  key: string;
-  value: Json;
-  isLastChild: boolean;
-  type: 'JSON';
-};
-export type PresenceTreeNode = UserNode | PresenceJsonNode;
 
 const RootPath = '$';
 // NOTE(hackerwins): These match `--row-h` and `--indent` in tokens.css.
@@ -94,247 +96,270 @@ const TypeIcon = ({ type }) => {
       return <TreeIcon />;
     case 'YORKIE_COUNTER':
       return <CounterIcon />;
-    case 'USER':
-      return <UserIcon />;
     default:
       return null;
   }
 };
 
 /**
- * `RootNodeRenderer` handles the rendering of root nodes
+ * `DocumentTreeContext` carries what the Document pane decides for its rows:
+ * the search query, the paths the selected change touched and the actions a
+ * row offers. react-arborist calls the renderer itself, so these cannot be
+ * props.
  */
-function RootNodeRenderer(props: NodeRendererProps<RootTreeNode>) {
-  const type = props.node.data.type.split('YORKIE_')[1].toLowerCase();
-  const [selectedNode, setSelectedNode] = useSelectedNode();
+type DocumentTreeContextValue = {
+  query: string;
+  touchedPaths: ReadonlyArray<string>;
+  onCopy: (what: 'path' | 'value', node: RootTreeNode) => void;
+};
+const DocumentTreeContext = createContext<DocumentTreeContextValue>({
+  query: '',
+  touchedPaths: [],
+  onCopy: () => {},
+});
 
-  switch (props.node.data.type) {
-    case 'YORKIE_OBJECT':
-    case 'YORKIE_ARRAY':
-      return (
-        <div
-          style={props.style}
-          onClick={() => props.node.toggle()}
-          className="tree-wrap"
-        >
-          <span
-            className={classNames(
-              'tree-item',
-              props.node.data.isLastChild && 'last-child',
-            )}
-          >
-            <Disclosure isOpen={props.node.isOpen} />
-            <span className={classNames('icon', type)} title={type}>
-              <TypeIcon type={props.node.data.type} />
-            </span>
-            <span className="tree-key">{props.node.data.key}</span>
-            <span className="timeticket">{props.node.data.createdAt}</span>
-          </span>
-        </div>
-      );
-    default:
-      return (
-        <div
-          style={props.style}
-          onClick={() => {
-            if (props.node.data?.id === selectedNode?.id) {
-              return;
-            }
-            setSelectedNode(props.node.data);
-          }}
-          className="tree-wrap"
-        >
-          <span
-            className={classNames(
-              'tree-item',
-              props.node.data.isLastChild && 'last-child',
-              selectedNode?.id === props.node.data.id && 'is-selected',
-            )}
-          >
-            <Disclosure />
-            <span className={classNames('icon', type)} title={type}>
-              <TypeIcon type={props.node.data.type} />
-            </span>
-            <span className="tree-key">{props.node.data.key}</span>
-            <span className="tree-colon">:</span>
-            <span className="tree-value">
-              {stringifyValue(props.node.data.value)}
-            </span>
-            <span className="timeticket">{props.node.data.createdAt}</span>
-          </span>
-        </div>
-      );
+const TimeticketTitle = 'Timeticket (lamport:actor:delimiter)';
+
+/** `CopyPathIcon` is a link glyph for "Copy path". */
+const CopyPathIcon = () => (
+  <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+    <path
+      d="M6.5 9.5l3-3M7 4.5l1-1a2.5 2.5 0 013.5 3.5l-1 1M9 11.5l-1 1A2.5 2.5 0 014.5 9l1-1"
+      stroke="currentColor"
+      strokeWidth="1.3"
+      strokeLinecap="round"
+    />
+  </svg>
+);
+
+/**
+ * `Highlighted` marks every occurrence of `query` in `text`.
+ */
+export function Highlighted({ text, query }: { text: string; query: string }) {
+  const q = query.trim().toLowerCase();
+  if (!q || !text) return <>{text}</>;
+  const lower = text.toLowerCase();
+  const parts: Array<ReactNode> = [];
+  let from = 0;
+  for (let i = lower.indexOf(q); i !== -1; i = lower.indexOf(q, from)) {
+    if (i > from) parts.push(text.slice(from, i));
+    parts.push(
+      <mark key={i} className="search-hit">
+        {text.slice(i, i + q.length)}
+      </mark>,
+    );
+    from = i + q.length;
   }
+  if (from < text.length) parts.push(text.slice(from));
+  return <>{parts}</>;
 }
 
 /**
- * `PresenceNodeRenderer` handles the rendering of presence nodes
+ * `RootNodeRenderer` handles the rendering of root nodes
  */
-function PresenceNodeRenderer(props: NodeRendererProps<PresenceTreeNode>) {
-  const [selectedPresence, setSelectedPresence] = useSelectedPresence();
+function RootNodeRenderer(props: NodeRendererProps<RootTreeNode>) {
+  const { node, style } = props;
+  const data = node.data;
+  const type = data.type.split('YORKIE_')[1].toLowerCase();
+  const [selectedNode] = useSelectedNode();
+  const { query, touchedPaths, onCopy } = useContext(DocumentTreeContext);
+  const container = isContainer(data);
+  // NOTE(hackerwins): The preview is bounded (PreviewMaxChars), so a 200 KB
+  // Text costs a few hundred characters per render instead of a full
+  // `JSON.stringify` into one span.
+  const preview = useMemo(
+    () => (container ? '' : previewValue(data)),
+    [container, data],
+  );
+  const relation = changeRelation(data.path, touchedPaths);
+  const marked =
+    relation === 'changed' || (relation === 'contains' && node.isClosed);
 
-  switch (props.node.data.type) {
-    case 'USER':
-      return (
-        <div
-          style={props.style}
-          onClick={() => props.node.toggle()}
-          className="tree-wrap"
-        >
-          <span className="tree-item">
-            <Disclosure isOpen={props.node.isOpen} />
-            <span className={classNames('icon', 'user')}>
-              <TypeIcon type="USER" />
-            </span>
-            <span className="tree-key">{props.node.data.clientID}</span>
-          </span>
-        </div>
-      );
-    case 'JSON':
-      return (
-        <div
-          style={props.style}
-          onClick={() => {
-            if (props.node.data?.id === selectedPresence?.id) {
-              return;
-            }
-            setSelectedPresence(props.node.data as PresenceJsonNode);
-          }}
-          className="tree-wrap"
-        >
-          <span
-            className={classNames(
-              'tree-item',
-              props.node.data.isLastChild && 'last-child',
-              selectedPresence?.id === props.node.data.id && 'is-selected',
-            )}
-          >
-            <Disclosure />
-            <span className="tree-key">{props.node.data.key}</span>
+  return (
+    <div
+      style={style}
+      className={classNames(
+        'tree-wrap',
+        marked && relation === 'changed' && 'is-changed',
+        marked && relation === 'contains' && 'contains-change',
+      )}
+      title={
+        !marked
+          ? undefined
+          : relation === 'changed'
+            ? 'Changed by the selected change'
+            : 'Contains a change from the selected change'
+      }
+    >
+      <span
+        className={classNames(
+          'tree-item',
+          data.isLastChild && 'last-child',
+          selectedNode?.id === data.id && 'is-selected',
+          node.isFocused && node.tree.isFocused && 'is-focused',
+        )}
+      >
+        <Disclosure isOpen={container ? node.isOpen : undefined} />
+        <span className={classNames('icon', type)} title={type}>
+          <TypeIcon type={data.type} />
+        </span>
+        <span className="tree-key">
+          <Highlighted text={data.key ?? ''} query={query} />
+        </span>
+        {container ? (
+          <span className="tree-count">{childCountLabel(data)}</span>
+        ) : (
+          <>
             <span className="tree-colon">:</span>
             <span className="tree-value">
-              {stringifyValue(props.node.data.value)}
+              <Highlighted text={preview} query={query} />
             </span>
-          </span>
-        </div>
-      );
-    default:
-      return null;
-  }
+          </>
+        )}
+        <span className="timeticket" title={TimeticketTitle}>
+          {data.createdAt}
+        </span>
+        <span className="tree-actions">
+          <button
+            type="button"
+            tabIndex={-1}
+            className="row-action"
+            aria-label="Copy path"
+            title="Copy path"
+            onClick={(e) => {
+              e.stopPropagation();
+              onCopy('path', data);
+            }}
+          >
+            <CopyPathIcon />
+          </button>
+          <button
+            type="button"
+            tabIndex={-1}
+            className="row-action"
+            aria-label="Copy value"
+            title="Copy value (JSON)"
+            onClick={(e) => {
+              e.stopPropagation();
+              onCopy('value', data);
+            }}
+          >
+            <CopyIcon />
+          </button>
+        </span>
+      </span>
+    </div>
+  );
 }
 
 /**
  * `rootChildAccessor` returns the children of the document node.
  */
 function rootChildAccessor(node: RootTreeNode): Array<RootTreeNode> {
-  if (!(node.type === 'YORKIE_OBJECT' || node.type === 'YORKIE_ARRAY')) {
+  if (!isContainer(node)) {
     return null;
   }
   const children = Object.values(node.value) as Array<Devtools.JSONElement>;
   const length = children.length;
-  const res = children.map((v, i) => {
-    const path = `${node.path}.${v.key}`;
-    if (v.type === 'YORKIE_OBJECT' || v.type === 'YORKIE_ARRAY') {
-      return {
-        ...v,
-        id: path,
-        path,
-        isLastChild: i === length - 1,
-      };
-    } else {
-      return {
-        ...v,
-        id: path,
-        path,
-        isLastChild: i === length - 1,
-      };
-    }
+  return children.map((v, i) => {
+    const path = childPath(node.path, v.key);
+    return { ...v, id: path, path, isLastChild: i === length - 1 };
   });
-  return res;
 }
 
-/**
- * `presenceChildAccessor` returns the children of the presence node.
- */
-export function presenceChildAccessor(
-  node: PresenceTreeNode,
-): Array<PresenceJsonNode> {
-  if (node.type !== 'USER') return null;
-  const length = Object.keys(node.presence).length;
-  return Object.keys(node.presence)
-    .sort()
-    .map((key, i) => ({
-      key,
-      value: node.presence[key],
-      id: `${node.clientID}-${key}`,
-      clientID: node.clientID,
-      type: 'JSON',
-      isLastChild: i === length - 1,
-    }));
-}
+const searchMatch = (node: NodeApi<RootTreeNode>, term: string) =>
+  matchesQuery(node.data.key, rowPreview(node.data), term);
+
+type RootTreeProps = {
+  root: Devtools.JSONElement;
+  query: string;
+  touchedPaths: ReadonlyArray<string>;
+  onCopy: DocumentTreeContextValue['onCopy'];
+  onOpen: (node: RootTreeNode) => void;
+  apiRef: MutableRefObject<TreeApi<RootTreeNode> | undefined>;
+};
 
 /**
- * `PresenceTree` renders the presences of the document.
+ * `DocumentArborist` is mounted once per document, so `initialOpenState`,
+ * which react-arborist reads only when it mounts, sees that document.
  */
-export function PresenceTree({
-  presences,
-}: {
-  presences: Array<Devtools.Client>;
-}) {
+function DocumentArborist({
+  root,
+  query,
+  touchedPaths,
+  onCopy,
+  onOpen,
+  apiRef,
+}: RootTreeProps) {
   const { ref, width, height } = useResizeObserver();
-  const data = useMemo(() => {
-    const presenceNodes: Array<PresenceTreeNode> = presences.map((client) => ({
-      ...client,
-      id: client.clientID,
-      type: 'USER',
-    }));
-    return presenceNodes;
-  }, [presences]);
+  const data = useMemo<Array<RootTreeNode>>(
+    () => [{ ...root, id: RootPath, path: RootPath }],
+    [root],
+  );
+  const [initialOpenState] = useState(() => collapsedState(root));
+  const seen = useRef<Set<string> | undefined>(undefined);
+
+  // NOTE(hackerwins): The collapse rule applies to a container the first time
+  // it appears. One that grows past the threshold later, or one the user
+  // opened, keeps its state.
+  useEffect(() => {
+    const first = seen.current === undefined;
+    if (first) seen.current = new Set();
+    forEachElement(root, (el, path) => {
+      if (!isContainer(el) || seen.current.has(path)) return;
+      seen.current.add(path);
+      if (!first && shouldStartCollapsed(el, path)) apiRef.current?.close(path);
+    });
+  }, [root, apiRef]);
+
+  const context = useMemo(
+    () => ({ query, touchedPaths, onCopy }),
+    [query, touchedPaths, onCopy],
+  );
 
   return (
-    <div ref={ref} className="arborist-tree-container">
-      <ArboristTree
-        data={data}
-        className="arborist-tree"
-        rowClassName="arborist-tree-row"
-        indent={RowIndent}
-        rowHeight={RowHeight}
-        height={height}
-        width={width}
-        childrenAccessor={presenceChildAccessor}
-      >
-        {PresenceNodeRenderer}
-      </ArboristTree>
-    </div>
+    <DocumentTreeContext.Provider value={context}>
+      <div ref={ref} className="arborist-tree-container">
+        <ArboristTree
+          ref={apiRef}
+          data={data}
+          className="arborist-tree"
+          rowClassName="arborist-tree-row"
+          indent={RowIndent}
+          rowHeight={RowHeight}
+          height={height}
+          width={width}
+          childrenAccessor={rootChildAccessor}
+          initialOpenState={initialOpenState}
+          searchTerm={query}
+          searchMatch={searchMatch}
+          disableDrag
+          disableDrop
+          disableEdit
+          onActivate={(node) => {
+            // NOTE(hackerwins): A click or Space activates a row. A container
+            // toggles, as in the Elements panel; a leaf opens Detail. Enter
+            // opens Detail for either (handled by the Document pane).
+            if (isContainer(node.data)) {
+              node.toggle();
+            } else {
+              onOpen(node.data);
+            }
+          }}
+        >
+          {RootNodeRenderer}
+        </ArboristTree>
+      </div>
+    </DocumentTreeContext.Provider>
   );
 }
 
 /**
  * `RootTree` renders the root object of the document.
  */
-export function RootTree({ root }: { root: Devtools.JSONElement }) {
-  const { ref, width, height } = useResizeObserver();
-  const data = useMemo(() => {
-    const rootNode: Array<RootTreeNode> = root
-      ? [{ ...root, id: RootPath, path: RootPath }]
-      : [];
-    return rootNode;
-  }, [root]);
-
-  return (
-    <div ref={ref} className="arborist-tree-container">
-      <ArboristTree
-        data={data}
-        className="arborist-tree"
-        rowClassName="arborist-tree-row"
-        indent={RowIndent}
-        rowHeight={RowHeight}
-        height={height}
-        width={width}
-        childrenAccessor={rootChildAccessor}
-      >
-        {RootNodeRenderer}
-      </ArboristTree>
-    </div>
-  );
+export function RootTree(props: RootTreeProps & { docKey: string }) {
+  if (!props.root) {
+    return <div className="arborist-tree-container" />;
+  }
+  return <DocumentArborist key={props.docKey} {...props} />;
 }
