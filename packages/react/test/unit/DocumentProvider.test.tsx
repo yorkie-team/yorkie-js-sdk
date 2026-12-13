@@ -19,6 +19,7 @@
 // `retry()`, and an attach never outlives the effect run that started it.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import type { Mock } from 'vitest';
 import { act, render } from '@testing-library/react';
 import { Code, SyncMode, YorkieError } from '@yorkie-js/sdk';
 import { YorkieProvider } from '../../src/YorkieProvider';
@@ -33,12 +34,12 @@ type MockDoc = {
 };
 
 type MockClient = {
-  activate: ReturnType<typeof vi.fn>;
-  deactivate: ReturnType<typeof vi.fn>;
+  activate: Mock<() => Promise<void>>;
+  deactivate: Mock<() => Promise<void>>;
   isActive: () => boolean;
-  attach: ReturnType<typeof vi.fn>;
-  detach: ReturnType<typeof vi.fn>;
-  has: ReturnType<typeof vi.fn>;
+  attach: Mock<(doc: MockDoc) => Promise<void>>;
+  detach: Mock<(doc: MockDoc) => Promise<void>>;
+  has: Mock<(key: string) => boolean>;
 };
 
 type YorkieState = {
@@ -62,10 +63,11 @@ const mocks = vi.hoisted(() => ({
 
 /**
  * `makeClient` builds a client mock whose `has` reflects what it attached.
+ * Like the real client, it refuses an attach while it is not active and a
+ * second attach of a key it holds, and deactivating it lets go of every key.
  */
-function makeClient(): MockClient {
+function makeClient(active = false): MockClient {
   const attached = new Set<string>();
-  let active = false;
   return {
     activate: vi.fn(async () => {
       if (mocks.activateFailures > 0) {
@@ -76,9 +78,19 @@ function makeClient(): MockClient {
     }),
     deactivate: vi.fn(async () => {
       active = false;
+      attached.clear();
     }),
     isActive: () => active,
     attach: vi.fn(async (doc: MockDoc) => {
+      if (!active) {
+        throw new YorkieError(Code.ErrClientNotActivated, 'not active');
+      }
+      if (attached.has(doc.key)) {
+        throw new YorkieError(
+          Code.ErrAlreadyAttached,
+          `${doc.key} is already attached`,
+        );
+      }
       if (mocks.attachFailures > 0) {
         mocks.attachFailures--;
         throw new Error('transient attach failure');
@@ -170,12 +182,15 @@ const permanent = () =>
   new YorkieError(Code.ErrPermissionDenied, 'permission denied');
 
 let docState: ReturnType<typeof useDocument> | undefined;
+// Every `error` a `DocProbe` rendered, in order.
+const errorsSeen: Array<Error | undefined> = [];
 
 /**
  * `DocProbe` records what `useDocument` exposes on each render.
  */
 function DocProbe() {
   docState = useDocument();
+  errorsSeen.push(docState.error);
   return null;
 }
 
@@ -188,6 +203,19 @@ function attachedKeys(client: MockClient) {
 
 let client: MockClient;
 
+/**
+ * `provide` makes `useYorkie` return `yorkie` from the next render on.
+ */
+function provide(yorkie: Partial<YorkieState>) {
+  mocks.yorkie = {
+    client,
+    loading: false,
+    error: undefined,
+    retry: vi.fn(),
+    ...yorkie,
+  };
+}
+
 beforeEach(() => {
   vi.useFakeTimers({
     toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'],
@@ -196,7 +224,7 @@ beforeEach(() => {
   mocks.clients.length = 0;
   mocks.activateFailures = 0;
   mocks.attachFailures = 0;
-  client = makeClient();
+  client = makeClient(true);
   mocks.yorkie = {
     client,
     loading: false,
@@ -204,6 +232,7 @@ beforeEach(() => {
     retry: vi.fn(),
   };
   docState = undefined;
+  errorsSeen.length = 0;
 });
 
 afterEach(() => {
@@ -371,6 +400,203 @@ describe('DocumentProvider attach recovery', () => {
     expect(docState?.error).toBeUndefined();
   });
 
+  it('waits for the detach of a key that comes back after another key', async () => {
+    const { rerender } = render(
+      <DocumentProvider docKey="doc-1">
+        <DocProbe />
+      </DocumentProvider>,
+    );
+    await flush();
+    expect(docState?.doc).toBe(mocks.docs[0]);
+
+    // The detach of doc-1 takes a round trip that outlasts two key changes.
+    const slow = deferred();
+    const detachNow = client.detach.getMockImplementation()!;
+    client.detach.mockImplementationOnce(async (doc: MockDoc) => {
+      await slow.promise;
+      return detachNow(doc);
+    });
+    rerender(
+      <DocumentProvider docKey="doc-2">
+        <DocProbe />
+      </DocumentProvider>,
+    );
+    await flush();
+    rerender(
+      <DocumentProvider docKey="doc-1">
+        <DocProbe />
+      </DocumentProvider>,
+    );
+    await flush();
+    // Attaching doc-1 now would be refused with `ErrAlreadyAttached`.
+    expect(attachedKeys(client)).toEqual(['doc-1', 'doc-2']);
+
+    slow.resolve();
+    await flush();
+
+    expect(attachedKeys(client)).toEqual(['doc-1', 'doc-2', 'doc-1']);
+    expect(docState?.error).toBeUndefined();
+    expect((docState?.doc as unknown as MockDoc).key).toBe('doc-1');
+  });
+
+  it('waits for the detach of the provider it replaces for the same key', async () => {
+    const slow = deferred();
+    const detachNow = client.detach.getMockImplementation()!;
+    client.detach.mockImplementationOnce(async (doc: MockDoc) => {
+      await slow.promise;
+      return detachNow(doc);
+    });
+    const first = render(
+      <DocumentProvider docKey="doc-1">
+        <DocProbe />
+      </DocumentProvider>,
+    );
+    await flush();
+    first.unmount();
+
+    render(
+      <DocumentProvider docKey="doc-1">
+        <DocProbe />
+      </DocumentProvider>,
+    );
+    await flush();
+    expect(client.attach).toHaveBeenCalledTimes(1);
+
+    slow.resolve();
+    await flush();
+
+    expect(client.attach).toHaveBeenCalledTimes(2);
+    expect(docState?.error).toBeUndefined();
+    expect(docState?.doc).toBe(mocks.docs[1]);
+  });
+
+  it('stays quiet when the client goes away in the render that changes the key', async () => {
+    const { rerender } = render(
+      <DocumentProvider docKey="doc-1">
+        <DocProbe />
+      </DocumentProvider>,
+    );
+    await flush();
+    const seen: Array<Error | undefined> = [];
+    const probe = () => {
+      seen.push(docState?.error);
+    };
+
+    // One render changes the client and the key. The provider has torn the
+    // old client down by the time the document's effect runs, but this
+    // render still names it: the provider's own update comes next.
+    await client.deactivate();
+    rerender(
+      <DocumentProvider docKey="doc-2">
+        <DocProbe />
+      </DocumentProvider>,
+    );
+    await flush();
+    probe();
+    expect(attachedKeys(client)).toEqual(['doc-1', 'doc-2']);
+
+    provide({ loading: true });
+    rerender(
+      <DocumentProvider docKey="doc-2">
+        <DocProbe />
+      </DocumentProvider>,
+    );
+    await flush();
+    probe();
+    expect(docState?.loading).toBe(true);
+
+    const next = makeClient(true);
+    provide({ client: next });
+    rerender(
+      <DocumentProvider docKey="doc-2">
+        <DocProbe />
+      </DocumentProvider>,
+    );
+    await flush(RecoveryWindowMs);
+    probe();
+
+    expect(seen).toEqual([undefined, undefined, undefined]);
+    expect(attachedKeys(next)).toEqual(['doc-2']);
+    // The refused attach was not retried on the old client.
+    expect(attachedKeys(client)).toEqual(['doc-1', 'doc-2']);
+    expect(docState?.doc).toBe(mocks.docs[2]);
+  });
+
+  it('stays quiet when the client goes away while the attach is in flight', async () => {
+    const pending = deferred();
+    client.attach.mockImplementationOnce(async () => {
+      await pending.promise;
+      throw new YorkieError(Code.ErrClientNotActivated, 'lost its session');
+    });
+    const { rerender } = render(
+      <DocumentProvider docKey="doc-1">
+        <DocProbe />
+      </DocumentProvider>,
+    );
+    await flush();
+
+    // The provider's deferred deactivate lands before its next render.
+    await client.deactivate();
+    pending.resolve();
+    await flush();
+    expect(docState?.error).toBeUndefined();
+
+    const next = makeClient(true);
+    provide({ client: next });
+    rerender(
+      <DocumentProvider docKey="doc-1">
+        <DocProbe />
+      </DocumentProvider>,
+    );
+    await flush(RecoveryWindowMs);
+
+    expect(docState?.error).toBeUndefined();
+    expect(attachedKeys(next)).toEqual(['doc-1']);
+    expect(docState?.doc).toBe(mocks.docs[1]);
+  });
+
+  it('reports a gone client once no new client comes', async () => {
+    await client.deactivate();
+    render(
+      <DocumentProvider docKey="doc-1">
+        <DocProbe />
+      </DocumentProvider>,
+    );
+    await flush();
+    expect(docState?.error).toBeUndefined();
+    expect(docState?.loading).toBe(true);
+
+    await flush(RecoveryWindowMs);
+
+    expect(client.attach).toHaveBeenCalledTimes(1);
+    expect(docState?.loading).toBe(false);
+    expect((docState?.error as YorkieError).code).toBe(
+      Code.ErrClientNotActivated,
+    );
+  });
+
+  it('clears an attach error once the next client is loading', async () => {
+    client.attach.mockRejectedValueOnce(permanent());
+    const { rerender } = render(
+      <DocumentProvider docKey="doc-1">
+        <DocProbe />
+      </DocumentProvider>,
+    );
+    await flush();
+    expect(docState?.error).toBeInstanceOf(YorkieError);
+
+    provide({ loading: true });
+    rerender(
+      <DocumentProvider docKey="doc-1">
+        <DocProbe />
+      </DocumentProvider>,
+    );
+    await flush();
+
+    expect(docState?.loading).toBe(true);
+    expect(docState?.error).toBeUndefined();
+  });
+
   it('shows the client error and attaches once the client recovers', async () => {
     const clientError = new Error('activate failed');
     const clientRetry = vi.fn();
@@ -434,6 +660,34 @@ describe('DocumentProvider under YorkieProvider', () => {
 
     expect(docState?.error).toBeUndefined();
     expect(docState?.doc).toBeDefined();
+  });
+
+  it('moves to the next client when it and docKey change in one render', async () => {
+    const tree = (clientKey: string, docKey: string) => (
+      <YorkieProvider
+        apiKey="k"
+        rpcAddr="http://localhost"
+        clientKey={clientKey}
+      >
+        <DocumentProvider docKey={docKey}>
+          <DocProbe />
+        </DocumentProvider>
+      </YorkieProvider>
+    );
+    const { rerender } = render(tree('a', 'doc-1'));
+    await flush();
+    const [first] = mocks.clients;
+    expect(attachedKeys(first)).toEqual(['doc-1']);
+    errorsSeen.length = 0;
+
+    rerender(tree('b', 'doc-2'));
+    await flush(RecoveryWindowMs);
+
+    const second = mocks.clients[1];
+    expect(errorsSeen.filter(Boolean)).toEqual([]);
+    expect(first.isActive()).toBe(false);
+    expect(attachedKeys(second)).toEqual(['doc-2']);
+    expect(docState?.doc).toBe(second.attach.mock.calls[0][0]);
   });
 
   it('recovers when attach() rejects once', async () => {
