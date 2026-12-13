@@ -26,6 +26,8 @@
  *            PR branch) and print the Markdown to paste into the PR body.
  *
  * Run the commands from the repo root; relative paths resolve from there.
+ * `--root` and `--steps` run code from the checkout or module they name;
+ * point them only at checkouts you trust.
  *
  *   node scripts/capture-before-after/index.mjs shoot --root ../main \
  *     --scenario full --out .captures/before/full.png
@@ -257,7 +259,8 @@ async function shoot(args) {
   );
   const scenario = typeof args.scenario === 'string' ? args.scenario : 'full';
   const scenarioFile = path.join(toolDir, 'scenarios', `${scenario}.ts`);
-  if (!fs.existsSync(scenarioFile)) {
+  // A scenario is a file name, so a path or `..` must not reach `path.join`.
+  if (!/^[a-z0-9-]+$/.test(scenario) || !fs.existsSync(scenarioFile)) {
     const known = fs
       .readdirSync(path.join(toolDir, 'scenarios'))
       .map((f) => f.replace(/\.ts$/, ''));
@@ -483,7 +486,7 @@ function publish(args) {
     lines.push(
       `### ${title}`,
       '',
-      `<img src="${raw}/${f}" alt="${title}: before and after">`,
+      `<img src="${raw}/${encodeURIComponent(f)}" alt="${title}: before and after">`,
       '',
     );
   }
