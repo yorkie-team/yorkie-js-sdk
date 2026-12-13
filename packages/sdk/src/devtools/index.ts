@@ -164,6 +164,12 @@ const registrationsByDocKey = new Map<string, Array<Registration>>();
 const ownerByDocKey = new Map<string, object>();
 
 /**
+ * `lastCheckpointByDocKey` holds the checkpoint last sent to the panel for
+ * each key, as `clientSeq:serverSeq:since`. A full sync clears it.
+ */
+const lastCheckpointByDocKey = new Map<string, string>();
+
+/**
  * `sendFullSync` hands the panel the whole recording of the given key. It is
  * sent when the panel asks, and again whenever the recording behind the key is
  * replaced, because the panel has no way to notice that on its own.
@@ -172,6 +178,10 @@ function sendFullSync(docKey: string): void {
   if (getDevtoolsStatus(docKey) !== 'synced') {
     return;
   }
+
+  // NOTE(hackerwins): A full sync makes the panel drop the checkpoint it
+  // held, so the one that follows has to go out even if it is unchanged.
+  lastCheckpointByDocKey.delete(docKey);
 
   sendToPanel({
     msg: 'doc::sync::full',
@@ -199,10 +209,20 @@ function sendCheckpoint(docKey: string): void {
     return;
   }
 
+  // NOTE(hackerwins): The Document reports its checkpoint on every pushpull,
+  // even when nothing moved. Each message costs the panel a pass over the
+  // recording and a re-render, so an unchanged checkpoint is not sent again.
+  const checkpoint = owner.checkpoint();
+  const signature = `${checkpoint.clientSeq}:${checkpoint.serverSeq}:${owner.since}`;
+  if (lastCheckpointByDocKey.get(docKey) === signature) {
+    return;
+  }
+  lastCheckpointByDocKey.set(docKey, signature);
+
   sendToPanel({
     msg: 'doc::checkpoint',
     docKey,
-    ...owner.checkpoint(),
+    ...checkpoint,
     since: owner.since,
   });
 }
@@ -710,6 +730,7 @@ export function setupDevtools<T, P extends Indexable>(
     // behind would keep `isPanelConnected` reporting a panel that has closed.
     if (remaining.length === 0) {
       devtoolsStatusByDocKey.delete(doc.getKey());
+      lastCheckpointByDocKey.delete(doc.getKey());
     }
   });
 }

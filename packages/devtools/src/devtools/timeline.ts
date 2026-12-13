@@ -16,6 +16,7 @@
 
 import { Change, DocEventType, type Devtools } from '@yorkie-js/sdk';
 import { replaceBigInts } from './stringify';
+import { compareVersions } from './version';
 
 /**
  * `DocEventScope` represents the scope of the document event.
@@ -690,12 +691,24 @@ export function deriveSyncStates(
 }
 
 /**
+ * `LastSDKWithoutCheckpoint` is the last release of `@yorkie-js/sdk` that does
+ * not send `doc::checkpoint`.
+ *
+ * NOTE(hackerwins): The message ships in the release after this one. A build
+ * from main between the two also reports this version, but it sends the
+ * checkpoint, so the label only names it until the first one arrives.
+ */
+export const LastSDKWithoutCheckpoint = '0.7.32';
+
+/**
  * `syncStateLabel` returns how the change detail names a sync state, like
- * `Pushed (as of server seq 12)`.
+ * `Pushed (as of server seq 12)`. `sdkVersion` is the version the page's SDK
+ * announced, if any.
  */
 export function syncStateLabel(
   state: SyncState,
   checkpoint: Checkpoint | undefined,
+  sdkVersion?: string,
 ): string {
   switch (state) {
     case 'pushed':
@@ -705,7 +718,13 @@ export function syncStateLabel(
     case 'remote':
       return 'From the server';
     case 'unknown':
-      return 'Sync state unknown (SDK too old)';
+      // NOTE(hackerwins): A current SDK also leaves the state unknown until
+      // its first checkpoint arrives, or while no Document on the page is
+      // attached under the key, so the SDK is only blamed when its version
+      // says it predates the checkpoint.
+      return (compareVersions(sdkVersion, LastSDKWithoutCheckpoint) ?? 1) <= 0
+        ? 'Sync state unknown (SDK too old)'
+        : 'Sync state unknown';
     case 'reanchored':
       return 'Sync state unknown (recorded before a re-anchor)';
   }

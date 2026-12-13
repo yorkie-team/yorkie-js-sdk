@@ -667,6 +667,42 @@ describe('Devtools bridge with multiple documents', () => {
     expect(JSON.parse(JSON.stringify(checkpoint))).toEqual(checkpoint);
   });
 
+  it('skips a checkpoint that has not moved until the next full sync', async () => {
+    const key = 'devtools-checkpoint-repeat';
+    const doc = newDoc(key);
+    postFromPanel({ msg: 'devtools::connect' });
+    await flush();
+    postFromPanel({ msg: 'devtools::subscribe', docKey: key });
+    await flush();
+    expect(notificationsOf('doc::checkpoint', key)).toHaveLength(1);
+
+    // A pushpull that moves nothing reports the same checkpoint again.
+    captured.length = 0;
+    doc.acknowledgePushedChanges(doc.createChangePack());
+    doc.acknowledgePushedChanges(doc.createChangePack());
+    await flush();
+    expect(notificationsOf('doc::checkpoint', key)).toEqual([]);
+
+    doc.update((root) => {
+      root.key = 'a1';
+    });
+    doc.acknowledgePushedChanges(doc.createChangePack());
+    doc.acknowledgePushedChanges(doc.createChangePack());
+    await flush();
+    expect(notificationsOf('doc::checkpoint', key)).toEqual([
+      expect.objectContaining({ clientSeq: 1, since: 0 }),
+    ]);
+
+    // A re-subscribe replaces the panel's lists, so the same checkpoint goes
+    // out again after them.
+    captured.length = 0;
+    postFromPanel({ msg: 'devtools::subscribe', docKey: key });
+    await flush();
+    expect(notificationsOf('doc::checkpoint', key)).toEqual([
+      expect.objectContaining({ clientSeq: 1, since: 0 }),
+    ]);
+  });
+
   it('marks the recording before a re-anchor as not comparable', async () => {
     const key = 'devtools-checkpoint-reanchor';
     const doc = newDoc(key);

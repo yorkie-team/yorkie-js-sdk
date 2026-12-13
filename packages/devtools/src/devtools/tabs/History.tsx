@@ -25,6 +25,7 @@ import {
   PrevIcon,
 } from '../icons';
 import { useTimeline } from '../contexts/Timeline';
+import { useSDKVersion } from '../contexts/YorkieSource';
 import { usePanes } from '../contexts/Panes';
 import { ChangeDetail } from '../components/history/ChangeDetail';
 import { TimelineStrip } from '../components/history/TimelineStrip';
@@ -70,6 +71,7 @@ export function History({ style }: { style?: CSSProperties }) {
     syncStates,
     selectedSyncState,
   } = useTimeline();
+  const sdkVersion = useSDKVersion();
   const { historyOpen, setHistoryOpen } = usePanes();
   const [query, setQuery] = useState('');
   const [showDocument, setShowDocument] = useState(true);
@@ -304,6 +306,7 @@ export function History({ style }: { style?: CSSProperties }) {
                 info={selectedChangeInfo}
                 syncState={selectedSyncState}
                 checkpoint={checkpoint}
+                sdkVersion={sdkVersion}
               />
             </div>
           </>

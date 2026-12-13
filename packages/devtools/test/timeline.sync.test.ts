@@ -22,6 +22,7 @@ import {
   isCheckpoint,
   localClientSeq,
   syncStateLabel,
+  LastSDKWithoutCheckpoint,
   syncStateOf,
   toCheckpoint,
 } from '../src/devtools/timeline';
@@ -138,8 +139,35 @@ describe('sync state', () => {
     const cp = { clientSeq: 1, serverSeq: '12' };
     expect(syncStateLabel('pushed', cp)).toBe('Pushed (as of server seq 12)');
     expect(syncStateLabel('pending', cp)).toBe('Pending');
-    expect(syncStateLabel('unknown', undefined)).toBe(
+    expect(syncStateLabel('unknown', undefined)).toBe('Sync state unknown');
+  });
+
+  it('blames the SDK only when its version predates the checkpoint', () => {
+    expect(syncStateLabel('unknown', undefined, '0.7.31')).toBe(
       'Sync state unknown (SDK too old)',
+    );
+    expect(syncStateLabel('unknown', undefined, 'v0.6.0')).toBe(
+      'Sync state unknown (SDK too old)',
+    );
+    expect(syncStateLabel('unknown', undefined, '0.7.32-rc.1')).toBe(
+      'Sync state unknown (SDK too old)',
+    );
+    expect(syncStateLabel('unknown', undefined, LastSDKWithoutCheckpoint)).toBe(
+      'Sync state unknown (SDK too old)',
+    );
+    // A current SDK before its first checkpoint, or with nothing attached.
+    expect(syncStateLabel('unknown', undefined, '0.7.33')).toBe(
+      'Sync state unknown',
+    );
+    expect(syncStateLabel('unknown', undefined, '0.8.0')).toBe(
+      'Sync state unknown',
+    );
+    // Older SDKs announce no version, and a malformed one proves nothing.
+    expect(syncStateLabel('unknown', undefined, undefined)).toBe(
+      'Sync state unknown',
+    );
+    expect(syncStateLabel('unknown', undefined, 'nightly')).toBe(
+      'Sync state unknown',
     );
   });
 });

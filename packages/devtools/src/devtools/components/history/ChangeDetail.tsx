@@ -100,10 +100,12 @@ export function ChangeDetail({
   info,
   syncState,
   checkpoint,
+  sdkVersion,
 }: {
   info: ChangeSummary | undefined;
   syncState?: SyncState;
   checkpoint?: Checkpoint;
+  sdkVersion?: string;
 }) {
   const [rawOpen, setRawOpen] = useState(false);
   const raw = useMemo(
@@ -123,7 +125,7 @@ export function ChangeDetail({
             // NOTE(hackerwins): A remote change says where it came from in
             // its own label, so only local changes add their sync state.
             syncState && event.type === DocEventType.LocalChange
-              ? syncStateLabel(syncState, checkpoint)
+              ? syncStateLabel(syncState, checkpoint, sdkVersion)
               : undefined
           }
         />
