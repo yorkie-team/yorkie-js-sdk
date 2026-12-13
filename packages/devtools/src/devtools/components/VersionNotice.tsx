@@ -30,10 +30,21 @@ const normalizeVersion = (version: string): string =>
 type ParsedVersion = { core: [number, number, number]; prerelease: boolean };
 
 /**
+ * `MaxVersionLength` bounds the version strings `parseVersion` reads.
+ *
+ * NOTE(hackerwins): The version arrives from the inspected page, which can
+ * post anything. No real release is anywhere near this long, so a longer
+ * string is treated as malformed rather than matched.
+ */
+const MaxVersionLength = 64;
+
+/**
  * `parseVersion` reads `major.minor.patch[-pre][+build]`, or returns
- * `undefined` for anything else.
+ * `undefined` for anything else, including strings longer than
+ * `MaxVersionLength`.
  */
 function parseVersion(version: string): ParsedVersion | undefined {
+  if (version.length > MaxVersionLength) return undefined;
   const match =
     /^(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$/.exec(
       normalizeVersion(version),

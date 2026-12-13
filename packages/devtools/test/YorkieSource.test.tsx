@@ -28,6 +28,7 @@ vi.mock('../src/port', () => ({
 }));
 
 import {
+  MaxNotifications,
   YorkieSourceProvider,
   isDocNotification,
   isReplayEventList,
@@ -108,6 +109,7 @@ describe('isSDKNewer', () => {
     expect(isSDKNewer('0.8', '0.7.32')).toBe(false);
     expect(isSDKNewer('latest', '0.7.32')).toBe(false);
     expect(isSDKNewer('0.8.0', 'dev')).toBe(false);
+    expect(isSDKNewer(`0.8.0-${'a'.repeat(64)}`, '0.7.32')).toBe(false);
   });
 });
 
@@ -232,6 +234,44 @@ describe('YorkieSourceProvider', () => {
     expect(screen.getByTestId('notifications').textContent).toBe(
       'connection-changed,auth-error',
     );
+  });
+
+  it('keeps only the latest notifications', () => {
+    stubChrome('0.7.32');
+    render(
+      <YorkieSourceProvider>
+        <Probe />
+      </YorkieSourceProvider>,
+    );
+    send({ msg: 'doc::available', docKey: 'doc-1' });
+    const notification = (i: number) => ({
+      event: { type: `n${i}` },
+      timestamp: i,
+    });
+    const shown = () =>
+      screen.getByTestId('notifications').textContent!.split(',');
+
+    send({
+      msg: 'doc::notification::full',
+      docKey: 'doc-1',
+      notifications: Array.from({ length: MaxNotifications + 100 }, (_, i) =>
+        notification(i),
+      ),
+    });
+    expect(shown()).toHaveLength(MaxNotifications);
+    expect(shown()[0]).toBe('n100');
+    expect(shown()[MaxNotifications - 1]).toBe(`n${MaxNotifications + 99}`);
+
+    for (let i = 0; i < 3; i++) {
+      send({
+        msg: 'doc::notification::partial',
+        docKey: 'doc-1',
+        notification: notification(MaxNotifications + 100 + i),
+      });
+    }
+    expect(shown()).toHaveLength(MaxNotifications);
+    expect(shown()[0]).toBe('n103');
+    expect(shown()[MaxNotifications - 1]).toBe(`n${MaxNotifications + 102}`);
   });
 
   it('shows the version notice only when the SDK is newer', () => {

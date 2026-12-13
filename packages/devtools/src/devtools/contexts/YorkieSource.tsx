@@ -45,6 +45,29 @@ const DocEventsForReplayContext = createContext<{
   hidePresenceEvents: boolean;
   setHidePresenceEvents: Dispatch<SetStateAction<boolean>>;
 }>(null);
+/**
+ * `MaxNotifications` caps the notifications the panel keeps for the document
+ * it shows.
+ *
+ * NOTE(hackerwins): It matches the cap the SDK records per document
+ * (`DefaultMaxRecordedNotifications`), so a full list arrives whole. Partial
+ * messages keep arriving while the panel stays open, and without the cap the
+ * list grows for as long as the page runs. The oldest go first: notifications
+ * are not replayed, so nothing depends on them.
+ */
+export const MaxNotifications = 500;
+
+/**
+ * `keepLatestNotifications` returns the latest `MaxNotifications` of the given
+ * list, or the list itself when it is within the cap.
+ */
+const keepLatestNotifications = (
+  notifications: Array<Devtools.DocNotification>,
+): Array<Devtools.DocNotification> =>
+  notifications.length > MaxNotifications
+    ? notifications.slice(-MaxNotifications)
+    : notifications;
+
 const DocNotificationsContext =
   createContext<Array<Devtools.DocNotification>>(null);
 // NOTE(hackerwins): `undefined` is a real value here, meaning the SDK on the
@@ -227,15 +250,18 @@ export function YorkieSourceProvider({ children }: Props) {
           // a message the relay forwards verbatim, and the panel has no error
           // boundary. The replay path guards the same way one case above.
           if (!Array.isArray(message.notifications)) break;
-          setDocNotifications(message.notifications.filter(isDocNotification));
+          setDocNotifications(
+            keepLatestNotifications(
+              message.notifications.filter(isDocNotification),
+            ),
+          );
           break;
         case 'doc::notification::partial':
           if (message.docKey !== currentDocKeyRef.current) break;
           if (!isDocNotification(message.notification)) break;
-          setDocNotifications((notifications) => [
-            ...notifications,
-            message.notification,
-          ]);
+          setDocNotifications((notifications) =>
+            keepLatestNotifications([...notifications, message.notification]),
+          );
           break;
       }
     },
