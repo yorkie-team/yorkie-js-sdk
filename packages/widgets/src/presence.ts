@@ -122,8 +122,12 @@ function coarsePointer(): boolean {
 }
 
 // 16px stroke icons on the board's figures, like the comments' add-reaction
-// chip. Quiet is the pointer arrow with a slash; Draw is a pen.
-const quietIcon = `<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"><path d="M4 2.5v9.2l2.6-2.3 1.7 3.9 1.8-.8-1.7-3.8h3.4z"/><path class="slash" d="M2 2l12 12"/></svg>`;
+// chip. Quiet is the pointer arrow with a slash; Draw is a pen. The slash
+// runs across the arrow's axis, not along its long edge, and the mask cuts
+// a gap around it: at 16px a slash parallel to that edge, or one drawn
+// straight over the arrow, merged with it. The mask id stays inside the
+// widget's shadow root.
+const quietIcon = `<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"><mask id="quiet-gap" maskUnits="userSpaceOnUse" x="0" y="0" width="16" height="16"><rect width="16" height="16" fill="#fff"/><path d="M14 2L2 14" stroke="#000" stroke-width="3"/></mask><path d="M3.5 1.5v11.5l3.25-2.875 2.125 4.875 2.25-1-2.125-4.75h4.25z" mask="url(#quiet-gap)"/><path class="slash" d="M14 2L2 14"/></svg>`;
 const drawIcon = `<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"><path d="M10.5 2.5l3 3-7.8 7.8-3.7.7.7-3.7z"/><path d="M9 4l3 3"/></svg>`;
 
 // The status word moves to the accessible text while live, as on the
