@@ -47,6 +47,9 @@ export type UserNode = Devtools.Client & {
 };
 export type PresenceJsonNode = {
   id: string;
+  // NOTE(hackerwins): The owner and the key are carried apart from `id`. A
+  // presence key may contain `-`, so splitting the id cannot recover them.
+  clientID: string;
   key: string;
   value: Json;
   isLastChild: boolean;
@@ -230,7 +233,7 @@ function rootChildAccessor(node: RootTreeNode): Array<RootTreeNode> {
 /**
  * `presenceChildAccessor` returns the children of the presence node.
  */
-function presenceChildAccessor(
+export function presenceChildAccessor(
   node: PresenceTreeNode,
 ): Array<PresenceJsonNode> {
   if (node.type !== 'USER') return null;
@@ -241,6 +244,7 @@ function presenceChildAccessor(
       key,
       value: node.presence[key],
       id: `${node.clientID}-${key}`,
+      clientID: node.clientID,
       type: 'JSON',
       isLastChild: i === length - 1,
     }));

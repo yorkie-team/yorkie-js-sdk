@@ -26,8 +26,67 @@ import {
   isDocNotificationEvent,
 } from './types';
 import { DocEventType, DocStatus } from '@yorkie-js/sdk/src/document/document';
+import pkg from '../../package.json';
 
 type DevtoolsStatus = 'connected' | 'disconnected' | 'synced';
+
+/**
+ * `DefaultMaxRecordedBatches` caps the replay batches one registration keeps.
+ *
+ * NOTE(hackerwins): A registration records whether or not a panel is open, so
+ * a long-lived page would otherwise hold every transaction it ever ran, and a
+ * full sync would post all of them in one message. A batch is usually one
+ * transaction of a few hundred bytes to a few KB, so 1000 keeps the recording
+ * to a few MB at worst while leaving a long stretch of history to scrub
+ * through, and the panel replays 1000 batches without a visible stall. Past
+ * the cap the recording restarts from a snapshot of the document, so what is
+ * lost is the oldest history, never the current state.
+ *
+ * Every replayable batch counts toward the cap, presence-only ones included.
+ * A cursor-heavy page therefore re-serializes the whole document every 1000
+ * batches even with no panel open. That cost is accepted: exempting presence
+ * batches would let the recording grow without bound on exactly the pages
+ * that post most often.
+ */
+const DefaultMaxRecordedBatches = 1000;
+
+/**
+ * `DefaultMaxRecordedNotifications` caps the notifications one registration
+ * keeps. They are not replayed, so the oldest are simply dropped.
+ * `isStatusRepeat` collapses a repeat of the most recent record of the same
+ * type, but not one that alternates with another stream: the `AuthError`s of
+ * the sync loop and the watch loop are all recorded (see
+ * `docs/design/devtools.md`). The cap is what bounds those.
+ */
+const DefaultMaxRecordedNotifications = 500;
+
+let maxRecordedBatches = DefaultMaxRecordedBatches;
+let maxRecordedNotifications = DefaultMaxRecordedNotifications;
+
+/**
+ * `setRecordingLimits` overrides the recording caps, so tests can reach them
+ * without recording thousands of events. Omitted fields go back to the
+ * defaults. It is not exported from the package entry.
+ *
+ * @internal
+ */
+export function setRecordingLimits(limits?: {
+  batches?: number;
+  notifications?: number;
+}): void {
+  maxRecordedBatches = limits?.batches ?? DefaultMaxRecordedBatches;
+  maxRecordedNotifications =
+    limits?.notifications ?? DefaultMaxRecordedNotifications;
+}
+
+/**
+ * `availableMessage` builds the `doc::available` announcement of the given
+ * key. Every announcement carries the SDK version, so the panel can tell when
+ * it comes from a different release than the page.
+ */
+function availableMessage(docKey: string): DevTools.SDKToPanelMessage {
+  return { msg: 'doc::available', docKey, sdkVersion: pkg.version };
+}
 
 /**
  * `devtoolsStatusByDocKey` stores the panel connection status of each document.
@@ -183,9 +242,11 @@ function isPanelConnected(): boolean {
 }
 
 /**
- * `docEventsForReplayByDocKey` stores all events in the document for replaying
- * (time-traveling feature) in Devtools. Later, external storage such as
- * IndexedDB will be used.
+ * `docEventsForReplayByDocKey` stores the replayable events of each document
+ * for the time travel feature in Devtools. It holds at most
+ * `DefaultMaxRecordedBatches` batches per document in memory: the batch past
+ * the cap restarts the recording from a baseline batch, so the oldest history
+ * is lost but the list still replays to the current state.
  */
 const docEventsForReplayByDocKey = new Map<string, Array<DocEventsForReplay>>();
 declare global {
@@ -348,6 +409,22 @@ export function setupDevtools<T, P extends Indexable>(
     return registered[registered.length - 1] === registration;
   };
 
+  /**
+   * `restartRecording` throws the recording away and starts it again from the
+   * given baseline, telling the panel, which has no way to notice on its own.
+   * The array is the one `claimKey` handed to `docEventsForReplayByDocKey`, so
+   * it is emptied in place rather than replaced.
+   */
+  const restartRecording = (baseline?: DocEventsForReplay) => {
+    registration.events.length = 0;
+    if (baseline?.length) {
+      registration.events.push(baseline);
+    }
+    if (isOwner()) {
+      sendFullSync(doc.getKey());
+    }
+  };
+
   const unsub = doc.subscribe('all', (events) => {
     // NOTE(hackerwins): One transaction can carry both replayable events and
     // events that cannot be replayed, so the batch is split by hand.
@@ -372,18 +449,37 @@ export function setupDevtools<T, P extends Indexable>(
     // refers to it. The two lists are rendered separately anyway, so the
     // interleaving within one transaction is not observable.
     if (eventsForReplay.length > 0) {
-      registration.events.push(eventsForReplay);
-      if (isOwner() && getDevtoolsStatus(doc.getKey()) === 'synced') {
-        sendToPanel({
-          msg: 'doc::sync::partial',
-          docKey: doc.getKey(),
-          event: eventsForReplay,
-        });
+      if (registration.events.length >= maxRecordedBatches) {
+        // NOTE(hackerwins): The panel replays from an empty Document, so the
+        // oldest batches cannot just be dropped: the rest would replay onto a
+        // root that never had them. The recording restarts from a baseline
+        // batch instead: a snapshot of the root and presences, plus the actor
+        // and online clients an attached document would otherwise lose with
+        // the dropped `StatusChanged` and `Initialized` events. The callback
+        // runs after this batch has been applied, so the baseline already
+        // contains it and the batch itself is not recorded.
+        restartRecording(doc.toReplayBaselineBatch());
+      } else {
+        registration.events.push(eventsForReplay);
+        if (isOwner() && getDevtoolsStatus(doc.getKey()) === 'synced') {
+          sendToPanel({
+            msg: 'doc::sync::partial',
+            docKey: doc.getKey(),
+            event: eventsForReplay,
+          });
+        }
       }
     }
 
     for (const notification of notifications) {
       registration.notifications.push(notification);
+      // NOTE(hackerwins): Spliced in place for the same reason as the events:
+      // `docNotificationsByDocKey` holds this very array.
+      const excess =
+        registration.notifications.length - maxRecordedNotifications;
+      if (excess > 0) {
+        registration.notifications.splice(0, excess);
+      }
       if (isOwner() && getDevtoolsStatus(doc.getKey()) === 'synced') {
         sendToPanel({
           msg: 'doc::notification::partial',
@@ -416,7 +512,7 @@ export function setupDevtools<T, P extends Indexable>(
         }
 
         claimKey(doc.getKey(), registration);
-        sendToPanel({ msg: 'doc::available', docKey: doc.getKey() });
+        sendToPanel(availableMessage(doc.getKey()));
         // NOTE(chacha912): The panel may have subscribed to this key while
         // the document was still attaching, and answered with the empty log it
         // had at that moment. It cannot tell that the log it holds is the wrong
@@ -431,10 +527,11 @@ export function setupDevtools<T, P extends Indexable>(
       // user a list of documents that will never move again, so a key that has
       // no attached Document behind it goes quiet until one attaches.
       const successor = releaseKey(doc.getKey(), registration);
-      sendToPanel({
-        msg: successor ? 'doc::available' : 'doc::unavailable',
-        docKey: doc.getKey(),
-      });
+      sendToPanel(
+        successor
+          ? availableMessage(doc.getKey())
+          : { msg: 'doc::unavailable', docKey: doc.getKey() },
+      );
       if (successor) {
         sendFullSync(doc.getKey());
       }
@@ -446,13 +543,7 @@ export function setupDevtools<T, P extends Indexable>(
   // this page, announcing this document is enough. Asking for a refresh would
   // throw away the view the user is currently looking at.
   if (isPanelConnected()) {
-    sendToPanel(
-      {
-        msg: 'doc::available',
-        docKey: doc.getKey(),
-      },
-      { force: true },
-    );
+    sendToPanel(availableMessage(doc.getKey()), { force: true });
   } else {
     sendToPanel(
       {
@@ -482,10 +573,7 @@ export function setupDevtools<T, P extends Indexable>(
         if (!isOwner()) {
           break;
         }
-        sendToPanel({
-          msg: 'doc::available',
-          docKey: doc.getKey(),
-        });
+        sendToPanel(availableMessage(doc.getKey()));
         logger.info(`[YD] Devtools connected. Doc: ${doc.getKey()}`);
         break;
       case 'devtools::disconnect':
@@ -522,17 +610,7 @@ export function setupDevtools<T, P extends Indexable>(
   // re-runs, and a registration nobody releases leaves a window listener, a
   // subscription and a recording that grows with every event behind on each
   // remount. `teardownDevtools` is how the holder of the Document says so.
-  recordingResetByDoc.set(doc, (baseline?: DocEventsForReplay) => {
-    // The array is the one `claimKey` handed to `docEventsForReplayByDocKey`,
-    // so it is emptied in place rather than replaced.
-    registration.events.length = 0;
-    if (baseline?.length) {
-      registration.events.push(baseline);
-    }
-    if (isOwner()) {
-      sendFullSync(doc.getKey());
-    }
-  });
+  recordingResetByDoc.set(doc, restartRecording);
 
   teardownByDoc.set(doc, () => {
     teardownByDoc.delete(doc);
@@ -554,10 +632,11 @@ export function setupDevtools<T, P extends Indexable>(
       // key if there is one, and otherwise goes quiet: the panel must not be
       // left offering a document that nothing on the page can reach any more.
       const successor = releaseKey(doc.getKey(), registration);
-      sendToPanel({
-        msg: successor ? 'doc::available' : 'doc::unavailable',
-        docKey: doc.getKey(),
-      });
+      sendToPanel(
+        successor
+          ? availableMessage(doc.getKey())
+          : { msg: 'doc::unavailable', docKey: doc.getKey() },
+      );
       if (successor) {
         sendFullSync(doc.getKey());
       }
@@ -592,9 +671,9 @@ export function setupDevtools<T, P extends Indexable>(
  * history missing its beginning: the events recorded after the reset would be
  * replayed onto a root that never had the ones before it, which diverges or
  * throws on an operation whose target the replay never created. The caller
- * therefore hands over a `baseline` -- a snapshot event carrying the document
- * as it stands -- which becomes the recording's first entry so that what the
- * panel holds is a complete history again.
+ * therefore hands over a `baseline` -- the batch `toReplayBaselineBatch`
+ * builds from the document as it stands -- which becomes the recording's
+ * first entry so that what the panel holds is a complete history again.
  */
 export function resetDevtoolsRecording<T, P extends Indexable>(
   doc: Document<T, P>,

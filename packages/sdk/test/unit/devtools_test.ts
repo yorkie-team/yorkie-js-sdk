@@ -28,7 +28,12 @@ import {
   isDocEventForReplay,
   isDocNotificationEvent,
 } from '@yorkie-js/sdk/src/devtools/types';
-import { teardownDevtools } from '@yorkie-js/sdk/src/devtools';
+import {
+  setRecordingLimits,
+  teardownDevtools,
+} from '@yorkie-js/sdk/src/devtools';
+import type { DocEventsForReplay } from '@yorkie-js/sdk/src/devtools/types';
+import pkg from '../../package.json';
 import {
   EventSourceDevPanel,
   EventSourceSDK,
@@ -119,6 +124,7 @@ describe('Devtools bridge with multiple documents', () => {
     postFromPanel({ msg: 'devtools::disconnect' });
     await flush();
     captured.length = 0;
+    setRecordingLimits();
   });
 
   it('announces every document on connect', async () => {
@@ -557,6 +563,189 @@ describe('Devtools bridge with multiple documents', () => {
         (m) => m.notification.event.type,
       ),
     ).toEqual([DocEventType.AuthError]);
+  });
+
+  it('restarts a recording past its limit from a baseline', async () => {
+    const key = 'devtools-limit-a';
+    setRecordingLimits({ batches: 3 });
+    const doc = new yorkie.Document<{ items?: Array<number>; n?: number }>(
+      key,
+      { enableDevtools: true },
+    );
+    postFromPanel({ msg: 'devtools::connect' });
+    await flush();
+    postFromPanel({ msg: 'devtools::subscribe', docKey: key });
+    await flush();
+
+    // `replay` rebuilds a document the way the panel does: from an empty one.
+    const replay = (events: Array<DocEventsForReplay>) => {
+      const replayed = new yorkie.Document(key);
+      for (const batch of events) {
+        replayed.applyDocEventsForReplay(batch);
+      }
+      return replayed.toSortedJSON();
+    };
+
+    captured.length = 0;
+    doc.update((root) => {
+      root.items = [1];
+    });
+    doc.update((root) => {
+      root.items!.push(2);
+    });
+    doc.update((root) => {
+      root.n = 1;
+    });
+    await flush();
+    expect(notificationsOf('doc::sync::partial', key)).toHaveLength(3);
+    expect(notificationsOf('doc::sync::full', key)).toEqual([]);
+
+    // The fourth batch would exceed the limit: the panel gets the restarted
+    // recording, a single baseline that already contains this batch.
+    captured.length = 0;
+    doc.update((root) => {
+      root.items!.push(3);
+    });
+    await flush();
+    expect(notificationsOf('doc::sync::partial', key)).toEqual([]);
+    const full = notificationsOf('doc::sync::full', key);
+    expect(full).toHaveLength(1);
+    expect(full[0].events).toHaveLength(1);
+    expect(full[0].events[0][0].type).toBe(DocEventType.Snapshot);
+    expect(replay(full[0].events)).toBe(doc.toSortedJSON());
+
+    // Recording goes on from the baseline.
+    captured.length = 0;
+    doc.update((root) => {
+      root.n = 2;
+    });
+    await flush();
+    expect(notificationsOf('doc::sync::partial', key)).toHaveLength(1);
+    const recording = window.docEventsForReplayByDocKey.get(key)!;
+    expect(recording).toHaveLength(2);
+    expect(replay(recording)).toBe(doc.toSortedJSON());
+    expect(doc.toSortedJSON()).toBe('{"items":[1,2,3],"n":2}');
+  });
+
+  it('restarts the recording quietly while no panel is synced', async () => {
+    const key = 'devtools-limit-quiet-a';
+    setRecordingLimits({ batches: 2 });
+    const doc = newDoc(key);
+    for (let i = 0; i < 5; i++) {
+      doc.update((root) => {
+        root.key = `v${i}`;
+      });
+    }
+    await flush();
+    expect(notificationsOf('doc::sync::full', key)).toEqual([]);
+
+    // The recording stays bounded and still replays to the live root. The
+    // third and fifth updates restart it; the fourth follows the baseline.
+    const recording = window.docEventsForReplayByDocKey.get(key)!;
+    expect(recording).toHaveLength(1);
+    expect(recording[0][0].type).toBe(DocEventType.Snapshot);
+    const replayed = new yorkie.Document(key);
+    for (const batch of recording) {
+      replayed.applyDocEventsForReplay(batch);
+    }
+    expect(replayed.toSortedJSON()).toBe(doc.toSortedJSON());
+  });
+
+  it('keeps the actor and online peers across a restart', async () => {
+    const key = 'devtools-limit-presence-a';
+    const self = 'aaaaaaaaaaaaaaaaaaaaaaaa';
+    const peer = 'bbbbbbbbbbbbbbbbbbbbbbbb';
+    setRecordingLimits({ batches: 2 });
+    const doc = new yorkie.Document<{ n?: number }, { name: string }>(key, {
+      enableDevtools: true,
+    });
+    postFromPanel({ msg: 'devtools::connect' });
+    await flush();
+    postFromPanel({ msg: 'devtools::subscribe', docKey: key });
+    await flush();
+
+    // Attach the way `Client.attach` does, then let one peer come online
+    // with a presence the way the watch stream's init does.
+    doc.setActor(self);
+    doc.applyStatus(DocStatus.Attached);
+    doc.update((_, p) => p.set({ name: 'self' }));
+    (doc as any).presences.set(peer, { name: 'peer' });
+    doc.applyWatchInit([self, peer]);
+    expect(doc.getOthersForTest()).toEqual([
+      { clientID: peer, presence: { name: 'peer' } },
+    ]);
+
+    // Edit past the limit, so the recording no longer holds the attach.
+    captured.length = 0;
+    for (let i = 0; i < 3; i++) {
+      doc.update((root) => {
+        root.n = i;
+      });
+    }
+    await flush();
+    const full = notificationsOf('doc::sync::full', key);
+    expect(full.length).toBeGreaterThan(0);
+    const { events } = full[full.length - 1];
+    expect(events).toEqual(window.docEventsForReplayByDocKey.get(key));
+    expect(events[0][0].type).toBe(DocEventType.Snapshot);
+
+    const replayed = new yorkie.Document(key);
+    for (const batch of events) {
+      replayed.applyDocEventsForReplay(batch);
+    }
+    expect(replayed.toSortedJSON()).toBe(doc.toSortedJSON());
+    expect(replayed.getSelfForTest()).toEqual(doc.getSelfForTest());
+    expect(replayed.getSelfForTest()).toEqual({
+      clientID: self,
+      presence: { name: 'self' },
+    });
+    expect(replayed.getOthersForTest()).toEqual(doc.getOthersForTest());
+  });
+
+  it('keeps only the most recent notifications', async () => {
+    const key = 'devtools-notification-limit-a';
+    setRecordingLimits({ notifications: 3 });
+    const doc = newDoc(key);
+    postFromPanel({ msg: 'devtools::connect' });
+    await flush();
+
+    for (let i = 0; i < 5; i++) {
+      doc.publish([
+        {
+          type: DocEventType.AuthError,
+          value: { reason: `reason ${i}`, method: 'PushPull' },
+        },
+      ]);
+    }
+    await flush();
+
+    captured.length = 0;
+    postFromPanel({ msg: 'devtools::subscribe', docKey: key });
+    await flush();
+
+    const full = notificationsOf('doc::notification::full', key);
+    expect(full).toHaveLength(1);
+    expect(
+      full[0].notifications.map(
+        (n) => (n.event.value as { reason: string }).reason,
+      ),
+    ).toEqual(['reason 2', 'reason 3', 'reason 4']);
+  });
+
+  it('announces the SDK version on doc::available', async () => {
+    const key = 'devtools-sdk-version-a';
+    const doc = newDoc(key);
+    postFromPanel({ msg: 'devtools::connect' });
+    await flush();
+    doc.applyStatus(DocStatus.Attached);
+    await flush();
+
+    const announced = notificationsOf('doc::available', key);
+    // Once on connect, once on attach.
+    expect(announced).toHaveLength(2);
+    for (const message of announced) {
+      expect(message.sdkVersion).toBe(pkg.version);
+    }
   });
 
   it('asks the panel to refresh when no panel is connected', async () => {

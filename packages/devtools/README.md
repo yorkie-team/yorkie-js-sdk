@@ -18,6 +18,8 @@ const doc = new yorkie.Document('docKey', {
 
 > Devtools requires `@yorkie-js/sdk` v0.4.18 or newer — the release that added the `enableDevtools` option. No development build is needed: the option is the only gate. The extension and the SDK are released together and share a version number, so keeping both on the same version avoids message-protocol drift.
 
+Newer SDKs announce their version to the panel, and the panel shows a notice when the page runs a newer SDK than the extension. The History tab keeps the latest 1,000 changes per document; older ones are folded into a starting snapshot.
+
 ## Development
 
 To start developing with Yorkie Devtools, follow these steps:

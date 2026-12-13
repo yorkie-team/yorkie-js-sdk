@@ -2618,19 +2618,63 @@ export class Document<
     // that never had the pre-attach changes -- the replay diverges, or throws
     // on an operation whose target it never created, in a panel that has no
     // error boundary. The re-issued root is handed over as the recording's
-    // first event, so what the panel holds is a complete history again.
+    // first batch, so what the panel holds is a complete history again. This
+    // runs inside `Client.attach` before `applyStatus(Attached)`, so the batch
+    // is the snapshot alone: the attach records its own status and watch
+    // events after it.
     resetDevtoolsRecording(
       this,
-      this.isEnableDevtools() ? [this.toReplayBaseline()] : undefined,
+      this.isEnableDevtools() ? this.toReplayBaselineBatch() : undefined,
     );
     return true;
   }
 
   /**
+   * `toReplayBaselineBatch` returns the batch a devtools recording that no
+   * longer starts at the initial root restarts from: the events that bring a
+   * freshly built empty Document, through `applyDocEventsForReplay`, to this
+   * document's current root, presences, actor and online clients.
+   *
+   * NOTE(hackerwins): A snapshot alone carries the root and the presences but
+   * not who this client is or who else is online, which the replay learns
+   * only from the `StatusChanged(Attached)` and `Initialized` events a live
+   * attach records. A recording restarted mid-session no longer holds those,
+   * so an attached document hands them over too. The snapshot goes first:
+   * `applySnapshot` replaces the presences wholesale, while `setActor` (run
+   * by the status event) only re-stamps the change ID, so the self presence
+   * keyed by this actor in the snapshot survives it. `Initialized` carries the
+   * others only, matching the online set `applyWatchInit` keeps. A document
+   * that is not attached has no actor or peers to hand over, so its batch is
+   * the snapshot alone.
+   *
+   * @internal
+   */
+  public toReplayBaselineBatch(): Devtools.DocEventsForReplay {
+    const batch: Devtools.DocEventsForReplay = [this.toReplayBaseline()];
+    if (this.status === DocStatus.Attached) {
+      batch.push({
+        type: DocEventType.StatusChanged,
+        source: OpSource.Local,
+        value: {
+          status: DocStatus.Attached,
+          actorID: this.changeID.getActorID(),
+        },
+      });
+      batch.push({
+        type: DocEventType.Initialized,
+        source: OpSource.Local,
+        value: this.getOthersPresences(),
+      });
+    }
+    return batch;
+  }
+
+  /**
    * `toReplayBaseline` returns a snapshot event carrying this document's
    * current root and presences, as the devtools replay consumes it
-   * (`applyDocEventsForReplay`). It is how a recording that no longer starts
-   * at the initial root is given one to start from.
+   * (`applyDocEventsForReplay`). A recording restarts from
+   * `toReplayBaselineBatch`, which wraps it with the actor and the online
+   * clients the snapshot does not carry.
    */
   private toReplayBaseline(): Devtools.DocEventForReplay<P> {
     return {

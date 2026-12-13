@@ -44,6 +44,38 @@ pnpm sdk test      # plus the integration suites, with the server above running
    issue. `node scripts/tasks-check.mjs --base origin/main --remote` (CI runs
    it on every PR) warns when a finished task is still in `active/`.
 
+## UI Changes: Before → After
+
+A PR that changes what the devtools panel shows puts a Before → After pair per
+affected view in its body. Logic-only changes skip this. The script is
+`scripts/capture-before-after/index.mjs`; its header lists every option.
+
+- The panel needs extension APIs, so `shoot` bundles it with a mocked `chrome`
+  and a scripted document from `scripts/capture-before-after/scenarios/`
+  (`full`, `empty`, `replay-error`, `version-mismatch`). Add a scenario when a
+  change needs one.
+- Shoot "before" with `--root` at a `main` worktree and "after" on the branch;
+  each bundles its own panel and SDK. Default 1280×800; add docked-bottom
+  (`--width 1280 --height 320`) or docked-side (`--width 420 --height 900`)
+  when the layout changes, and `--theme dark` for styles.
+- Playwright is not a dependency here: `npm i -g playwright && npx playwright
+  install chromium` once, or set `PLAYWRIGHT_MODULE` to a playwright package.
+- Publish once the PR number exists. Images go to an `assets/pr-<n>` branch,
+  never the PR branch; keep that branch after merge since the body links it.
+  `publish` pushes to `origin`, so a fork contributor's images live in the
+  fork's `assets/pr-<n>`; a maintainer passes `--remote upstream` (the main
+  repo's remote) to keep them in the main repo.
+- Run the commands from the repo root.
+
+```sh
+git worktree add ../js-sdk-main origin/main && (cd ../js-sdk-main && pnpm i)
+node scripts/capture-before-after/index.mjs shoot --root ../js-sdk-main --scenario full --out .captures/before/full.png
+node scripts/capture-before-after/index.mjs shoot --scenario full --out .captures/after/full.png
+node scripts/capture-before-after/index.mjs compose --out .captures/pr \
+  --pair "Full|.captures/before/full.png|.captures/after/full.png"
+node scripts/capture-before-after/index.mjs publish --pr <n> --dir .captures/pr   # prints the Markdown
+```
+
 ## Project Docs
 
 - **Design docs**: `docs/design/` for architectural context. New docs use [TEMPLATE.md](docs/design/TEMPLATE.md).

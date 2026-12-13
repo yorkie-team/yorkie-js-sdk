@@ -15,7 +15,7 @@
  */
 
 import { createRoot } from 'react-dom/client';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import yorkie from '@yorkie-js/sdk';
 import { useResizable } from 'react-resizable-layout';
 import { SelectedNodeProvider } from '../contexts/SelectedNode';
@@ -32,6 +32,13 @@ import { History } from '../tabs/History';
 import { Notifications } from '../tabs/Notifications';
 import { Separator } from '../components/ResizableSeparator';
 import { ErrorBoundary } from '../components/ErrorBoundary';
+import { VersionNotice } from '../components/VersionNotice';
+import {
+  advanceReplay,
+  createView,
+  type ReplayFailure,
+  type ReplayState,
+} from '../replay';
 
 const Panel = () => {
   const currentDocKey = useCurrentDocKey();
@@ -47,6 +54,12 @@ const Panel = () => {
     isLast: true,
   });
   const [selectedEvent, setSelectedEvent] = useState([]);
+  // NOTE(hackerwins): The replayed document and how far it got are kept across
+  // renders so that following the tail applies only the appended events. A
+  // ref, not state: advancing it must not render the panel again.
+  const replayRef =
+    useRef<ReplayState<InstanceType<typeof yorkie.Document>>>(undefined);
+  const [replayFailure, setReplayFailure] = useState<ReplayFailure>();
   const {
     isDragging: isHistoryDragging,
     position: historyH,
@@ -77,6 +90,8 @@ const Panel = () => {
       // is null, so the detail pane would keep showing the event of the
       // previously selected document. Clear it here.
       setSelectedEvent([]);
+      replayRef.current = undefined;
+      setReplayFailure(undefined);
       return;
     }
 
@@ -99,46 +114,48 @@ const Panel = () => {
   useEffect(() => {
     if (selectedEventIndexInfo.index === null) return;
 
-    const doc = new yorkie.Document(currentDocKey);
-
-    let eventIndex = 0;
-    let filteredEventIndex = 0;
-
-    // NOTE(hackerwins): A re-announced document answers `devtools::subscribe`
-    // with a fresh, shorter log while the slider still points at an old
-    // position. Walking past the end would throw and take the whole panel down
-    // to the error boundary.
-    while (
-      filteredEventIndex <= selectedEventIndexInfo.index &&
-      eventIndex < originalEvents.length
-    ) {
-      if (!originalEvents[eventIndex].isFiltered) {
-        filteredEventIndex++;
-      }
-
-      // NOTE(hackerwins): The replay assumes the log is a complete history
-      // from the document's start, and a log that is not one makes it throw:
-      // an operation whose target this replay never created, a position no
-      // node of its root resolves. The SDK avoids that by seeding a dropped
-      // recording with a snapshot of the document it restarts from
-      // (`resetDevtoolsRecording`), but the panel cannot verify that a log it
-      // was handed is complete, and the alternative to stopping here is the
-      // error boundary replacing the whole panel. Show the state reached so
-      // far instead, and report the event that could not be applied.
-      try {
-        doc.applyDocEventsForReplay(originalEvents[eventIndex].event);
-      } catch (error) {
-        console.error(
-          `[YD] Failed to replay event ${eventIndex} of ${currentDocKey}. ` +
-            `Showing the document as of the previous event.`,
-          error,
-        );
-        break;
-      }
-      eventIndex++;
+    // NOTE(hackerwins): While the user follows the tail, every appended event
+    // moves the selection, and rebuilding from an empty document each time
+    // made one change cost as much as the whole history. `advanceReplay`
+    // keeps the replayed document and applies only what lies past it, and
+    // rebuilds when it cannot: the list was replaced (`syncGeneration`), the
+    // document or the presence filter changed, or the target lies before what
+    // was applied.
+    //
+    // The replay assumes the log is a complete history from the document's
+    // start, and a log that is not one makes it throw: an operation whose
+    // target this replay never created, a position no node of its root
+    // resolves. The SDK avoids that by seeding a dropped recording with a
+    // snapshot of the document it restarts from (`resetDevtoolsRecording`),
+    // but the panel cannot verify that a log it was handed is complete, and
+    // the alternative to stopping is the error boundary replacing the whole
+    // panel. `advanceReplay` shows the state before the event that could not
+    // be applied instead, and it is reported in the console and the History
+    // toolbar.
+    const outcome = advanceReplay(
+      replayRef.current,
+      { docKey: currentDocKey, syncGeneration, hidePresenceEvents },
+      originalEvents,
+      selectedEventIndexInfo.index,
+      () => new yorkie.Document(currentDocKey),
+      (doc, entry) => doc.applyDocEventsForReplay(entry.event),
+    );
+    if (outcome.thrown) {
+      console.error(
+        `[YD] Failed to replay event ${outcome.thrown.index} of ` +
+          `${currentDocKey}. Showing the document as of the previous event.`,
+        outcome.thrown.error,
+      );
     }
+    replayRef.current = outcome.state;
+    setReplayFailure(outcome.failure);
 
-    setDoc(doc);
+    // NOTE(hackerwins): The document is mutated in place while following the
+    // tail, and the Document and Presence tabs re-read it in effects keyed on
+    // its identity, so each step that changed it hands them a fresh view.
+    if (outcome.docChanged) {
+      setDoc(createView(outcome.state.doc));
+    }
     setSelectedEvent(events[selectedEventIndexInfo.index]?.event || []);
     // NOTE(hackerwins): `syncGeneration` belongs in the dependencies. When a
     // re-announced document answers with a new list and the held index stays
@@ -172,11 +189,13 @@ const Panel = () => {
 
   return (
     <div className="yorkie-devtools">
+      <VersionNotice />
       <History
         style={{ height: historyH }}
         selectedEvent={selectedEvent}
         selectedEventIndexInfo={selectedEventIndexInfo}
         setSelectedEventIndexInfo={setSelectedEventIndexInfo}
+        replayFailure={replayFailure}
       />
 
       <Separator

@@ -56,7 +56,9 @@ export function SelectedPresenceProvider({ children }: Props) {
  */
 export function useSelectedPresence() {
   const value = useContext(SelectedPresenceContext);
-  if (value === undefined) {
+  // NOTE(hackerwins): The context default is `null`, so the guard tests for
+  // `null`. Comparing against `undefined` never fires.
+  if (value === null) {
     throw new YorkieError(
       Code.ErrContextNotProvided,
       'useSelectedPresence should be used within SelectedPresenceProvider',

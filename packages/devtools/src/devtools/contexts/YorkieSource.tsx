@@ -45,8 +45,69 @@ const DocEventsForReplayContext = createContext<{
   hidePresenceEvents: boolean;
   setHidePresenceEvents: Dispatch<SetStateAction<boolean>>;
 }>(null);
+/**
+ * `MaxNotifications` caps the notifications the panel keeps for the document
+ * it shows.
+ *
+ * NOTE(hackerwins): It matches the cap the SDK records per document
+ * (`DefaultMaxRecordedNotifications`), so a full list arrives whole. Partial
+ * messages keep arriving while the panel stays open, and without the cap the
+ * list grows for as long as the page runs. The oldest go first: notifications
+ * are not replayed, so nothing depends on them.
+ */
+export const MaxNotifications = 500;
+
+/**
+ * `keepLatestNotifications` returns the latest `MaxNotifications` of the given
+ * list, or the list itself when it is within the cap.
+ */
+const keepLatestNotifications = (
+  notifications: Array<Devtools.DocNotification>,
+): Array<Devtools.DocNotification> =>
+  notifications.length > MaxNotifications
+    ? notifications.slice(-MaxNotifications)
+    : notifications;
+
 const DocNotificationsContext =
   createContext<Array<Devtools.DocNotification>>(null);
+// NOTE(hackerwins): `undefined` is a real value here, meaning the SDK on the
+// page did not announce its version, so the context default is `null`.
+// eslint-disable-next-line @typescript-eslint/no-restricted-types
+const SDKVersionContext = createContext<string | undefined | null>(null);
+
+/**
+ * `isDocNotification` checks that a value posted as a notification has the
+ * shape the Notifications tab reads: an object with an `event` object whose
+ * `type` is a string.
+ */
+export function isDocNotification(
+  value: unknown,
+): value is Devtools.DocNotification {
+  if (typeof value !== 'object' || value === null) return false;
+  const { event } = value as { event?: unknown };
+  if (typeof event !== 'object' || event === null) return false;
+  // NOTE(hackerwins): The Notifications tab renders `type` as a React child,
+  // so an object there would throw while rendering.
+  return typeof (event as { type?: unknown }).type === 'string';
+}
+
+/**
+ * `isReplayEventList` checks that a value posted as one replay entry has the
+ * shape History and the scope lookup read: a non-empty list whose every entry
+ * is an object with a string `type`. History reads `event[0].source`, so an
+ * empty list or a `null` entry would throw while rendering.
+ */
+export function isReplayEventList(
+  value: unknown,
+): value is Devtools.DocEventsForReplay {
+  if (!Array.isArray(value) || value.length === 0) return false;
+  return value.every(
+    (e) =>
+      typeof e === 'object' &&
+      e !== null &&
+      typeof (e as { type?: unknown }).type === 'string',
+  );
+}
 
 type Props = {
   children?: ReactNode;
@@ -84,10 +145,13 @@ export function YorkieSourceProvider({ children }: Props) {
     Array<Devtools.DocNotification>
   >([]);
 
+  const [sdkVersion, setSDKVersion] = useState<string | undefined>(undefined);
+
   // filter out presence events
   const [hidePresenceEvents, setHidePresenceEvents] = useState(false);
 
   const resetDocument = () => {
+    setSDKVersion(undefined);
     currentDocKeyRef.current = '';
     setCurrentDocKey('');
     docKeysRef.current = [];
@@ -114,6 +178,14 @@ export function YorkieSourceProvider({ children }: Props) {
           sendToSDK({ msg: 'devtools::connect' });
           break;
         case 'doc::available':
+          // NOTE(hackerwins): Older SDKs do not send `sdkVersion`. Keeping the
+          // latest value, missing included, means a page reloaded onto an
+          // older SDK does not keep the previous release's version.
+          setSDKVersion(
+            typeof message.sdkVersion === 'string'
+              ? message.sdkVersion
+              : undefined,
+          );
           if (!docKeysRef.current.includes(message.docKey)) {
             setDocKeyList([...docKeysRef.current, message.docKey]);
           }
@@ -153,13 +225,23 @@ export function YorkieSourceProvider({ children }: Props) {
           // every document on the page. Drop what the panel did not ask for.
           if (message.docKey !== currentDocKeyRef.current) break;
           // TODO(chacha912): Notify the user that they need to use the latest version of Yorkie-JS-SDK.
-          if (message.events === undefined) break;
+          // NOTE(hackerwins): Anything running in the inspected page can post
+          // a message the relay forwards verbatim. A malformed list must be
+          // dropped here instead of taking the panel to the error boundary.
+          // The whole message goes when one entry is malformed: replaying a
+          // list with a gap would show a document the page never had.
+          if (
+            !Array.isArray(message.events) ||
+            !message.events.every(isReplayEventList)
+          ) {
+            break;
+          }
           setDocEventsForReplay(message.events);
           setSyncGeneration((generation) => generation + 1);
           break;
         case 'doc::sync::partial':
           if (message.docKey !== currentDocKeyRef.current) break;
-          if (message.event === undefined) break;
+          if (!isReplayEventList(message.event)) break;
           setDocEventsForReplay((events) => [...events, message.event]);
           break;
         case 'doc::notification::full':
@@ -168,14 +250,18 @@ export function YorkieSourceProvider({ children }: Props) {
           // a message the relay forwards verbatim, and the panel has no error
           // boundary. The replay path guards the same way one case above.
           if (!Array.isArray(message.notifications)) break;
-          setDocNotifications(message.notifications);
+          setDocNotifications(
+            keepLatestNotifications(
+              message.notifications.filter(isDocNotification),
+            ),
+          );
           break;
         case 'doc::notification::partial':
           if (message.docKey !== currentDocKeyRef.current) break;
-          setDocNotifications((notifications) => [
-            ...notifications,
-            message.notification,
-          ]);
+          if (!isDocNotification(message.notification)) break;
+          setDocNotifications((notifications) =>
+            keepLatestNotifications([...notifications, message.notification]),
+          );
           break;
       }
     },
@@ -228,7 +314,9 @@ export function YorkieSourceProvider({ children }: Props) {
         <DocEventsForReplayContext.Provider value={eventsForReplay}>
           <DocNotificationsContext.Provider value={docNotifications}>
             <YorkieDocContext.Provider value={yorkieDoc}>
-              {children}
+              <SDKVersionContext.Provider value={sdkVersion}>
+                {children}
+              </SDKVersionContext.Provider>
             </YorkieDocContext.Provider>
           </DocNotificationsContext.Provider>
         </DocEventsForReplayContext.Provider>
@@ -306,6 +394,24 @@ export function useDocNotifications() {
     throw new YorkieError(
       Code.ErrContextNotProvided,
       'useDocNotifications should be used within YorkieSourceProvider',
+    );
+  }
+  return value;
+}
+
+/**
+ * Hook to access the version of `@yorkie-js/sdk` running in the inspected
+ * page, as announced on `doc::available`.
+ *
+ * @throws YorkieError if called outside of a YorkieSourceProvider.
+ * @returns The SDK version, or `undefined` when the SDK did not send one.
+ */
+export function useSDKVersion(): string | undefined {
+  const value = useContext(SDKVersionContext);
+  if (value === null) {
+    throw new YorkieError(
+      Code.ErrContextNotProvided,
+      'useSDKVersion should be used within YorkieSourceProvider',
     );
   }
   return value;
