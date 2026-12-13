@@ -52,7 +52,7 @@ page runs, and that it hides its own failures:
 - [x] `scripts/capture-before-after/` for the devtools panel (bundle the
       panel with a mocked `chrome`, replay a scripted document, shoot,
       compose, publish), ported from the dashboard and homepage scripts.
-- [ ] Before → After screenshots in the PR body.
+- [x] Before → After screenshots in the PR body (#1592).
 - [x] `pnpm verify:fast`, `pnpm devtools test`, `pnpm devtools typecheck`.
 
 ## Out of scope
