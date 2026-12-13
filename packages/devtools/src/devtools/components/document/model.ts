@@ -48,30 +48,36 @@ export const isContainer = (el: { type: string } | undefined) =>
  */
 export const childPath = (parent: string, key: string) => `${parent}.${key}`;
 
-export type ChangeRelation = 'changed' | 'contains' | undefined;
+export type ChangeRelation = 'changed' | 'removed' | 'contains' | undefined;
 
 /**
- * `changeRelation` says how a row at `path` relates to the paths a change
- * touched.
+ * `changeRelation` says how a row at `path` relates to what a change did.
  *
  * - `changed`: the path is a touched path or lies under one. A set that
  *   replaces `$.settings` rewrites everything below it, so its members count.
- * - `contains`: the path is a strict ancestor of a touched path; the change
- *   is somewhere inside this container.
- * - `undefined`: neither.
+ * - `removed`: the path is a container the change removed members from. The
+ *   members it still holds are untouched, so they are not marked.
+ * - `contains`: the path is a strict ancestor of a touched or container
+ *   path; the change is somewhere inside this container.
+ * - `undefined`: none of these.
  *
  * Paths compare by whole segments, so `$.a` is not an ancestor of `$.ab`.
  */
 export function changeRelation(
   path: string,
   touched: ReadonlyArray<string>,
+  containers: ReadonlyArray<string> = [],
 ): ChangeRelation {
-  let contains = false;
+  let relation: ChangeRelation;
   for (const t of touched) {
     if (path === t || path.startsWith(t + '.')) return 'changed';
-    if (t.startsWith(path + '.')) contains = true;
+    if (t.startsWith(path + '.')) relation = 'contains';
   }
-  return contains ? 'contains' : undefined;
+  for (const c of containers) {
+    if (path === c) return 'removed';
+    if (c.startsWith(path + '.')) relation = 'contains';
+  }
+  return relation;
 }
 
 /** `childCount` returns the number of members of a container, else 0. */
@@ -328,5 +334,58 @@ export function collectMatches(
       out.push({ ...el, id: path, path });
     }
   });
+  return out;
+}
+
+/**
+ * `findElement` returns the element at `path` (`$.todos.0`) in a document
+ * snapshot, or undefined when the path does not resolve.
+ *
+ * NOTE(hackerwins): `doc.getValueByPath` stops at the first falsy value, so
+ * it cannot tell `0`, `false`, `''` or `null` from a missing member. The
+ * snapshot keeps every member wrapped, so a falsy leaf still resolves.
+ */
+export function findElement(
+  root: JSONElement | undefined,
+  path: string,
+): JSONElement | undefined {
+  const [head, ...keys] = path.split('.');
+  if (!root || head !== RootPath) return undefined;
+  let el: JSONElement = root;
+  for (const key of keys) {
+    if (!isContainer(el) || !el.value) return undefined;
+    const members = el.value as Record<string, JSONElement>;
+    const direct = members[key];
+    const next =
+      direct && direct.key === key
+        ? direct
+        : Object.values(members).find((m) => m.key === key);
+    if (!next) return undefined;
+    el = next;
+  }
+  return el;
+}
+
+const RegExpSyntax = /[\\^$.*+?()[\]{}|/]/g;
+
+/**
+ * `highlightRanges` returns the `[start, end)` ranges of `text` that match
+ * `query`, case-insensitively and without overlap.
+ *
+ * NOTE(hackerwins): Ranges index the original text. Searching a lowercased
+ * copy misaligns them when lowercasing changes a character's length, e.g.
+ * `İ` (U+0130) lowercases to two code units.
+ */
+export function highlightRanges(
+  text: string,
+  query: string,
+): Array<[number, number]> {
+  const q = query.trim();
+  if (!q || !text) return [];
+  const re = new RegExp(q.replace(RegExpSyntax, '\\$&'), 'giu');
+  const out: Array<[number, number]> = [];
+  for (const m of text.matchAll(re)) {
+    out.push([m.index!, m.index! + m[0].length]);
+  }
   return out;
 }

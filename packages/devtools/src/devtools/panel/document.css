@@ -160,6 +160,10 @@
   box-shadow: inset 2px 0 0 color-mix(in srgb, var(--accent) 45%, transparent);
 }
 
+.arborist-tree .tree-wrap.contains-change.is-open {
+  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--accent) 25%, transparent);
+}
+
 .arborist-tree-row:focus-within .tree-item.is-focused,
 .arborist-tree:focus-within .tree-item.is-focused {
   outline: 1px solid var(--focus-ring);

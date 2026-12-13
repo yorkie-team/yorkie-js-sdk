@@ -17,7 +17,6 @@
 import type { CSSProperties, Dispatch, SetStateAction } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import classNames from 'classnames';
-import { Primitive } from '@yorkie-js/sdk';
 import type { Devtools } from '@yorkie-js/sdk';
 import type { TreeApi } from 'react-arborist';
 import { RootTree } from '../components/Tree';
@@ -25,11 +24,11 @@ import type { RootTreeNode } from '../components/Tree';
 import { flattenTree, JSONDetail, TreeGraph } from '../components/Detail';
 import { DetailSplit } from '../components/document/Split';
 import { copyText } from '../components/document/clipboard';
+import { readDetail } from '../components/document/read';
 import {
   collectMatches,
   isContainer,
   toPlainJSON,
-  versionKey,
 } from '../components/document/model';
 import { useSelectedNode } from '../contexts/SelectedNode';
 import { useTimeline } from '../contexts/Timeline';
@@ -65,27 +64,6 @@ type Detail = {
   json: string;
   tree: Devtools.TreeNodeInfo | undefined;
 };
-
-/**
- * `readDetail` reads what Detail shows for the element at `node.path`, or
- * undefined when the element is gone. Containers show their plain JSON.
- */
-function readDetail(
-  doc: ReturnType<typeof useYorkieDoc>[0],
-  node: RootTreeNode,
-): { value: unknown; json: string; key: string; elem: any } | undefined {
-  const elem = doc.getValueByPath(node.path) as any;
-  if (elem === undefined || elem === null) return undefined;
-  let value: unknown;
-  if (Primitive.isSupport(elem)) {
-    value = elem;
-  } else {
-    const js = elem.toJSForTest();
-    value = isContainer(js) ? toPlainJSON(js) : js.value;
-  }
-  const json = stringifyValue(value, 2) ?? 'undefined';
-  return { value, json, key: versionKey(json), elem };
-}
 
 /**
  * Renders the Document tab showing the Yorkie tree and selected node details.
@@ -126,9 +104,9 @@ export function Document({
   // content changed (`versionKey`), not on every document change. Rebuilding
   // a 5,000-node Tree graph per change cost ~0.6 s.
   const loadDetail = useCallback(
-    (node: RootTreeNode, force: boolean) => {
+    (node: RootTreeNode, snapshot: Devtools.JSONElement, force: boolean) => {
       if (!doc) return;
-      const read = readDetail(doc, node);
+      const read = readDetail(doc, snapshot, node.path);
       if (!read) {
         setSelectedNode(null);
         setDetail(undefined);
@@ -137,13 +115,14 @@ export function Document({
       }
       if (!force && read.key === detailKey.current) return;
       detailKey.current = read.key;
-      setSelectedNode({ ...node, value: read.value as never });
-      setDetail({
-        key: read.key,
-        json: read.json,
-        tree:
-          node.type === 'YORKIE_TREE' ? read.elem.toJSInfoForTest() : undefined,
+      const { element } = read;
+      setSelectedNode({
+        ...node,
+        type: element.type,
+        value: element.value,
+        createdAt: element.createdAt,
       });
+      setDetail({ key: read.key, json: read.json, tree: read.graph?.() });
     },
     [doc, setSelectedNode],
   );
@@ -160,13 +139,14 @@ export function Document({
       return;
     }
     // TODO(chacha912): Enhance to prevent updates when there are no changes in the root.
-    setRoot(doc.toJSForTest());
-    if (selectedNode) loadDetail(selectedNode, false);
+    const snapshot = doc.toJSForTest();
+    setRoot(snapshot);
+    if (selectedNode) loadDetail(selectedNode, snapshot, false);
   }, [doc]);
 
   const openNode = useCallback(
-    (node: RootTreeNode) => loadDetail(node, true),
-    [loadDetail],
+    (node: RootTreeNode) => loadDetail(node, root, true),
+    [loadDetail, root],
   );
 
   const closeDetail = useCallback(() => {
@@ -224,12 +204,14 @@ export function Document({
     return () => clearTimeout(t);
   }, [copied]);
 
-  const touchedPaths =
+  const showChange =
     !isLive &&
-    selectedChangeInfo &&
-    selectedChangeInfo.scope !== DocEventScope.Presence
-      ? selectedChangeInfo.touchedPaths
-      : NoPaths;
+    !!selectedChangeInfo &&
+    selectedChangeInfo.scope !== DocEventScope.Presence;
+  const touchedPaths = showChange ? selectedChangeInfo.touchedPaths : NoPaths;
+  const containerPaths = showChange
+    ? selectedChangeInfo.containerPaths
+    : NoPaths;
 
   const graphNodes = useMemo(() => flattenTree(detail?.tree), [detail]);
   const removedCount = useMemo(
@@ -391,6 +373,12 @@ export function Document({
                 e.preventDefault();
                 e.stopPropagation();
                 setQuery('');
+              } else if (e.key === 'Escape' && selectedNode) {
+                // NOTE(hackerwins): An empty search box has nothing to clear,
+                // so Escape falls through to closing Detail as elsewhere.
+                e.preventDefault();
+                e.stopPropagation();
+                closeDetail();
               }
             }}
           />
@@ -430,6 +418,7 @@ export function Document({
               docKey={currentDocKey ?? ''}
               query={query}
               touchedPaths={touchedPaths}
+              containerPaths={containerPaths}
               onCopy={onCopy}
               onOpen={openNode}
               apiRef={apiRef}

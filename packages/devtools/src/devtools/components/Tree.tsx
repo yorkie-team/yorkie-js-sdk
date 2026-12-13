@@ -48,6 +48,7 @@ import {
   childPath,
   collapsedState,
   forEachElement,
+  highlightRanges,
   isContainer,
   matchesQuery,
   previewValue,
@@ -110,13 +111,21 @@ const TypeIcon = ({ type }) => {
 type DocumentTreeContextValue = {
   query: string;
   touchedPaths: ReadonlyArray<string>;
+  containerPaths: ReadonlyArray<string>;
   onCopy: (what: 'path' | 'value', node: RootTreeNode) => void;
 };
 const DocumentTreeContext = createContext<DocumentTreeContextValue>({
   query: '',
   touchedPaths: [],
+  containerPaths: [],
   onCopy: () => {},
 });
+
+const RelationTitle = {
+  changed: 'Changed by the selected change',
+  removed: 'Members removed by the selected change',
+  contains: 'Contains a change from the selected change',
+} as const;
 
 const TimeticketTitle = 'Timeticket (lamport:actor:delimiter)';
 
@@ -136,19 +145,18 @@ const CopyPathIcon = () => (
  * `Highlighted` marks every occurrence of `query` in `text`.
  */
 export function Highlighted({ text, query }: { text: string; query: string }) {
-  const q = query.trim().toLowerCase();
-  if (!q || !text) return <>{text}</>;
-  const lower = text.toLowerCase();
+  const ranges = highlightRanges(text, query);
+  if (ranges.length === 0) return <>{text}</>;
   const parts: Array<ReactNode> = [];
   let from = 0;
-  for (let i = lower.indexOf(q); i !== -1; i = lower.indexOf(q, from)) {
-    if (i > from) parts.push(text.slice(from, i));
+  for (const [start, end] of ranges) {
+    if (start > from) parts.push(text.slice(from, start));
     parts.push(
-      <mark key={i} className="search-hit">
-        {text.slice(i, i + q.length)}
+      <mark key={start} className="search-hit">
+        {text.slice(start, end)}
       </mark>,
     );
-    from = i + q.length;
+    from = end;
   }
   if (from < text.length) parts.push(text.slice(from));
   return <>{parts}</>;
@@ -162,7 +170,8 @@ function RootNodeRenderer(props: NodeRendererProps<RootTreeNode>) {
   const data = node.data;
   const type = data.type.split('YORKIE_')[1].toLowerCase();
   const [selectedNode] = useSelectedNode();
-  const { query, touchedPaths, onCopy } = useContext(DocumentTreeContext);
+  const { query, touchedPaths, containerPaths, onCopy } =
+    useContext(DocumentTreeContext);
   const container = isContainer(data);
   // NOTE(hackerwins): The preview is bounded (PreviewMaxChars), so a 200 KB
   // Text costs a few hundred characters per render instead of a full
@@ -171,25 +180,21 @@ function RootNodeRenderer(props: NodeRendererProps<RootTreeNode>) {
     () => (container ? '' : previewValue(data)),
     [container, data],
   );
-  const relation = changeRelation(data.path, touchedPaths);
-  const marked =
-    relation === 'changed' || (relation === 'contains' && node.isClosed);
+  // NOTE(hackerwins): An open container marks `contains` too, more faintly
+  // than a closed one, so the bars lead from the root to the changed rows,
+  // including the container a removal marks when the removed row is gone.
+  const relation = changeRelation(data.path, touchedPaths, containerPaths);
 
   return (
     <div
       style={style}
       className={classNames(
         'tree-wrap',
-        marked && relation === 'changed' && 'is-changed',
-        marked && relation === 'contains' && 'contains-change',
+        (relation === 'changed' || relation === 'removed') && 'is-changed',
+        relation === 'contains' && 'contains-change',
+        relation === 'contains' && node.isOpen && 'is-open',
       )}
-      title={
-        !marked
-          ? undefined
-          : relation === 'changed'
-            ? 'Changed by the selected change'
-            : 'Contains a change from the selected change'
-      }
+      title={relation && RelationTitle[relation]}
     >
       <span
         className={classNames(
@@ -274,6 +279,7 @@ type RootTreeProps = {
   root: Devtools.JSONElement;
   query: string;
   touchedPaths: ReadonlyArray<string>;
+  containerPaths: ReadonlyArray<string>;
   onCopy: DocumentTreeContextValue['onCopy'];
   onOpen: (node: RootTreeNode) => void;
   apiRef: MutableRefObject<TreeApi<RootTreeNode> | undefined>;
@@ -287,6 +293,7 @@ function DocumentArborist({
   root,
   query,
   touchedPaths,
+  containerPaths,
   onCopy,
   onOpen,
   apiRef,
@@ -313,8 +320,8 @@ function DocumentArborist({
   }, [root, apiRef]);
 
   const context = useMemo(
-    () => ({ query, touchedPaths, onCopy }),
-    [query, touchedPaths, onCopy],
+    () => ({ query, touchedPaths, containerPaths, onCopy }),
+    [query, touchedPaths, containerPaths, onCopy],
   );
 
   return (

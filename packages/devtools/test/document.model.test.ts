@@ -63,6 +63,32 @@ describe('changeRelation', () => {
     expect(changeRelation('$.todos', touched)).toBe('contains');
   });
 
+  it('marks a container a remove left as removed, not its members', () => {
+    // NOTE(hackerwins): `delete root.todos[0]` names `$.todos`; the items it
+    // still holds are untouched.
+    const containers = ['$.todos'];
+    expect(changeRelation('$.todos', [], containers)).toBe('removed');
+    expect(changeRelation('$.todos.0', [], containers)).toBeUndefined();
+    expect(changeRelation('$.todos.0.title', [], containers)).toBeUndefined();
+    expect(changeRelation('$', [], containers)).toBe('contains');
+    expect(changeRelation('$.todo', [], containers)).toBeUndefined();
+  });
+
+  it('marks the root itself when a top-level key is removed', () => {
+    expect(changeRelation('$', [], ['$'])).toBe('removed');
+    expect(changeRelation('$.title', [], ['$'])).toBeUndefined();
+  });
+
+  it('prefers changed over removed when both apply', () => {
+    expect(changeRelation('$.todos', ['$.todos'], ['$.todos'])).toBe('changed');
+    expect(changeRelation('$.todos', ['$.todos.1'], ['$.todos'])).toBe(
+      'removed',
+    );
+    expect(changeRelation('$.todos.1', ['$.todos.1'], ['$.todos'])).toBe(
+      'changed',
+    );
+  });
+
   it('compares whole segments', () => {
     expect(changeRelation('$.settings.maximum', touched)).toBeUndefined();
     expect(changeRelation('$.todos.01', touched)).toBeUndefined();
