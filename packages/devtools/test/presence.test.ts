@@ -22,9 +22,18 @@ vi.mock('../src/port', () => ({
   connectPort: () => undefined,
   sendToSDK: () => undefined,
 }));
-import { presenceChildAccessor } from '../src/devtools/components/Tree';
-import type { UserNode } from '../src/devtools/components/Tree';
-import { readSelectedPresence } from '../src/devtools/tabs/Presence';
+import { presenceChildAccessor } from '../src/devtools/components/PresenceTree';
+import type { UserNode } from '../src/devtools/components/PresenceTree';
+import {
+  readSelectedPresence,
+  readSelfID,
+} from '../src/devtools/tabs/Presence';
+import {
+  changeActors,
+  presenceColor,
+  presenceName,
+  shortClientID,
+} from '../src/devtools/presence';
 
 describe('presenceChildAccessor', () => {
   const user: UserNode = {
@@ -80,5 +89,99 @@ describe('readSelectedPresence', () => {
   it('reports a client that is gone', () => {
     const doc = { getPresence: () => undefined };
     expect(readSelectedPresence(doc, selected)).toBeUndefined();
+  });
+});
+
+describe('presenceColor', () => {
+  it('accepts plain CSS colors', () => {
+    for (const color of [
+      '#f27b2f',
+      '#FFF',
+      '#11223344',
+      'rgb(48, 164, 108)',
+      'rgba(0 144 255 / 50%)',
+      'hsl(210deg, 50%, 40%)',
+      'tomato',
+    ]) {
+      expect(presenceColor({ color })).toBe(color);
+    }
+  });
+
+  it('rejects anything that is not plainly a color', () => {
+    for (const color of [
+      'red; background: url(https://x)',
+      'url(https://x)',
+      'var(--accent)',
+      'expression(alert(1))',
+      '#12',
+      '"red"',
+      'rgb(1,2)',
+      'transparent',
+      'inherit',
+      '',
+      'a'.repeat(100),
+    ]) {
+      expect(presenceColor({ color })).toBeUndefined();
+    }
+    expect(presenceColor({ color: 42 })).toBeUndefined();
+    expect(presenceColor({ cursorColor: '#fff' })).toBeUndefined();
+    expect(presenceColor(null)).toBeUndefined();
+    expect(
+      presenceColor([] as unknown as Record<string, unknown>),
+    ).toBeUndefined();
+  });
+});
+
+describe('presenceName', () => {
+  it('reads name, username or displayName, in that order', () => {
+    expect(presenceName({ name: 'Bob', username: 'bob' })).toBe('Bob');
+    expect(presenceName({ username: 'bob' })).toBe('bob');
+    expect(presenceName({ displayName: ' Carol ' })).toBe('Carol');
+    expect(presenceName({ name: '', username: 'bob' })).toBe('bob');
+  });
+
+  it('ignores names that are not strings and shortens long ones', () => {
+    expect(presenceName({ name: { first: 'Bob' } })).toBeUndefined();
+    expect(presenceName(undefined)).toBeUndefined();
+    expect(presenceName({ name: 'x'.repeat(100) })).toHaveLength(40);
+  });
+});
+
+describe('shortClientID', () => {
+  it('keeps the last six characters', () => {
+    expect(shortClientID('6729a1b2c3d4e5f60718293a')).toBe('18293a');
+    expect(shortClientID('abc')).toBe('abc');
+    expect(shortClientID(undefined)).toBe('');
+  });
+});
+
+describe('changeActors', () => {
+  it('collects the actors of the changes in a batch', () => {
+    const actors = changeActors([
+      { actor: 'a' },
+      { actor: undefined },
+      null as unknown as { actor?: unknown },
+      { actor: 'b' },
+      { value: { clientID: 'c', presence: {} } },
+      { value: { clientID: 7 } },
+    ]);
+    expect([...actors]).toEqual(['a', 'b', 'c']);
+    expect(changeActors(undefined).size).toBe(0);
+  });
+});
+
+describe('readSelfID', () => {
+  it('reads the actor of the replayed document', () => {
+    const doc = { getChangeID: () => ({ getActorID: () => 'self' }) };
+    expect(readSelfID(doc)).toBe('self');
+  });
+
+  it('reports nothing when the document cannot say', () => {
+    const doc = {
+      getChangeID: (): { getActorID(): string } => {
+        throw new Error('no change ID');
+      },
+    };
+    expect(readSelfID(doc)).toBeUndefined();
   });
 });

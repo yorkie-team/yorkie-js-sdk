@@ -6,3 +6,51 @@
   flex: 1;
   min-width: 0;
 }
+
+.yorkie-presence .presence-count {
+  font-size: var(--fs-small);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Client rows: color chip, name, short ID, (you), author marker. */
+.arborist-tree .presence-client {
+  gap: var(--space-1);
+}
+
+.arborist-tree .presence-chip {
+  display: inline-block;
+  flex-shrink: 0;
+  width: 10px;
+  height: 10px;
+  margin: 0 var(--space-half);
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+
+.arborist-tree .presence-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.arborist-tree .presence-id {
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-size: var(--fs-mono);
+}
+
+.arborist-tree .presence-self {
+  flex-shrink: 0;
+  color: var(--text-secondary);
+}
+
+.arborist-tree .presence-author {
+  flex-shrink: 0;
+  height: 16px;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius);
+  background: var(--info-bg);
+  color: var(--info-text);
+  font-size: var(--fs-small);
+  line-height: 16px;
+  white-space: nowrap;
+}

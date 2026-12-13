@@ -1,5 +1,6 @@
 /*
- * Notifications pane: events outside the replay history.
+ * Notifications pane: events outside the replay history. Problems come first
+ * and carry the banner colors, so a rejected write reads as one.
  */
 
 .devtools-notifications {
@@ -10,57 +11,218 @@
   border-top: 1px solid var(--border);
 }
 
-.devtools-notifications .content-wrap {
-  height: auto;
-  overflow: visible;
-}
-
-.devtools-notifications .devtools-tab-toolbar {
+.devtools-notifications .toolbar {
   position: sticky;
   top: 0;
   z-index: 1;
 }
 
-.notification-list {
-  display: flex;
-  flex-direction: column;
-  font-size: var(--fs-ui);
+/* The disclosure is the whole title, so the target is wider than a chevron. */
+.notifications-disclosure {
+  display: inline-flex;
+  flex-shrink: 1;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  height: var(--hit);
+  padding: 0 var(--space-1) 0 0;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text);
 }
 
-.notification-empty {
-  padding: var(--space-1) var(--space-2);
+.notifications-disclosure:hover {
+  background: var(--surface-hover);
+}
+
+.notifications-disclosure .toolbar-title {
+  padding: 0;
+}
+
+.notifications-chevron {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: var(--icon);
   color: var(--text-secondary);
 }
 
-.notification-row {
+.notifications-chevron svg {
+  width: var(--icon);
+  height: var(--icon);
+}
+
+.notifications-filter {
+  display: inline-flex;
+  flex-shrink: 0;
+  gap: var(--space-half);
+}
+
+.notifications-chip {
+  height: var(--hit);
+  padding: 0 var(--space-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--fs-ui);
+}
+
+.notifications-chip:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.notifications-chip[aria-pressed='true'] {
+  border-color: var(--border);
+  background: var(--surface);
+  color: var(--text);
+}
+
+.notification-list {
+  font-size: var(--fs-ui);
+}
+
+.notification-list ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.notification-empty {
+  margin: 0;
+  padding: var(--space-2);
+  color: var(--text-secondary);
+}
+
+.notification-group {
   display: flex;
-  align-items: baseline;
-  gap: var(--space-2);
+  align-items: center;
+  gap: var(--space-1);
+  height: var(--row-h);
+  margin: 0;
+  padding: 0 var(--space-2);
+  border-bottom: 1px solid var(--divider);
+  background: var(--surface-toolbar);
+  color: var(--text-secondary);
+  font-size: var(--fs-small);
+  font-weight: var(--fw-strong);
+}
+
+.notification-group-count {
+  font-weight: normal;
+  font-variant-numeric: tabular-nums;
+}
+
+.notification-row {
+  display: grid;
+  grid-template-columns: auto var(--icon) minmax(0, 1fr) minmax(0, auto);
+  align-items: start;
+  column-gap: var(--space-2);
   min-height: var(--row-h);
   padding: var(--space-half) var(--space-2);
   border-bottom: 1px solid var(--divider);
+  line-height: var(--lh-ui);
 }
 
 .notification-row:hover {
   background: var(--surface-hover);
 }
 
-.notification-row .notification-time {
-  flex-shrink: 0;
+.notification-time {
   color: var(--text-secondary);
   font-family: var(--font-mono);
   font-size: var(--fs-mono);
   font-variant-numeric: tabular-nums;
 }
 
-.notification-row .notification-type {
-  flex-shrink: 0;
+.notification-icon {
+  display: inline-flex;
+  align-items: center;
+  height: var(--lh-ui);
+  color: var(--text-secondary);
+}
+
+.notification-icon svg {
+  width: var(--icon);
+  height: var(--icon);
+}
+
+.notification-body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.notification-line {
   color: var(--text);
+  word-break: break-word;
+}
+
+.notification-label {
   font-weight: var(--fw-strong);
 }
 
-.notification-row .notification-detail {
-  min-width: 0;
-  color: var(--text);
+.notification-next {
+  color: var(--text-secondary);
   word-break: break-word;
+}
+
+.notification-type {
+  max-width: 24ch;
+  overflow: hidden;
+  color: var(--text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Severity: the banner colors from base.css. */
+.notification-row.is-error {
+  border-bottom-color: var(--error-border);
+  background: var(--error-bg);
+}
+
+.notification-row.is-error .notification-icon,
+.notification-row.is-error .notification-label {
+  color: var(--error-text);
+}
+
+.notification-row.is-error .notification-icon {
+  color: var(--error-icon);
+}
+
+.notification-row.is-warn {
+  border-bottom-color: var(--warn-border);
+  background: var(--warn-bg);
+}
+
+.notification-row.is-warn .notification-label {
+  color: var(--warn-text);
+}
+
+.notification-row.is-warn .notification-icon {
+  color: var(--warn-icon);
+}
+
+.notification-row.is-error .notification-next,
+.notification-row.is-warn .notification-next,
+.notification-row.is-error .notification-type,
+.notification-row.is-warn .notification-type,
+.notification-row.is-error .notification-time,
+.notification-row.is-warn .notification-time {
+  color: var(--text-secondary);
+}
+
+/* Narrow panes: the raw type moves under the text instead of squeezing it. */
+@media (max-width: 560px) {
+  .notification-row {
+    grid-template-columns: auto var(--icon) minmax(0, 1fr);
+  }
+
+  .notification-type {
+    grid-column: 3;
+    max-width: none;
+  }
 }

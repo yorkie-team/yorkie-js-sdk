@@ -17,7 +17,7 @@
 // The document most scenarios start from: one of each CRDT type, a handful of
 // local changes, and two peers whose presence arrives with the full sync.
 // `@yorkie-js/sdk` is the SDK of the `--root` checkout being shot.
-import yorkie, { DocEventType } from '@yorkie-js/sdk';
+import yorkie, { DocEventType, DocStatus } from '@yorkie-js/sdk';
 
 const hex = (n: number) => n.toString(16).padStart(24, '0');
 
@@ -49,6 +49,10 @@ export function buildRoadmap() {
     enableDevtools: true,
   });
   (doc as any).setActor(hex(0xa11ce));
+  // NOTE(hackerwins): Attaching records the `status-changed` that carries the
+  // actor, as a real attach does, so the panel can tell which client is the
+  // inspected one.
+  (doc as any).applyStatus(DocStatus.Attached);
   doc.update((root: any, p: any) => {
     root.title = new yorkie.Text();
     root.title.edit(0, 0, 'Product roadmap 2026');

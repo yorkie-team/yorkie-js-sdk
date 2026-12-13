@@ -14,13 +14,15 @@
  * limitations under the License.
  */
 
-import { useEffect, useState } from 'react';
-import { PresenceTree } from '../components/Tree';
-import type { PresenceJsonNode } from '../components/Tree';
+import { useEffect, useMemo, useState } from 'react';
+import { PresenceTree } from '../components/PresenceTree';
+import type { PresenceJsonNode } from '../components/PresenceTree';
 import { JSONDetail } from '../components/Detail';
 import { useSelectedPresence } from '../contexts/SelectedPresence';
+import { useTimeline } from '../contexts/Timeline';
 import { useYorkieDoc } from '../contexts/YorkieSource';
 import { CloseIcon } from '../icons';
+import { changeActors } from '../presence';
 import { stringifyValue } from '../stringify';
 
 /**
@@ -45,6 +47,24 @@ export function readSelectedPresence(
 }
 
 /**
+ * `readSelfID` returns the actor of the inspected client in the replayed
+ * document, or `undefined` when it cannot be read.
+ *
+ * NOTE(hackerwins): The replay sets the actor from the recorded
+ * `status-changed` event, so this is the inspected client once it attached.
+ */
+export function readSelfID(doc: {
+  getChangeID(): { getActorID(): string };
+}): string | undefined {
+  try {
+    const id = doc.getChangeID().getActorID();
+    return typeof id === 'string' ? id : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * Displays the Presence tab, listing self and others, and shows details
  * of the currently selected presence entry.
  *
@@ -54,6 +74,12 @@ export function Presence() {
   const [doc] = useYorkieDoc();
   const [selectedPresence, setSelectedPresence] = useSelectedPresence();
   const [presences, setPresences] = useState([]);
+  const { selectedChangeInfo, isLive } = useTimeline();
+  const authors = useMemo(
+    () => changeActors(selectedChangeInfo?.events),
+    [selectedChangeInfo],
+  );
+  const selfID = useMemo(() => (doc ? readSelfID(doc) : undefined), [doc]);
   useEffect(() => {
     if (!doc) {
       // NOTE(hackerwins): While switching documents the replayed document is
@@ -79,15 +105,27 @@ export function Presence() {
 
   return (
     <div className="yorkie-presence content-wrap">
-      <div className="title">Presence</div>
+      <div className="toolbar">
+        <span className="toolbar-title">Presence</span>
+        <span className="muted presence-count">
+          {presences.length === 1 ? '1 client' : `${presences.length} clients`}
+        </span>
+      </div>
       <div className="content">
-        <PresenceTree presences={presences} />
+        <PresenceTree
+          presences={presences}
+          selfID={selfID}
+          authors={authors}
+          authorLabel={isLive ? 'latest change' : 'selected change'}
+        />
         {selectedPresence && (
           <div className="selected-content">
             <div className="selected-title">
               {selectedPresence.key}
               <button
-                className="selected-close-btn"
+                className="selected-close-btn icon-btn"
+                aria-label="Close details"
+                title="Close details"
                 onClick={() => {
                   setSelectedPresence(null);
                 }}

@@ -47,8 +47,8 @@ onRelay('doc::notification::full', (m) => ({
         type: DocEventType.WriteRejected,
         source: 'local',
         value: {
-          code: 'ErrPermissionDenied',
-          reason: 'write permission denied',
+          code: 'ErrDocumentSizeExceedsLimit',
+          reason: 'document size exceeds the limit',
           method: 'PushPull',
         },
       },
@@ -58,7 +58,7 @@ onRelay('doc::notification::full', (m) => ({
       event: {
         type: DocEventType.LocalChangesDropped,
         source: 'local',
-        value: { reason: 'write-denied', changes: [{}, {}] },
+        value: { reason: 'epoch-reanchor', changes: [{}, {}] },
       },
     },
     {
