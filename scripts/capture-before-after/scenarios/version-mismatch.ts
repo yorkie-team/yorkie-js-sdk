@@ -14,11 +14,13 @@
  * limitations under the License.
  */
 
-// The page's SDK announces a release other than the extension's.
+// The page's SDK announces a release newer than the extension's, the only
+// case the panel shows a notice for: one minor above it.
 import { buildRoadmap, onRelay } from '../roadmap';
 
-const extension = window.__capture.extensionVersion;
-const other = extension === '0.6.0' ? '0.5.0' : '0.6.0';
+const extension: string = window.__capture.extensionVersion;
+const [major, minor] = extension.split('.').map(Number);
+const newer = `${major}.${minor + 1}.0`;
 
 buildRoadmap();
-onRelay('doc::available', (m) => ({ ...m, sdkVersion: other }));
+onRelay('doc::available', (m) => ({ ...m, sdkVersion: newer }));

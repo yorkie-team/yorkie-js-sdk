@@ -62,6 +62,10 @@ affected view in its body. Logic-only changes skip this. The script is
   install chromium` once, or set `PLAYWRIGHT_MODULE` to a playwright package.
 - Publish once the PR number exists. Images go to an `assets/pr-<n>` branch,
   never the PR branch; keep that branch after merge since the body links it.
+  `publish` pushes to `origin`, so a fork contributor's images live in the
+  fork's `assets/pr-<n>`; a maintainer passes `--remote upstream` (the main
+  repo's remote) to keep them in the main repo.
+- Run the commands from the repo root.
 
 ```sh
 git worktree add ../js-sdk-main origin/main && (cd ../js-sdk-main && pnpm i)

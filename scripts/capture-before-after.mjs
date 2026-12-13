@@ -25,13 +25,22 @@
  *   publish  Push the composed PNGs to an `assets/pr-<n>` branch (never the
  *            PR branch) and print the Markdown to paste into the PR body.
  *
+ * Run the commands from the repo root; relative paths resolve from there.
+ *
  *   node scripts/capture-before-after.mjs shoot --root ../main \
  *     --scenario full --out .captures/before/full.png
  *   node scripts/capture-before-after.mjs shoot \
  *     --scenario full --out .captures/after/full.png
  *   node scripts/capture-before-after.mjs compose \
  *     --out .captures/pr --pair "Full|.captures/before/full.png|.captures/after/full.png"
- *   node scripts/capture-before-after.mjs publish --pr 1600 --dir .captures/pr [--dry-run]
+ *   node scripts/capture-before-after.mjs publish --pr 1600 --dir .captures/pr \
+ *     [--remote upstream] [--dry-run]
+ *
+ * `publish` pushes to `--remote` (default `origin`), and the Markdown links
+ * that remote's GitHub repo. A fork contributor's images therefore live in
+ * the fork's `assets/pr-<n>`; a maintainer can pass the main repo's remote.
+ * `--dry-run` skips the push but still writes the blobs, trees and commit as
+ * loose objects in this repo's `.git` (`git gc` prunes them later).
  *
  * The panel has no URL: it needs the extension APIs. `shoot` esbuild-bundles
  * `packages/devtools/src/devtools/panel/index.tsx` of `--root` (default: this
@@ -44,8 +53,9 @@
  *   full              One of each CRDT type, local changes, two peers.
  *   empty             The SDK loaded, no document with devtools enabled.
  *   replay-error      A bogus remote change in the full sync; replay throws.
- *   version-mismatch  `doc::available` carries an `sdkVersion` other than
- *                     the extension's (`packages/devtools/package.json`).
+ *   version-mismatch  `doc::available` carries an `sdkVersion` one minor
+ *                     above the extension's (`packages/devtools/package.json`),
+ *                     the case the panel shows a notice for.
  *
  * Viewport: `--width`/`--height`, default 1280×800 at 1x (`--scale`).
  * Presets for the usual docking: docked-bottom 1280×320, docked-side 420×900.
@@ -75,10 +85,36 @@ const repoRoot = path.resolve(
 const toolDir = path.join(repoRoot, 'scripts', 'capture-before-after');
 const panelDir = 'packages/devtools/src/devtools/panel';
 
-function parseArgs(argv) {
+/** The flags each command reads; anything else is a typo worth an error. */
+const flags = {
+  shoot: [
+    'out',
+    'root',
+    'scenario',
+    'width',
+    'height',
+    'scale',
+    'theme',
+    'wait',
+    'steps',
+  ],
+  compose: ['out', 'pair'],
+  publish: ['pr', 'dir', 'remote', 'dry-run'],
+};
+
+function parseArgs(command, argv) {
   const args = { pair: [] };
   for (let i = 0; i < argv.length; i++) {
-    const key = argv[i].replace(/^--/, '');
+    if (!argv[i].startsWith('--')) {
+      throw new Error(`${command}: expected a --flag, got ${argv[i]}`);
+    }
+    const key = argv[i].slice(2);
+    if (!flags[command].includes(key)) {
+      throw new Error(
+        `${command}: unknown flag --${key}; one of ` +
+          flags[command].map((f) => `--${f}`).join(', '),
+      );
+    }
     const next = argv[i + 1];
     // A bare flag (`--dry-run`) is `true`; anything else takes the next word.
     const value = next === undefined || next.startsWith('--') ? true : next;
@@ -249,6 +285,9 @@ async function shoot(args) {
     throw new Error(`--theme needs light or dark, got ${theme}`);
   }
   const wait = Number(args.wait ?? 1500);
+  if (!Number.isInteger(wait) || wait < 0) {
+    throw new Error(`--wait needs milliseconds, got ${args.wait}`);
+  }
 
   const { version: extensionVersion } = JSON.parse(
     fs.readFileSync(path.join(root, 'packages/devtools/package.json'), 'utf8'),
@@ -273,9 +312,11 @@ ${css.map((f) => `<link href="./${f}" rel="stylesheet">`).join('\n')}
 <script src="./panel.js"></script>
 </body></html>`;
 
-  const server = await serve(files);
+  // Launch first: a browser that fails to start leaves no server running.
   const browser = await launch();
+  let server;
   try {
+    server = await serve(files);
     const context = await browser.newContext({
       viewport: { width, height },
       deviceScaleFactor: scale,
@@ -302,7 +343,7 @@ ${css.map((f) => `<link href="./${f}" rel="stylesheet">`).join('\n')}
     );
   } finally {
     await browser.close();
-    server.close();
+    server?.close();
   }
 }
 
@@ -369,12 +410,25 @@ async function compose(args) {
   }
 }
 
+/** Escape a title for the heading and the `alt` attribute of the Markdown. */
+const escapeHtml = (text) =>
+  text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+
 function publish(args) {
   if (!/^\d+$/.test(String(args.pr)) || typeof args.dir !== 'string') {
     throw new Error('publish needs --pr <number> and --dir');
   }
   const git = (...a) =>
     execFileSync('git', a, { cwd: repoRoot, encoding: 'utf8' }).trim();
+  const remote = typeof args.remote === 'string' ? args.remote : 'origin';
+  const ref = `assets/pr-${args.pr}`;
+  // Check the remote before writing or pushing anything: a non-GitHub URL
+  // would push the branch and then print links that lead nowhere.
+  const url = git('remote', 'get-url', remote);
+  const slug = url.replace(/^.*github\.com[:/]/, '').replace(/\.git$/, '');
+  if (!/^[\w.-]+\/[\w.-]+$/.test(slug)) {
+    throw new Error(`remote ${remote} is not a GitHub repo: ${url}`);
+  }
   const files = fs
     .readdirSync(args.dir)
     .filter((f) => f.endsWith('.png'))
@@ -402,17 +456,12 @@ function publish(args) {
     '-m',
     `Before/after screenshots for PR #${args.pr}`,
   );
-  const remote = typeof args.remote === 'string' ? args.remote : 'origin';
-  const ref = `assets/pr-${args.pr}`;
   if (args['dry-run'] === true) {
     console.error(`dry run: would push ${commit} to ${remote} ${ref}`);
   } else {
     git('push', '--force', remote, `${commit}:refs/heads/${ref}`);
   }
 
-  const slug = git('remote', 'get-url', remote)
-    .replace(/^.*github\.com[:/]/, '')
-    .replace(/\.git$/, '');
   const raw = `https://raw.githubusercontent.com/${slug}/${ref}/pr-${args.pr}`;
   const lines = [
     '## Before → After',
@@ -422,9 +471,9 @@ function publish(args) {
   ];
   for (const f of files) {
     const titleFile = path.resolve(args.dir, `${f}.title`);
-    const title = fs.existsSync(titleFile)
-      ? fs.readFileSync(titleFile, 'utf8')
-      : f;
+    const title = escapeHtml(
+      fs.existsSync(titleFile) ? fs.readFileSync(titleFile, 'utf8') : f,
+    );
     lines.push(
       `### ${title}`,
       '',
@@ -437,10 +486,10 @@ function publish(args) {
 
 const [command, ...rest] = process.argv.slice(2);
 const commands = { shoot, compose, publish };
-if (!commands[command]) {
+if (!Object.hasOwn(commands, command ?? '')) {
   console.error(
     'usage: capture-before-after.mjs <shoot|compose|publish> [--options]',
   );
   process.exit(2);
 }
-await commands[command](parseArgs(rest));
+await commands[command](parseArgs(command, rest));
