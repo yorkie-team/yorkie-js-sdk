@@ -1,6 +1,7 @@
 /*
- * Panel shell: layout of the panes, pane toolbars, separators, the version
- * notice, and the empty and error screens.
+ * Panel shell: the status bar, layout of the panes, pane toolbars,
+ * separators, the banners above the data panes, and the empty and error
+ * screens.
  */
 
 .yorkie-devtools {
@@ -11,11 +12,143 @@
   background: var(--surface);
 }
 
+.devtools-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/*
+ * Pane regions only name the panes for assistive technology; the pane roots
+ * stay flex items of the layout.
+ */
+.devtools-region {
+  display: contents;
+}
+
+/*
+ * Data panes: Document and Presence side by side, or stacked when the panel
+ * is narrow. --split is the Document share, set by the shell.
+ */
 .devtools-data {
   display: flex;
-  flex-direction: row;
   flex: 1;
+  flex-direction: row;
+  min-width: 0;
   min-height: 0;
+}
+
+.devtools-data--stack {
+  flex-direction: column;
+}
+
+.devtools-data > .devtools-region > * {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  height: auto;
+}
+
+.devtools-data > .devtools-region > .devtools-document--split {
+  flex: 0 0 var(--split, 55%);
+}
+
+/* Status bar: one line above every pane. */
+.devtools-status-bar {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--space-2);
+  height: var(--hit);
+  padding: 0 0 0 var(--space-2);
+  overflow: hidden;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-toolbar);
+  color: var(--text);
+  font-size: var(--fs-small);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.devtools-status-bar .status-key {
+  min-width: 0;
+  max-width: 40%;
+  overflow: hidden;
+  font-weight: var(--fw-strong);
+  text-overflow: ellipsis;
+}
+
+.devtools-status-bar .status-divider {
+  flex-shrink: 0;
+  width: 1px;
+  height: 12px;
+  background: var(--border);
+}
+
+.devtools-status-bar .status-connection,
+.devtools-status-bar .status-item {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-disabled);
+}
+
+.status-dot--ok {
+  background: var(--ok-text);
+}
+
+.status-dot--warn {
+  background: var(--warn-icon);
+}
+
+.status-dot--error {
+  background: var(--error-icon);
+}
+
+.status-problems {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--space-1);
+  height: var(--hit);
+  padding: 0 var(--space-2);
+  border: 0;
+  background: transparent;
+  font-size: var(--fs-small);
+  font-weight: var(--fw-strong);
+}
+
+.status-problems svg {
+  width: 14px;
+  height: 14px;
+}
+
+.status-problems--error {
+  background: var(--error-bg);
+  color: var(--error-text);
+}
+
+.status-problems--warn {
+  background: var(--warn-bg);
+  color: var(--warn-text);
+}
+
+.status-problems:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* Banners that may run to two lines in a narrow panel. */
+.banner--wrap .banner-text {
+  white-space: normal;
 }
 
 /* A pane: a toolbar on top, its content below. */
@@ -69,22 +202,6 @@
   padding-left: var(--space-1);
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.devtools-tab-toolbar .doc-select {
-  max-width: 80%;
-  height: var(--row-h);
-  padding: 0 var(--space-1);
-  border: 1px solid transparent;
-  border-radius: var(--radius);
-  background: transparent;
-  color: var(--text);
-  font-weight: var(--fw-strong);
-}
-
-.devtools-tab-toolbar .doc-select:hover {
-  border-color: var(--border);
-  background: var(--surface);
 }
 
 .toggle-tab-btn {
@@ -147,15 +264,16 @@
   box-shadow: 0 0 0 1px var(--focus-ring);
 }
 
-/* Version notice: a warn banner. */
-.devtools-version-notice {
-  flex-shrink: 0;
-  padding: var(--space-1) var(--space-2);
-  border-bottom: 1px solid var(--warn-border);
-  background: var(--warn-bg);
-  color: var(--warn-text);
-  font-size: var(--fs-ui);
-  line-height: var(--lh-ui);
+/* Links that open a new tab. */
+.external-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.external-link svg {
+  width: 12px;
+  height: 12px;
 }
 
 /* Empty and error screens */
@@ -165,28 +283,77 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: var(--space-2);
-  height: 100vh;
-  padding: var(--space-6);
+  min-height: 100vh;
+  padding: var(--space-6) var(--space-4);
+  overflow: auto;
   background: var(--surface);
   color: var(--text);
-  text-align: center;
 }
 
-.yorkie-devtools-empty .empty-title,
+.empty-body {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-3);
+  width: 100%;
+  max-width: 560px;
+}
+
+.empty-title,
 .yorkie-devtools-error .error-title {
   font-size: 13px;
   font-weight: var(--fw-strong);
   line-height: 20px;
 }
 
-.yorkie-devtools-empty .empty-desc,
-.yorkie-devtools-error .error-desc {
-  max-width: 60ch;
-  color: var(--text-secondary);
+.empty-steps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  width: 100%;
+  padding-left: var(--space-4);
 }
 
-.yorkie-devtools-empty code,
+/* Items stay list items so the step numbers show. */
+.empty-steps li {
+  padding-left: var(--space-1);
+}
+
+.empty-steps li > * + * {
+  margin-top: var(--space-2);
+}
+
+.empty-steps li::marker {
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.empty-snippet {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  padding: var(--space-1) var(--space-1) var(--space-1) var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-code);
+}
+
+.empty-snippet-code {
+  flex: 1;
+  min-width: 0;
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.empty-note {
+  max-width: 65ch;
+  padding-top: var(--space-1);
+}
+
+.yorkie-devtools-empty p > code,
 .yorkie-devtools-error code {
   padding: 0 var(--space-half);
   border-radius: 3px;
@@ -194,22 +361,21 @@
   color: var(--text);
 }
 
-.yorkie-devtools-empty .reload-btn,
-.yorkie-devtools-error .retry-btn {
-  display: inline-flex;
-  align-items: center;
-  height: var(--hit);
-  margin-top: var(--space-2);
-  padding: 0 var(--space-3);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--surface);
-  color: var(--accent-text);
+.yorkie-devtools-error {
+  gap: var(--space-2);
+  text-align: center;
 }
 
-.yorkie-devtools-empty .reload-btn:hover,
-.yorkie-devtools-error .retry-btn:hover {
-  background: var(--surface-hover);
+.yorkie-devtools-error .error-desc {
+  max-width: 60ch;
+  color: var(--text-secondary);
+}
+
+.yorkie-devtools-error .error-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin-top: var(--space-2);
 }
 
 .yorkie-devtools-error .error-detail {
@@ -217,6 +383,7 @@
   max-width: 640px;
   margin-top: var(--space-2);
   color: var(--text-secondary);
+  text-align: left;
 }
 
 .yorkie-devtools-error .error-detail summary {
@@ -234,7 +401,6 @@
   background: var(--surface-code);
   color: var(--text);
   line-height: var(--lh-ui);
-  text-align: left;
   white-space: pre-wrap;
   word-break: break-word;
 }

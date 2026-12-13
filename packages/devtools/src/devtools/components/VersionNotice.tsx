@@ -15,6 +15,7 @@
  */
 
 import { useSDKVersion } from '../contexts/YorkieSource';
+import { WarningIcon } from '../icons';
 
 /**
  * `normalizeVersion` drops surrounding spaces and a leading `v`, so `v0.7.32`
@@ -110,11 +111,22 @@ export function VersionNotice() {
   const extensionVersion = getExtensionVersion();
   if (!isSDKNewer(sdkVersion, extensionVersion)) return null;
 
+  // NOTE(hackerwins): The next step sits outside the status text so the
+  // announcement stays the one sentence that says what is wrong.
   return (
-    <div className="devtools-version-notice" role="status">
-      This page runs @yorkie-js/sdk v{normalizeVersion(sdkVersion)}, newer than
-      Devtools v{normalizeVersion(extensionVersion)}. Some views may be
-      incomplete until Devtools updates.
+    <div className="banner banner--warn banner--wrap devtools-version-notice">
+      <span className="banner-icon" aria-hidden="true">
+        <WarningIcon />
+      </span>
+      <span className="banner-text">
+        <span role="status">
+          This page runs @yorkie-js/sdk v{normalizeVersion(sdkVersion)}, newer
+          than Devtools v{normalizeVersion(extensionVersion)}. Some views may be
+          incomplete until Devtools updates.
+        </span>{' '}
+        Update Devtools from chrome://extensions, or it updates on its own
+        within a day.
+      </span>
     </div>
   );
 }

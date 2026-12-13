@@ -16,8 +16,10 @@
 
 import '../theme';
 import { createRoot } from 'react-dom/client';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import type { CSSProperties, RefObject } from 'react';
 import { useResizable } from 'react-resizable-layout';
+import useResizeObserver from 'use-resize-observer';
 import { SelectedNodeProvider } from '../contexts/SelectedNode';
 import { SelectedPresenceProvider } from '../contexts/SelectedPresence';
 import {
@@ -25,99 +27,150 @@ import {
   useCurrentDocKey,
 } from '../contexts/YorkieSource';
 import { TimelineProvider } from '../contexts/Timeline';
+import { PanesProvider, usePanes } from '../contexts/Panes';
 import { Document } from '../tabs/Document';
 import { Presence } from '../tabs/Presence';
 import { History } from '../tabs/History';
 import { Notifications } from '../tabs/Notifications';
-import { Separator } from '../components/ResizableSeparator';
+import { Separator, useSplitRatio } from '../components/ResizableSeparator';
 import { ErrorBoundary } from '../components/ErrorBoundary';
 import { VersionNotice } from '../components/VersionNotice';
+import { EmptyState } from '../components/EmptyState';
+import { PastBanner } from '../components/PastBanner';
+import { NotificationsRegionId, StatusBar } from '../components/StatusBar';
+import {
+  HistoryCollapsedHeight,
+  HistoryMinOpenHeight,
+  historyMaxHeight,
+  historyOpenHeight,
+  splitAxisForWidth,
+} from '../shell';
+
+/**
+ * `useHistoryHeight` sizes the History pane: its toolbar alone while closed,
+ * and on opening the height the user dragged it to last, or 45% of the
+ * panel below the status bar.
+ */
+function useHistoryHeight(
+  bodyRef: RefObject<HTMLDivElement>,
+  bodyHeight: number,
+) {
+  const { historyOpen } = usePanes();
+  const dragged = useRef<number | undefined>(undefined);
+  const max = historyMaxHeight(bodyHeight);
+  const { isDragging, position, setPosition, separatorProps } = useResizable({
+    axis: 'y',
+    containerRef: bodyRef,
+    initial: historyOpenHeight(bodyHeight),
+    min: HistoryMinOpenHeight,
+    max,
+    step: 20,
+    onResizeEnd: ({ position }) => {
+      dragged.current = position;
+    },
+  });
+
+  // NOTE(hackerwins): The open height is decided when History opens, not on
+  // every render, so resizing the panel does not undo the user's drag.
+  useEffect(() => {
+    if (historyOpen) {
+      setPosition(historyOpenHeight(bodyHeight, dragged.current));
+    }
+  }, [historyOpen, setPosition]);
+
+  const height = historyOpen
+    ? Math.min(max, Math.max(HistoryMinOpenHeight, position))
+    : HistoryCollapsedHeight;
+  return { historyOpen, height, isDragging, separatorProps };
+}
 
 const Panel = () => {
-  const currentDocKey = useCurrentDocKey();
-  const {
-    isDragging: isHistoryDragging,
-    position: historyH,
-    separatorProps: historySeparatorProps,
-  } = useResizable({
-    axis: 'y',
-    initial: 40,
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const dataRef = useRef<HTMLElement>(null);
+  const { width: bodyWidth = 0, height: bodyHeight = 0 } = useResizeObserver({
+    ref: bodyRef,
   });
-  const {
-    isDragging: isDocumentDragging,
-    position: documentW,
-    separatorProps: documentSeparatorProps,
-  } = useResizable({
-    axis: 'x',
-    initial: 300,
-  });
+  const history = useHistoryHeight(bodyRef, bodyHeight);
+  const axis = splitAxisForWidth(bodyWidth);
+  const split = useSplitRatio(axis, dataRef);
   const [hidePresenceTab, setHidePresenceTab] = useState(false);
-
-  if (!currentDocKey) {
-    return (
-      <div className="yorkie-devtools-empty">
-        <p className="empty-title">Yorkie is not found in this page.</p>
-        <p className="empty-desc">
-          If this seems wrong, try reloading the page.
-          <br />
-          Devtools requires @yorkie-js/sdk v0.4.18 or newer, and the document
-          must be created with the <code>enableDevtools</code> option.
-        </p>
-        <button
-          className="reload-btn"
-          onClick={() => {
-            chrome.tabs.reload(chrome.devtools.inspectedWindow.tabId);
-          }}
-        >
-          Reload
-        </button>
-      </div>
-    );
-  }
 
   return (
     <div className="yorkie-devtools">
+      <h1 className="sr-only">Yorkie Devtools</h1>
+      <StatusBar />
       <VersionNotice />
-      <History style={{ height: historyH }} />
-
-      <Separator
-        dir={'horizontal'}
-        isDragging={isHistoryDragging}
-        {...historySeparatorProps}
-      />
-
-      <div className="devtools-data">
-        <SelectedNodeProvider>
-          <Document
-            style={{
-              width: hidePresenceTab ? '100%' : documentW,
-              maxWidth: hidePresenceTab ? '100%' : '90%',
-              // TODO(hackerwins): Move to `devtools-document--split` once
-              // Document forwards a className to its root.
-              borderRight: hidePresenceTab ? 'none' : '1px solid var(--border)',
-            }}
-            hidePresenceTab={hidePresenceTab}
-            setHidePresenceTab={setHidePresenceTab}
+      <div className="devtools-body" ref={bodyRef}>
+        <section className="devtools-region" aria-label="History">
+          <History style={{ height: history.height, flexShrink: 0 }} />
+        </section>
+        {history.historyOpen && (
+          <Separator
+            {...history.separatorProps}
+            id="devtools-history-separator"
+            dir="horizontal"
+            label="Resize History pane"
+            isDragging={history.isDragging}
           />
-        </SelectedNodeProvider>
-
-        {!hidePresenceTab && (
-          <>
-            <Separator
-              isDragging={isDocumentDragging}
-              {...documentSeparatorProps}
-            />
-
-            <SelectedPresenceProvider>
-              <Presence />
-            </SelectedPresenceProvider>
-          </>
         )}
-      </div>
 
-      <Notifications />
+        <PastBanner />
+
+        <main
+          ref={dataRef}
+          className={`devtools-data devtools-data--${axis === 'x' ? 'row' : 'stack'}`}
+          style={{ '--split': `${split.ratio}%` } as CSSProperties}
+        >
+          <section className="devtools-region" aria-label="Document">
+            <SelectedNodeProvider>
+              <Document
+                className={
+                  hidePresenceTab ? undefined : 'devtools-document--split'
+                }
+                hidePresenceTab={hidePresenceTab}
+                setHidePresenceTab={setHidePresenceTab}
+              />
+            </SelectedNodeProvider>
+          </section>
+
+          {!hidePresenceTab && (
+            <>
+              <Separator
+                {...split.separatorProps}
+                id="devtools-split-separator"
+                dir={axis === 'x' ? 'vertical' : 'horizontal'}
+                label="Resize Document and Presence panes"
+                isDragging={split.isDragging}
+              />
+              <section className="devtools-region" aria-label="Presence">
+                <SelectedPresenceProvider>
+                  <Presence />
+                </SelectedPresenceProvider>
+              </section>
+            </>
+          )}
+        </main>
+
+        <section
+          id={NotificationsRegionId}
+          className="devtools-region"
+          aria-label="Notifications"
+        >
+          <Notifications />
+        </section>
+      </div>
     </div>
   );
+};
+
+/**
+ * `PanelOrEmpty` shows the panes once the page announces a document with
+ * Devtools enabled, and the setup steps until then.
+ */
+const PanelOrEmpty = () => {
+  const currentDocKey = useCurrentDocKey();
+  if (!currentDocKey) return <EmptyState />;
+  return <Panel />;
 };
 
 /**
@@ -130,13 +183,18 @@ function PanelApp() {
     <ErrorBoundary>
       <YorkieSourceProvider>
         <TimelineProvider>
-          <Panel />
+          <PanesProvider>
+            <PanelOrEmpty />
+          </PanesProvider>
         </TimelineProvider>
       </YorkieSourceProvider>
     </ErrorBoundary>
   );
 }
 
+// NOTE(hackerwins): index.html declares the language too; this covers hosts
+// that render the panel into their own page, such as the capture harness.
+document.documentElement.lang = 'en';
 const root = createRoot(document.getElementById('root'));
 // @ts-ignore
 root.render(<PanelApp />);

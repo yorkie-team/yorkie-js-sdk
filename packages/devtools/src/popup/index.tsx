@@ -14,21 +14,38 @@
  * limitations under the License.
  */
 
+import '../devtools/theme';
+import '../devtools/panel/tokens.css';
+import './popup.css';
+import {
+  ExternalLink,
+  SetupGuideURL,
+} from '../devtools/components/ExternalLink';
+
 /**
- * Renders the popup component that displays a message when the extension is opened.
- *
- * @returns A React element rendering the popup content.
+ * `PanelTitle` is the title of the DevTools tab, as `devtools/index.tsx`
+ * creates it.
+ */
+const PanelTitle = 'Yorkie 🐾';
+
+/**
+ * `Popup` is shown from the toolbar icon. It points to the DevTools tab and
+ * to the option that makes a document show up there.
  */
 function Popup() {
+  document.documentElement.lang = 'en';
   return (
-    <div
-      style={{
-        padding: '10px',
-        width: '280px',
-        color: '#333',
-      }}
-    >
-      Please open the developer tools, and "Yorkie 🐾" tab will be shown.
+    <div className="popup">
+      <p>
+        Open DevTools (<span className="kbd">⌥⌘I</span> on macOS,{' '}
+        <span className="kbd">Ctrl+Shift+I</span> elsewhere) and pick the{' '}
+        <strong>{PanelTitle}</strong> tab.
+      </p>
+      <p className="popup-secondary">
+        Nothing there? Create your document with{' '}
+        <code>enableDevtools: true</code>.
+      </p>
+      <ExternalLink href={SetupGuideURL}>Setup guide</ExternalLink>
     </div>
   );
 }

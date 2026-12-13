@@ -1,0 +1,85 @@
+/*
+ * Extension popup. Colors come from the panel tokens; theme.ts picks light or
+ * dark from prefers-color-scheme, since the popup cannot read the DevTools
+ * theme.
+ */
+
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+body {
+  background: var(--surface);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: var(--fs-ui);
+  line-height: 18px;
+  -webkit-font-smoothing: antialiased;
+}
+
+.popup {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  width: 300px;
+  padding: var(--space-3);
+}
+
+.popup-secondary {
+  color: var(--text-secondary);
+}
+
+.popup code {
+  padding: 0 var(--space-half);
+  border-radius: 3px;
+  background: var(--surface-toolbar);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: var(--fs-mono);
+}
+
+.popup .kbd {
+  display: inline-block;
+  padding: 0 var(--space-1);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: var(--surface-toolbar);
+  font-family: var(--font-mono);
+  font-size: var(--fs-small);
+  line-height: 14px;
+}
+
+.popup a {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  align-self: flex-start;
+  color: var(--accent-text);
+  text-underline-offset: 2px;
+}
+
+.popup a svg {
+  width: 12px;
+  height: 12px;
+}
+
+.popup .sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+/* Keep the tab title on one line, paw included. */
+.popup strong {
+  white-space: nowrap;
+}
