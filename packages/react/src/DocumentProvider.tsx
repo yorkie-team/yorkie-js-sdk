@@ -186,6 +186,10 @@ export function useYorkieDocument<R, P extends Indexable = Indexable>(
   // new client) starts from zero.
   const [attempt, setAttempt] = useState(0);
   const lastAttemptRef = useRef(attempt);
+  // The attach configuration of the previous run. A run is a retry only when
+  // `attempt` alone changed: `retry()` batched with a key change, in one
+  // event handler, is a fresh attach of the new key.
+  const lastConfigRef = useRef<ReadonlyArray<unknown>>([]);
   const failuresRef = useRef(0);
 
   // What `retry` does right now: re-run the attach after it failed, retry the
@@ -216,8 +220,24 @@ export function useYorkieDocument<R, P extends Indexable = Indexable>(
   }, [docStore, retry]);
 
   useEffect(() => {
-    const isRetry = attempt !== lastAttemptRef.current;
+    const config = [
+      client,
+      clientLoading,
+      clientError,
+      docKey,
+      docStore,
+      didMount,
+      syncMode,
+      documentPollInterval,
+      disableGC,
+      disablePresence,
+    ];
+    const sameConfig =
+      config.length === lastConfigRef.current.length &&
+      config.every((value, i) => Object.is(value, lastConfigRef.current[i]));
+    const isRetry = attempt !== lastAttemptRef.current && sameConfig;
     lastAttemptRef.current = attempt;
+    lastConfigRef.current = config;
     if (!isRetry) {
       failuresRef.current = 0;
     }

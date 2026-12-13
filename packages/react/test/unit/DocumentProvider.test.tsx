@@ -298,6 +298,41 @@ describe('DocumentProvider attach recovery', () => {
     expect(docState?.retry).toBe(retry);
   });
 
+  it('starts the new key clean when retry() and a key change batch together', async () => {
+    client.attach.mockRejectedValueOnce(permanent());
+    const { rerender } = render(
+      <DocumentProvider docKey="doc-1">
+        <DocProbe />
+      </DocumentProvider>,
+    );
+    await flush(RecoveryWindowMs);
+    expect(docState?.error).toBeInstanceOf(YorkieError);
+
+    const pending = deferred();
+    client.attach.mockImplementationOnce(async () => {
+      await pending.promise;
+    });
+    // One event handler: React batches both into one render.
+    act(() => {
+      docState!.retry();
+      rerender(
+        <DocumentProvider docKey="doc-2">
+          <DocProbe />
+        </DocumentProvider>,
+      );
+    });
+    await flush();
+
+    // doc-2 is attaching: doc-1's error does not belong to it.
+    expect(attachedKeys(client)).toEqual(['doc-1', 'doc-2']);
+    expect(docState?.loading).toBe(true);
+    expect(docState?.error).toBeUndefined();
+
+    pending.resolve();
+    await flush();
+    expect((docState?.doc as unknown as MockDoc).key).toBe('doc-2');
+  });
+
   it('stops retrying once unmounted during the backoff', async () => {
     client.attach.mockRejectedValue(transient());
     const { unmount } = render(
