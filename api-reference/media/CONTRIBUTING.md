@@ -28,6 +28,7 @@ This is a rough outline of what a contributor's workflow looks like:
 - Make sure commit messages are in the proper format
 - Push changes in a topic branch to a personal fork of the repository
 - Submit a pull request to yorkie-team/yorkie-js-sdk
+- If it changes the devtools panel UI, add Before → After screenshots from `scripts/capture-before-after/` (see CLAUDE.md). From a fork the images go to your fork's `assets/pr-<n>` branch; maintainers can pass `--remote upstream`
 - The PR must receive a LGTM from maintainers
 
 Thanks for contributing!
