@@ -132,6 +132,15 @@
   background-color: var(--gray-500);
 }
 
+.devtools-version-notice {
+  padding: 4px 12px;
+  border-bottom: 1px solid var(--yellow-dark);
+  background: var(--yellow-light);
+  color: var(--gray-900);
+  font-size: 12px;
+  line-height: 18px;
+}
+
 .history-replay-failure {
   min-width: 0;
   margin: 0 8px 0 auto;

@@ -32,6 +32,7 @@ import { History } from '../tabs/History';
 import { Notifications } from '../tabs/Notifications';
 import { Separator } from '../components/ResizableSeparator';
 import { ErrorBoundary } from '../components/ErrorBoundary';
+import { VersionNotice } from '../components/VersionNotice';
 import {
   createView,
   planReplay,
@@ -212,6 +213,7 @@ const Panel = () => {
 
   return (
     <div className="yorkie-devtools">
+      <VersionNotice />
       <History
         style={{ height: historyH }}
         selectedEvent={selectedEvent}
