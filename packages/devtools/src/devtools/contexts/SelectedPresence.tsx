@@ -16,7 +16,7 @@
 
 import type { ReactNode, Dispatch, SetStateAction } from 'react';
 import { createContext, useContext, useState } from 'react';
-import type { PresenceJsonNode } from '../components/Tree';
+import type { PresenceJsonNode } from '../components/PresenceTree';
 import { Code, YorkieError } from '@yorkie-js/sdk/src/util/error';
 
 type SelectedPresenceContext = [

@@ -1,0 +1,519 @@
+/*
+ * Copyright 2026 The Yorkie Authors. All rights reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+/*
+ * Panel shell: the status bar, layout of the panes, pane toolbars,
+ * separators, the banners above the data panes, and the empty and error
+ * screens.
+ */
+
+.yorkie-devtools {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100vh;
+  background: var(--surface);
+}
+
+.devtools-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/*
+ * Pane regions only name the panes for assistive technology; the pane roots
+ * stay flex items of the layout.
+ */
+.devtools-region {
+  display: contents;
+}
+
+/*
+ * Data panes: Document and Presence side by side, or stacked when the panel
+ * is narrow. --split is the Document share, set by the shell.
+ */
+.devtools-data {
+  display: flex;
+  flex: 1;
+  flex-direction: row;
+  min-width: 0;
+  min-height: 0;
+}
+
+.devtools-data--stack {
+  flex-direction: column;
+}
+
+.devtools-data > .devtools-region > * {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  height: auto;
+}
+
+.devtools-data > .devtools-region > .devtools-document--split {
+  flex: 0 0 var(--split, 55%);
+}
+
+/* Status bar: one line above every pane. */
+.devtools-status-bar {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--space-2);
+  height: var(--hit);
+  padding: 0 0 0 var(--space-2);
+  overflow: hidden;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-toolbar);
+  color: var(--text);
+  font-size: var(--fs-small);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  container-type: inline-size;
+}
+
+.devtools-status-bar .status-key {
+  flex-shrink: 1;
+  min-width: 8ch;
+  max-width: 40%;
+  overflow: hidden;
+  font-weight: var(--fw-strong);
+  text-overflow: ellipsis;
+}
+
+.devtools-status-bar .status-divider {
+  flex-shrink: 0;
+  width: 1px;
+  height: 12px;
+  background: var(--border);
+}
+
+.devtools-status-bar .status-connection,
+.devtools-status-bar .status-item {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.devtools-status-bar .status-segment {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/*
+ * NOTE(hackerwins): The Problems button never shrinks. Before it would clip,
+ * the connection text and the pending count give up width and end in an
+ * ellipsis, after the key has shrunk to its minimum and the container
+ * queries below have dropped the peers and change segments.
+ */
+.devtools-status-bar .status-connection,
+.devtools-status-bar .status-segment--pending {
+  flex-shrink: 1;
+  min-width: 0;
+}
+
+.devtools-status-bar .status-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* A narrow bar drops its least useful segments first: peers, then changes. */
+@container (max-width: 480px) {
+  .devtools-status-bar .status-segment--peers {
+    display: none;
+  }
+}
+
+@container (max-width: 380px) {
+  .devtools-status-bar .status-segment--changes {
+    display: none;
+  }
+}
+
+.status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-disabled);
+}
+
+.status-dot--ok {
+  background: var(--ok-text);
+}
+
+.status-dot--warn {
+  background: var(--warn-icon);
+}
+
+.status-dot--error {
+  background: var(--error-icon);
+}
+
+.status-problems {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--space-1);
+  height: var(--hit);
+  padding: 0 var(--space-2);
+  border: 0;
+  background: transparent;
+  font-size: var(--fs-small);
+  font-weight: var(--fw-strong);
+}
+
+.status-problems svg {
+  width: 14px;
+  height: 14px;
+}
+
+.status-problems--error {
+  background: var(--error-bg);
+  color: var(--error-text);
+}
+
+.status-problems--warn {
+  background: var(--warn-bg);
+  color: var(--warn-text);
+}
+
+.status-problems:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* Banners that may run to two lines in a narrow panel. */
+.banner--wrap .banner-text {
+  white-space: normal;
+}
+
+/* A pane: a toolbar on top, its content below. */
+.content-wrap {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.content-wrap .content {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Pane toolbars until each pane moves to .toolbar. */
+.devtools-tab-toolbar,
+.content-wrap > .title {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1);
+  height: var(--toolbar-h);
+  min-height: var(--toolbar-h);
+  padding: 0 var(--space-1);
+  overflow: hidden;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-toolbar);
+  white-space: nowrap;
+}
+
+.content-wrap > .title,
+.devtools-tab-toolbar .title {
+  font-size: var(--fs-ui);
+  font-weight: var(--fw-strong);
+}
+
+.content-wrap > .title {
+  padding: 0 var(--space-2);
+}
+
+.devtools-tab-toolbar .title {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  padding-left: var(--space-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.toggle-tab-btn {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: var(--hit);
+  height: var(--hit);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--fs-ui);
+  font-weight: 400;
+}
+
+.toggle-tab-btn:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+/*
+ * Separators: a 1px line with a wider transparent hit area on both sides.
+ */
+.separator {
+  position: relative;
+  z-index: 2;
+  flex-shrink: 0;
+  width: 1px;
+  background-color: var(--border);
+  cursor: col-resize;
+}
+
+.separator::before {
+  content: '';
+  position: absolute;
+  inset: 0 -3px;
+}
+
+.separator.separator-horizontal {
+  width: 100%;
+  height: 1px;
+  cursor: row-resize;
+}
+
+.separator.separator-horizontal::before {
+  inset: -3px 0;
+}
+
+.separator:hover,
+.separator.separator-dragging {
+  background-color: var(--accent);
+}
+
+.separator:focus-visible {
+  outline: none;
+  background-color: var(--focus-ring);
+  box-shadow: 0 0 0 1px var(--focus-ring);
+}
+
+/* Links that open a new tab. */
+.external-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.external-link svg {
+  width: 12px;
+  height: 12px;
+}
+
+/* Empty and error screens */
+.yorkie-devtools-empty,
+.yorkie-devtools-error {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 100vh;
+  padding: var(--space-6) var(--space-4);
+  overflow: auto;
+  background: var(--surface);
+  color: var(--text);
+}
+
+.empty-body {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-3);
+  width: 100%;
+  max-width: 560px;
+}
+
+.empty-title,
+.yorkie-devtools-error .error-title {
+  font-size: 13px;
+  font-weight: var(--fw-strong);
+  line-height: 20px;
+}
+
+.empty-steps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  width: 100%;
+  padding-left: var(--space-4);
+}
+
+/* Items stay list items so the step numbers show. */
+.empty-steps li {
+  padding-left: var(--space-1);
+}
+
+.empty-steps li > * + * {
+  margin-top: var(--space-2);
+}
+
+.empty-steps li::marker {
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.empty-snippet {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  padding: var(--space-1) var(--space-1) var(--space-1) var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-code);
+}
+
+.empty-snippet-code {
+  flex: 1;
+  min-width: 0;
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.empty-note {
+  max-width: 65ch;
+  padding-top: var(--space-1);
+}
+
+.yorkie-devtools-empty p > code,
+.yorkie-devtools-error code {
+  padding: 0 var(--space-half);
+  border-radius: 3px;
+  background: var(--surface-toolbar);
+  color: var(--text);
+}
+
+.yorkie-devtools-error {
+  gap: var(--space-2);
+  text-align: center;
+}
+
+.yorkie-devtools-error .error-desc {
+  max-width: 60ch;
+  color: var(--text-secondary);
+}
+
+.yorkie-devtools-error .error-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin-top: var(--space-2);
+}
+
+.yorkie-devtools-error .error-detail {
+  width: 100%;
+  max-width: 640px;
+  margin-top: var(--space-2);
+  color: var(--text-secondary);
+  text-align: left;
+}
+
+.yorkie-devtools-error .error-detail summary {
+  cursor: pointer;
+  user-select: none;
+}
+
+.yorkie-devtools-error .error-detail pre {
+  max-height: 40vh;
+  margin: var(--space-2) 0 0;
+  padding: var(--space-2) var(--space-3);
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-code);
+  color: var(--text);
+  line-height: var(--lh-ui);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* Recording */
+/* The status bar shares its row with the Export and Import buttons. */
+.devtools-top-row {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  min-width: 0;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-toolbar);
+}
+
+.devtools-top-row > .devtools-status-bar {
+  flex: 1;
+  min-width: 0;
+  border-bottom: 0;
+}
+
+.devtools-recording-menu {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--space-half);
+  padding: 0 var(--space-1);
+  border-left: 1px solid var(--border);
+}
+
+/* Toolbar text buttons: no frame until hovered, like Chrome's own. */
+.devtools-recording-menu .text-btn {
+  border-color: transparent;
+  background: transparent;
+  color: var(--text);
+  font-size: var(--fs-small);
+}
+
+.devtools-recording-menu .text-btn:hover {
+  background: var(--surface-hover);
+}
+
+.devtools-recording-menu .text-btn svg {
+  width: var(--icon);
+  height: var(--icon);
+  color: var(--text-secondary);
+}
+
+/* A narrow panel keeps the status bar readable: icons only, named by
+   aria-label and title. */
+@media (max-width: 559px) {
+  .devtools-recording-menu .recording-label {
+    display: none;
+  }
+
+  .devtools-recording-menu .text-btn {
+    min-width: var(--hit);
+    padding: 0 var(--space-1);
+  }
+}

@@ -1,0 +1,626 @@
+/*
+ * Copyright 2026 The Yorkie Authors. All rights reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+/*
+ * Document pane: the CRDT tree (react-arborist), the Detail view of a
+ * selected node, and the code and JSON renderers it uses. The Presence pane
+ * reuses the tree and Detail rules.
+ */
+
+.yorkie-root {
+  min-width: 10%;
+}
+
+/* Tree: DevTools Elements style rows, no cards or connectors. */
+.arborist-tree-container {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+
+.arborist-tree {
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: var(--fs-mono);
+  white-space: nowrap;
+}
+
+.arborist-tree-row:hover {
+  background: var(--surface-hover);
+}
+
+.arborist-tree-row:has(.tree-item.is-selected) {
+  background: var(--surface-selected);
+}
+
+.arborist-tree-row:has(.tree-item.is-selected) .tree-key {
+  color: var(--selected-key);
+}
+
+.arborist-tree-row:has(.tree-item.is-selected) .tree-colon,
+.arborist-tree-row:has(.tree-item.is-selected) .timeticket {
+  color: var(--selected-text-secondary);
+}
+
+/*
+ * NOTE(hackerwins): react-arborist gives each row `min-width: max-content`,
+ * which lets a long value widen the whole tree and scroll it sideways. Rows
+ * keep the pane width instead so the value truncates and keys stay in view;
+ * Detail shows the full value.
+ */
+.arborist-tree-row {
+  min-width: 0 !important;
+}
+
+.arborist-tree .tree-wrap {
+  height: 100%;
+}
+
+.arborist-tree-row .tree-item {
+  display: flex;
+  align-items: center;
+  height: var(--row-h);
+  min-width: 0;
+  padding: 0 var(--space-2) 0 var(--space-1);
+  line-height: var(--row-h);
+  cursor: pointer;
+}
+
+.arborist-tree .tree-disclosure {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: var(--indent);
+  height: var(--indent);
+  margin-right: var(--space-half);
+  color: var(--text-secondary);
+}
+
+.arborist-tree .tree-disclosure svg {
+  width: var(--indent);
+  height: var(--indent);
+}
+
+.arborist-tree .icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  margin-right: var(--space-1);
+}
+
+.arborist-tree .icon svg {
+  width: 14px;
+  height: 14px;
+}
+
+.arborist-tree .icon.object {
+  color: var(--type-object);
+}
+.arborist-tree .icon.array {
+  color: var(--type-array);
+}
+.arborist-tree .icon.primitive {
+  color: var(--type-primitive);
+}
+.arborist-tree .icon.text {
+  color: var(--type-text);
+}
+.arborist-tree .icon.tree {
+  color: var(--type-tree);
+}
+.arborist-tree .icon.counter {
+  color: var(--type-counter);
+}
+.arborist-tree .icon.user {
+  color: var(--type-user);
+}
+
+.arborist-tree .tree-key {
+  flex-shrink: 0;
+  color: var(--code-key);
+}
+
+.arborist-tree .tree-colon {
+  flex-shrink: 0;
+  margin-right: var(--space-1);
+  color: var(--code-punct);
+}
+
+.arborist-tree-row .tree-value {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  text-overflow: ellipsis;
+}
+
+/* Timetickets read as a muted tail, like `== $0` in Elements. */
+.arborist-tree .timeticket {
+  flex-shrink: 0;
+  margin-left: var(--space-2);
+  color: var(--text-secondary);
+  font-size: var(--fs-small);
+}
+
+.arborist-tree .tree-count {
+  flex-shrink: 0;
+  margin-left: var(--space-1);
+  color: var(--text-secondary);
+}
+
+.arborist-tree .search-hit {
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--warn-icon) 35%, transparent);
+  color: inherit;
+}
+
+/* Rows the selected change touched: a 2px accent bar and a tint. */
+.arborist-tree .tree-wrap.is-changed {
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.arborist-tree .tree-wrap.contains-change {
+  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+.arborist-tree .tree-wrap.contains-change.is-open {
+  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--accent) 25%, transparent);
+}
+
+.arborist-tree-row:focus-within .tree-item.is-focused,
+.arborist-tree:focus-within .tree-item.is-focused {
+  outline: 1px solid var(--focus-ring);
+  outline-offset: -1px;
+}
+
+/* Row actions appear on hover and on the keyboard-focused row. */
+.arborist-tree .tree-actions {
+  display: none;
+  flex-shrink: 0;
+  align-items: center;
+  margin-left: auto;
+  padding-left: var(--space-1);
+}
+
+.arborist-tree-row:hover .tree-actions,
+.arborist-tree .tree-item.is-focused .tree-actions {
+  display: inline-flex;
+}
+
+.arborist-tree .row-action {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--hit);
+  height: var(--row-h);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+/* NOTE(hackerwins): Rows are 20px; the pseudo-element gives the 24px hit area. */
+.arborist-tree .row-action::before {
+  position: absolute;
+  inset: -2px 0;
+  content: '';
+}
+
+.arborist-tree .row-action:hover {
+  background: var(--surface-active);
+  color: var(--text);
+}
+
+.arborist-tree .row-action svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* Toolbar: document key, search, copy status, Presence pane toggle */
+.document-toolbar .doc-select {
+  min-width: 0;
+  max-width: 40%;
+  height: var(--row-h);
+  padding: 0 var(--space-1);
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text);
+  font-size: var(--fs-ui);
+  font-weight: var(--fw-strong);
+}
+
+.document-toolbar .doc-select:hover {
+  border-color: var(--border);
+  background: var(--surface);
+}
+
+.document-toolbar .toolbar-title {
+  flex-shrink: 1;
+  max-width: 40%;
+}
+
+.document-search {
+  display: inline-flex;
+  flex: 0 1 260px;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 96px;
+  height: var(--row-h);
+  padding: 0 var(--space-1);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text-secondary);
+}
+
+.document-search:focus-within {
+  border-color: var(--accent);
+}
+
+.document-search svg {
+  flex-shrink: 0;
+  width: 12px;
+  height: 12px;
+}
+
+.document-search input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-ui);
+}
+
+.document-search input::placeholder {
+  color: var(--text-secondary);
+}
+
+.document-search input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.document-search-count {
+  flex-shrink: 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-small);
+  font-variant-numeric: tabular-nums;
+}
+
+.document-copied {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-size: var(--fs-small);
+  text-overflow: ellipsis;
+}
+
+/* Split: Detail below the tree, or beside it in a wide pane */
+.document-split {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+
+.document-split.is-stacked {
+  flex-direction: column;
+}
+
+/*
+ * NOTE(hackerwins): `clampFraction` gives Detail half of a split shorter
+ * than two minimums (`SplitMinPx`), so the tree's minimum drops to the other
+ * half there instead of pushing Detail out of the pane.
+ */
+.document-split-tree {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-width: min(120px, 50%);
+  min-height: min(120px, 50%);
+}
+
+.document-split-detail {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.document-split-separator {
+  flex-shrink: 0;
+  background: var(--border);
+  touch-action: none;
+}
+
+.is-stacked > .document-split-separator {
+  height: 1px;
+  margin: -2px 0;
+  border-block: 2px solid transparent;
+  background-clip: padding-box;
+  cursor: row-resize;
+}
+
+.is-side > .document-split-separator {
+  width: 1px;
+  margin: 0 -2px;
+  border-inline: 2px solid transparent;
+  background-clip: padding-box;
+  cursor: col-resize;
+}
+
+.document-split-separator:hover,
+.document-split-separator:focus-visible {
+  background-color: var(--accent);
+}
+
+/* Detail: the selected node */
+.selected-content {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.selected-view {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.detail-header {
+  padding-left: var(--space-2);
+}
+
+.detail-path {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: var(--fs-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.detail-header .text-btn {
+  height: var(--row-h);
+  font-size: var(--fs-small);
+}
+
+.json-detail {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+
+.json-detail .prism-code {
+  flex: 1;
+  height: auto;
+  overflow: visible;
+}
+
+.detail-cap {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  border-top: 1px solid var(--divider);
+  color: var(--text-secondary);
+  font-size: var(--fs-small);
+}
+
+.detail-cap .text-btn {
+  height: var(--row-h);
+  font-size: var(--fs-small);
+}
+
+.tree-graph {
+  padding-top: var(--space-1);
+  white-space: nowrap;
+}
+
+/* Tree graph inside Detail */
+.tree-node {
+  position: relative;
+  margin-left: calc(var(--space-2) + var(--indent) * var(--depth));
+  margin-bottom: var(--space-half);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: var(--fs-mono);
+  cursor: pointer;
+}
+
+.tree-node.text {
+  display: inline-block;
+}
+
+.tree-node .node-item {
+  display: inline-flex;
+  flex-direction: column;
+  padding: 0 var(--space-1);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.tree-node.text .node-item {
+  background: var(--surface-code);
+}
+
+.tree-node:hover .node-item {
+  background: var(--surface-hover);
+}
+
+.tree-node.is-selected .node-item {
+  border-color: var(--accent);
+  background: var(--surface-selected);
+}
+
+.tree-node.removed .node-item {
+  border-color: var(--error-border);
+  background: var(--removed-bg);
+  color: var(--removed-text);
+  text-decoration: line-through;
+}
+
+.tree-node span {
+  padding: 0 var(--space-half);
+}
+
+.tree-node .timeticket {
+  border-top: 1px solid var(--divider);
+  color: var(--text-secondary);
+  font-size: var(--fs-small);
+  text-decoration: none;
+}
+
+.tree-node:hover .node-tooltip {
+  display: block;
+}
+
+.tree-node .node-tooltip {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  z-index: 3;
+  display: none;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 2px 6px color-mix(in srgb, var(--text) 18%, transparent);
+}
+
+.tree-node .node-tooltip .title {
+  color: var(--text-secondary);
+}
+
+/* prism-react-renderer (Code.tsx) */
+.prism-code {
+  height: 100%;
+  margin: 0;
+  padding: var(--space-1) 0;
+  overflow: auto;
+  background: var(--surface);
+  color: var(--code-plain);
+  font-family: var(--font-mono);
+  font-size: var(--fs-mono);
+  line-height: var(--lh-ui);
+}
+.prism-code .token {
+  white-space: pre;
+}
+.prism-code .string {
+  word-break: break-all;
+}
+.prism-code .token.punctuation,
+.prism-code .token.operator {
+  color: var(--code-punct);
+}
+.prism-code .token.string {
+  color: var(--code-string);
+}
+.prism-code .token.number {
+  color: var(--code-number);
+}
+.prism-code .token.boolean,
+.prism-code .token.keyword,
+.prism-code .token.null {
+  color: var(--code-keyword);
+}
+.prism-code .class-name {
+  color: var(--code-class);
+}
+.prism-code .parameter,
+.prism-code .plain {
+  color: var(--code-plain);
+}
+.prism-code .token.property,
+.prism-code.language-json .token.property {
+  color: var(--code-key);
+}
+.prism-code .line-number {
+  display: inline-block;
+  min-width: 32px;
+  padding: 0 var(--space-2);
+  color: var(--code-line-number);
+  font-weight: 400;
+  text-align: right;
+  user-select: none;
+}
+.prism-code .line-content {
+  font-weight: 400;
+}
+.prism-code.language-bash {
+  padding: 0 var(--space-6);
+}
+
+/* @microlink/react-json-view (JsonView.tsx sets the base16 theme) */
+.react-json-view {
+  color: var(--text);
+  font-family: var(--font-mono) !important;
+  font-size: var(--fs-mono);
+  line-height: var(--lh-ui);
+}
+.react-json-view .icon-container {
+  margin-left: -16px;
+}
+.react-json-view .object-key {
+  color: var(--code-key) !important;
+}
+.react-json-view
+  > .object-container
+  > .object-content
+  > .object-key-val
+  > span
+  .icon-container {
+  display: none !important;
+}
+/* The library draws commas in an inline gray at 12px. */
+.react-json-view span[style*='color: rgb(102, 102, 102)'] {
+  color: var(--code-punct) !important;
+  font-size: var(--fs-mono) !important;
+}
+.react-json-view .node-ellipsis {
+  color: var(--text-secondary) !important;
+  font-size: var(--fs-small) !important;
+}
+
+/* A selection whose element a later change removed. */
+.detail-path--removed {
+  color: var(--text-secondary);
+}
+
+.detail-removed {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  color: var(--text-secondary);
+}

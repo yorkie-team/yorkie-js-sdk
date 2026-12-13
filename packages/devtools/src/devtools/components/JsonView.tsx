@@ -16,6 +16,28 @@
 
 import ReactJsonView from '@microlink/react-json-view';
 
+// NOTE(hackerwins): react-json-view takes a base16 theme and writes each slot
+// into inline styles, so CSS variables pass through and the view follows the
+// panel's light or dark tokens without re-rendering.
+const JSONViewTheme = {
+  base00: 'transparent', // background
+  base01: 'var(--surface-toolbar)', // edit and validation labels
+  base02: 'var(--border)', // indent guides, null and NaN background
+  base03: 'var(--text-secondary)', // unused
+  base04: 'var(--text-secondary)', // object size
+  base05: 'var(--text-secondary)', // undefined
+  base06: 'var(--text-secondary)', // unused
+  base07: 'var(--text)', // keys and braces
+  base08: 'var(--text-secondary)', // NaN
+  base09: 'var(--code-string)', // strings, ellipsis
+  base0A: 'var(--code-keyword)', // null, regexp
+  base0B: 'var(--code-number)', // floats
+  base0C: 'var(--text-secondary)', // array indexes
+  base0D: 'var(--text-secondary)', // expanded icon, dates, functions
+  base0E: 'var(--code-keyword)', // booleans, collapsed icon
+  base0F: 'var(--code-number)', // integers, copy icon
+};
+
 /**
  * Render JSON data using ReactJsonView with custom styling and options.
  *
@@ -33,24 +55,7 @@ export function JSONView({ src }) {
       quotesOnKeys={false}
       displayArrayKey={false}
       name={false}
-      theme={{
-        base00: 'null',
-        base01: 'null',
-        base02: 'null',
-        base03: 'null',
-        base04: 'null',
-        base05: 'null',
-        base06: 'null',
-        base07: '#c2bdba',
-        base08: 'null',
-        base09: 'null',
-        base0A: 'null',
-        base0B: 'null',
-        base0C: 'null',
-        base0D: '#c2bdba',
-        base0E: '#c2bdba',
-        base0F: 'null',
-      }}
+      theme={JSONViewTheme}
     />
   );
 }

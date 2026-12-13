@@ -315,3 +315,197 @@ export function DocumentIcon(props: ComponentProps<'svg'>) {
     </svg>
   );
 }
+
+/**
+ * `LineIcon` draws a 16px line icon in `currentColor`. The toolbar and tree
+ * icons below share it so they keep one stroke weight.
+ *
+ * NOTE(hackerwins): Icons are decorative by default (`aria-hidden`). The
+ * button that holds one carries the accessible name.
+ */
+function LineIcon({ children, ...props }: ComponentProps<'svg'>) {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      width="16"
+      height="16"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+      {...props}
+    >
+      {children}
+    </svg>
+  );
+}
+
+/**
+ * Render a chevron pointing right, for a collapsed disclosure.
+ */
+export function ChevronRightIcon(props: ComponentProps<'svg'>) {
+  return (
+    <LineIcon {...props}>
+      <path d="M6 4l4 4-4 4" />
+    </LineIcon>
+  );
+}
+
+/**
+ * Render a chevron pointing down, for an expanded disclosure.
+ */
+export function ChevronDownIcon(props: ComponentProps<'svg'>) {
+  return (
+    <LineIcon {...props}>
+      <path d="M4 6l4 4 4-4" />
+    </LineIcon>
+  );
+}
+
+/**
+ * Render a "go to first" icon: a chevron against a bar.
+ */
+export function FirstIcon(props: ComponentProps<'svg'>) {
+  return (
+    <LineIcon {...props}>
+      <path d="M11 4L7 8l4 4" />
+      <path d="M4.5 4v8" />
+    </LineIcon>
+  );
+}
+
+/**
+ * Render a "previous" icon.
+ */
+export function PrevIcon(props: ComponentProps<'svg'>) {
+  return (
+    <LineIcon {...props}>
+      <path d="M10 4L6 8l4 4" />
+    </LineIcon>
+  );
+}
+
+/**
+ * Render a "next" icon.
+ */
+export function NextIcon(props: ComponentProps<'svg'>) {
+  return (
+    <LineIcon {...props}>
+      <path d="M6 4l4 4-4 4" />
+    </LineIcon>
+  );
+}
+
+/**
+ * Render a "go to last" icon, used for jumping back to live.
+ */
+export function LastIcon(props: ComponentProps<'svg'>) {
+  return (
+    <LineIcon {...props}>
+      <path d="M5 4l4 4-4 4" />
+      <path d="M11.5 4v8" />
+    </LineIcon>
+  );
+}
+
+/**
+ * Render a copy icon: two overlapping sheets.
+ */
+export function CopyIcon(props: ComponentProps<'svg'>) {
+  return (
+    <LineIcon {...props}>
+      <rect x="5.5" y="5.5" width="7.5" height="7.5" rx="1.5" />
+      <path d="M3 10.5V4a1 1 0 0 1 1-1h6.5" />
+    </LineIcon>
+  );
+}
+
+/**
+ * Render a search icon.
+ */
+export function SearchIcon(props: ComponentProps<'svg'>) {
+  return (
+    <LineIcon {...props}>
+      <circle cx="7" cy="7" r="4" />
+      <path d="M10 10l3.5 3.5" />
+    </LineIcon>
+  );
+}
+
+/**
+ * Render a filter icon: a funnel.
+ */
+export function FilterIcon(props: ComponentProps<'svg'>) {
+  return (
+    <LineIcon {...props}>
+      <path d="M2.5 3.5h11L9.25 8.5v4l-2.5 1.25V8.5z" />
+    </LineIcon>
+  );
+}
+
+/**
+ * Render a warning icon: a triangle with an exclamation mark.
+ */
+export function WarningIcon(props: ComponentProps<'svg'>) {
+  return (
+    <LineIcon {...props}>
+      <path d="M8 2.5l6 10.5H2z" />
+      <path d="M8 6.5v3" />
+      <path d="M8 11.5v.01" />
+    </LineIcon>
+  );
+}
+
+/**
+ * Render an error icon: a circle with a cross.
+ */
+export function ErrorIcon(props: ComponentProps<'svg'>) {
+  return (
+    <LineIcon {...props}>
+      <circle cx="8" cy="8" r="5.75" />
+      <path d="M6 6l4 4M10 6l-4 4" />
+    </LineIcon>
+  );
+}
+
+/**
+ * Render an info icon: a circle with an "i".
+ */
+export function InfoIcon(props: ComponentProps<'svg'>) {
+  return (
+    <LineIcon {...props}>
+      <circle cx="8" cy="8" r="5.75" />
+      <path d="M8 7.25V11" />
+      <path d="M8 5v.01" />
+    </LineIcon>
+  );
+}
+
+/**
+ * Render an external link icon: a box with an arrow leaving it.
+ */
+export function ExternalLinkIcon(props: ComponentProps<'svg'>) {
+  return (
+    <LineIcon {...props}>
+      <path d="M9.5 2.5h4v4" />
+      <path d="M13.5 2.5L8 8" />
+      <path d="M12 9.5v3a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h3" />
+    </LineIcon>
+  );
+}
+
+/**
+ * Render a clear icon: a circle with a slash, as in the DevTools console.
+ */
+export function ClearIcon(props: ComponentProps<'svg'>) {
+  return (
+    <LineIcon {...props}>
+      <circle cx="8" cy="8" r="5.75" />
+      <path d="M3.95 12.05l8.1-8.1" />
+    </LineIcon>
+  );
+}

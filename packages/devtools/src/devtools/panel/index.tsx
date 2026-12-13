@@ -14,228 +14,233 @@
  * limitations under the License.
  */
 
+import '../theme';
 import { createRoot } from 'react-dom/client';
 import { useEffect, useRef, useState } from 'react';
-import yorkie from '@yorkie-js/sdk';
+import type { CSSProperties, RefObject } from 'react';
 import { useResizable } from 'react-resizable-layout';
+import useResizeObserver from 'use-resize-observer';
 import { SelectedNodeProvider } from '../contexts/SelectedNode';
 import { SelectedPresenceProvider } from '../contexts/SelectedPresence';
 import {
   YorkieSourceProvider,
   useCurrentDocKey,
-  useDocEventsForReplay,
-  useYorkieDoc,
+  useRecordingControl,
 } from '../contexts/YorkieSource';
+import { TimelineProvider } from '../contexts/Timeline';
+import { PanesProvider, usePanes } from '../contexts/Panes';
 import { Document } from '../tabs/Document';
 import { Presence } from '../tabs/Presence';
 import { History } from '../tabs/History';
 import { Notifications } from '../tabs/Notifications';
-import { Separator } from '../components/ResizableSeparator';
+import { Separator, useSplitRatio } from '../components/ResizableSeparator';
 import { ErrorBoundary } from '../components/ErrorBoundary';
 import { VersionNotice } from '../components/VersionNotice';
+import { EmptyState } from '../components/EmptyState';
+import { PastBanner } from '../components/PastBanner';
+import { NotificationsRegionId, StatusBar } from '../components/StatusBar';
 import {
-  advanceReplay,
-  createView,
-  type ReplayFailure,
-  type ReplayState,
-} from '../replay';
+  RecordingErrorBanner,
+  RecordingMenu,
+} from '../components/RecordingMenu';
+import { ImportBanner } from '../components/ImportBanner';
+import type { ImportedRecordingInfo } from '../recording';
+import {
+  HistoryMinOpenHeight,
+  historyMaxHeight,
+  historyOpenHeight,
+  historyPaneHeight,
+  savedHistoryHeight,
+  type AppliedHeight,
+  splitAxisForWidth,
+} from '../shell';
 
-const Panel = () => {
-  const currentDocKey = useCurrentDocKey();
-  const {
-    originalEvents,
-    presenceFilteredEvents,
-    syncGeneration,
-    hidePresenceEvents,
-  } = useDocEventsForReplay();
-  const [, setDoc] = useYorkieDoc();
-  const [selectedEventIndexInfo, setSelectedEventIndexInfo] = useState({
-    index: null,
-    isLast: true,
-  });
-  const [selectedEvent, setSelectedEvent] = useState([]);
-  // NOTE(hackerwins): The replayed document and how far it got are kept across
-  // renders so that following the tail applies only the appended events. A
-  // ref, not state: advancing it must not render the panel again.
-  const replayRef =
-    useRef<ReplayState<InstanceType<typeof yorkie.Document>>>(undefined);
-  const [replayFailure, setReplayFailure] = useState<ReplayFailure>();
-  const {
-    isDragging: isHistoryDragging,
-    position: historyH,
-    separatorProps: historySeparatorProps,
-  } = useResizable({
+/**
+ * `useHistoryHeight` sizes the History pane: its toolbar alone while closed,
+ * and on opening the height the user chose last, or 45% of the panel below
+ * the status bar.
+ */
+function useHistoryHeight(
+  bodyRef: RefObject<HTMLDivElement>,
+  bodyHeight: number,
+) {
+  const { historyOpen, historyHeight: saved } = usePanes();
+  // NOTE(hackerwins): `applied` is the height this hook set on opening. A
+  // position that differs from it came from the user, so only after that is
+  // a position saved; from then on, returning to the opening height saves it
+  // too.
+  // The library's `onResizeEnd` cannot tell: it reports a ref that
+  // `setPosition` never updates, so a click without a drag would save a
+  // stale height, and its Enter and double-click resets report nothing.
+  const applied = useRef<AppliedHeight | undefined>(undefined);
+  const measured = bodyHeight > 0;
+  const { isDragging, position, setPosition, separatorProps } = useResizable({
     axis: 'y',
-    initial: 40,
+    containerRef: bodyRef,
+    initial: historyOpenHeight(bodyHeight),
+    min: HistoryMinOpenHeight,
+    max: historyMaxHeight(bodyHeight),
+    step: 20,
   });
-  const {
-    isDragging: isDocumentDragging,
-    position: documentW,
-    separatorProps: documentSeparatorProps,
-  } = useResizable({
-    axis: 'x',
-    initial: 300,
-  });
-  const [hidePresenceTab, setHidePresenceTab] = useState(false);
-  const events = hidePresenceEvents ? presenceFilteredEvents : originalEvents;
 
+  // NOTE(hackerwins): This runs before the opening effect below, so in the
+  // commit that opens History it still sees `applied` unset and saves nothing.
   useEffect(() => {
-    if (events.length === 0) {
-      // NOTE(chacha912): If there are no events, reset the SelectedEventIndexInfo.
-      setSelectedEventIndexInfo({
-        index: null,
-        isLast: true,
-      });
-      // NOTE(hackerwins): The replay effect below returns early while the index
-      // is null, so the detail pane would keep showing the event of the
-      // previously selected document. Clear it here.
-      setSelectedEvent([]);
-      replayRef.current = undefined;
-      setReplayFailure(undefined);
+    if (!historyOpen) return;
+    const next = savedHistoryHeight(saved.current, position, applied.current);
+    saved.current = next.saved;
+    applied.current = next.applied;
+  }, [historyOpen, position, saved]);
+
+  // NOTE(hackerwins): The open height is decided when History opens, not on
+  // every render, so resizing the panel does not undo the user's drag. It
+  // waits for the first measurement: a panel that remounts with History open
+  // has a body height of 0 until then. Only the measured flag is a dependency,
+  // not the height, so a later resize does not reopen it at 45%.
+  useEffect(() => {
+    if (!historyOpen) {
+      applied.current = undefined;
       return;
     }
+    if (!measured) return;
+    const height = historyOpenHeight(bodyHeight, saved.current);
+    applied.current = { height, moved: false };
+    setPosition(height);
+  }, [historyOpen, measured, setPosition, saved]);
 
-    // NOTE(hackerwins): A re-announced document replaces the list with its own,
-    // which can be shorter than the position the user is holding. Follow the
-    // tail when the user was on it, and otherwise keep their position unless
-    // the new list no longer reaches it.
-    if (
-      selectedEventIndexInfo.isLast ||
-      selectedEventIndexInfo.index === null ||
-      selectedEventIndexInfo.index > events.length - 1
-    ) {
-      setSelectedEventIndexInfo({
-        index: events.length - 1,
-        isLast: true,
-      });
-    }
-  }, [events]);
+  const reset = () => {
+    saved.current = undefined;
+    const height = historyOpenHeight(bodyHeight);
+    applied.current = { height, moved: false };
+    setPosition(height);
+  };
 
-  useEffect(() => {
-    if (selectedEventIndexInfo.index === null) return;
+  const height = historyPaneHeight(historyOpen, position, bodyHeight);
+  return {
+    historyOpen,
+    height,
+    isDragging,
+    separatorProps: {
+      ...separatorProps,
+      'aria-valuenow': height,
+      onKeyDown: (event: Parameters<typeof separatorProps.onKeyDown>[0]) => {
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          reset();
+          return;
+        }
+        separatorProps.onKeyDown(event);
+      },
+      onDoubleClick: reset,
+    },
+  };
+}
 
-    // NOTE(hackerwins): While the user follows the tail, every appended event
-    // moves the selection, and rebuilding from an empty document each time
-    // made one change cost as much as the whole history. `advanceReplay`
-    // keeps the replayed document and applies only what lies past it, and
-    // rebuilds when it cannot: the list was replaced (`syncGeneration`), the
-    // document or the presence filter changed, or the target lies before what
-    // was applied.
-    //
-    // The replay assumes the log is a complete history from the document's
-    // start, and a log that is not one makes it throw: an operation whose
-    // target this replay never created, a position no node of its root
-    // resolves. The SDK avoids that by seeding a dropped recording with a
-    // snapshot of the document it restarts from (`resetDevtoolsRecording`),
-    // but the panel cannot verify that a log it was handed is complete, and
-    // the alternative to stopping is the error boundary replacing the whole
-    // panel. `advanceReplay` shows the state before the event that could not
-    // be applied instead, and it is reported in the console and the History
-    // toolbar.
-    const outcome = advanceReplay(
-      replayRef.current,
-      { docKey: currentDocKey, syncGeneration, hidePresenceEvents },
-      originalEvents,
-      selectedEventIndexInfo.index,
-      () => new yorkie.Document(currentDocKey),
-      (doc, entry) => doc.applyDocEventsForReplay(entry.event),
-    );
-    if (outcome.thrown) {
-      console.error(
-        `[YD] Failed to replay event ${outcome.thrown.index} of ` +
-          `${currentDocKey}. Showing the document as of the previous event.`,
-        outcome.thrown.error,
-      );
-    }
-    replayRef.current = outcome.state;
-    setReplayFailure(outcome.failure);
-
-    // NOTE(hackerwins): The document is mutated in place while following the
-    // tail, and the Document and Presence tabs re-read it in effects keyed on
-    // its identity, so each step that changed it hands them a fresh view.
-    if (outcome.docChanged) {
-      setDoc(createView(outcome.state.doc));
-    }
-    setSelectedEvent(events[selectedEventIndexInfo.index]?.event || []);
-    // NOTE(hackerwins): `syncGeneration` belongs in the dependencies. When a
-    // re-announced document answers with a new list and the held index stays
-    // valid, this effect is the only thing that rebuilds the replayed document;
-    // without it the panel keeps rendering the previous instance's tree. It
-    // counts replacements rather than watching the list, so an appended event
-    // does not re-run a full replay while the user is holding a past position.
-  }, [selectedEventIndexInfo, syncGeneration]);
-
-  if (!currentDocKey) {
-    return (
-      <div className="yorkie-devtools-empty">
-        <p className="empty-title">Yorkie is not found in this page.</p>
-        <p className="empty-desc">
-          If this seems wrong, try reloading the page.
-          <br />
-          Devtools requires @yorkie-js/sdk v0.4.18 or newer, and the document
-          must be created with the <code>enableDevtools</code> option.
-        </p>
-        <button
-          className="reload-btn"
-          onClick={() => {
-            chrome.tabs.reload(chrome.devtools.inspectedWindow.tabId);
-          }}
-        >
-          Reload
-        </button>
-      </div>
-    );
-  }
+const Panel = () => {
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const dataRef = useRef<HTMLElement>(null);
+  const { width: bodyWidth = 0, height: bodyHeight = 0 } = useResizeObserver({
+    ref: bodyRef,
+  });
+  const history = useHistoryHeight(bodyRef, bodyHeight);
+  const axis = splitAxisForWidth(bodyWidth);
+  const split = useSplitRatio(axis, dataRef);
+  const [hidePresenceTab, setHidePresenceTab] = useState(false);
+  const [recordingError, setRecordingError] = useState<string>();
+  const [importedInfo, setImportedInfo] = useState<ImportedRecordingInfo>();
 
   return (
     <div className="yorkie-devtools">
-      <VersionNotice />
-      <History
-        style={{ height: historyH }}
-        selectedEvent={selectedEvent}
-        selectedEventIndexInfo={selectedEventIndexInfo}
-        setSelectedEventIndexInfo={setSelectedEventIndexInfo}
-        replayFailure={replayFailure}
-      />
-
-      <Separator
-        dir={'horizontal'}
-        isDragging={isHistoryDragging}
-        {...historySeparatorProps}
-      />
-
-      <div className="devtools-data">
-        <SelectedNodeProvider>
-          <Document
-            style={{
-              width: hidePresenceTab ? '100%' : documentW,
-              maxWidth: hidePresenceTab ? '100%' : '90%',
-              borderRight: hidePresenceTab
-                ? 'none'
-                : '1px solid var(--gray-300)',
-            }}
-            hidePresenceTab={hidePresenceTab}
-            setHidePresenceTab={setHidePresenceTab}
-          />
-        </SelectedNodeProvider>
-
-        {!hidePresenceTab && (
-          <>
-            <Separator
-              isDragging={isDocumentDragging}
-              {...documentSeparatorProps}
-            />
-
-            <SelectedPresenceProvider>
-              <Presence />
-            </SelectedPresenceProvider>
-          </>
-        )}
+      <h1 className="sr-only">Yorkie Devtools</h1>
+      <div className="devtools-top-row">
+        <StatusBar />
+        <RecordingMenu
+          onError={setRecordingError}
+          onImported={setImportedInfo}
+          hasError={recordingError !== undefined}
+        />
       </div>
+      {recordingError && (
+        <RecordingErrorBanner
+          message={recordingError}
+          onDismiss={() => setRecordingError(undefined)}
+        />
+      )}
+      <ImportBanner info={importedInfo} />
+      <VersionNotice />
+      <div className="devtools-body" ref={bodyRef}>
+        <section className="devtools-region" aria-label="History">
+          <History style={{ height: history.height, flexShrink: 0 }} />
+        </section>
+        {history.historyOpen && (
+          <Separator
+            {...history.separatorProps}
+            id="devtools-history-separator"
+            dir="horizontal"
+            label="Resize History pane"
+            isDragging={history.isDragging}
+          />
+        )}
 
-      <Notifications />
+        <PastBanner />
+
+        <main
+          ref={dataRef}
+          className={`devtools-data devtools-data--${axis === 'x' ? 'row' : 'stack'}`}
+          style={{ '--split': `${split.ratio}%` } as CSSProperties}
+        >
+          <section className="devtools-region" aria-label="Document">
+            <SelectedNodeProvider>
+              <Document
+                className={
+                  hidePresenceTab ? undefined : 'devtools-document--split'
+                }
+                hidePresenceTab={hidePresenceTab}
+                setHidePresenceTab={setHidePresenceTab}
+              />
+            </SelectedNodeProvider>
+          </section>
+
+          {!hidePresenceTab && (
+            <>
+              <Separator
+                {...split.separatorProps}
+                id="devtools-split-separator"
+                dir={axis === 'x' ? 'vertical' : 'horizontal'}
+                label="Resize Document and Presence panes"
+                isDragging={split.isDragging}
+              />
+              <section className="devtools-region" aria-label="Presence">
+                <SelectedPresenceProvider>
+                  <Presence />
+                </SelectedPresenceProvider>
+              </section>
+            </>
+          )}
+        </main>
+
+        <section
+          id={NotificationsRegionId}
+          className="devtools-region"
+          aria-label="Notifications"
+        >
+          <Notifications />
+        </section>
+      </div>
     </div>
   );
+};
+
+/**
+ * `PanelOrEmpty` shows the panes once the page announces a document with
+ * Devtools enabled, and the setup steps until then.
+ */
+const PanelOrEmpty = () => {
+  const currentDocKey = useCurrentDocKey();
+  const { isImported } = useRecordingControl();
+  // NOTE(hackerwins): An imported recording shows without a page to inspect.
+  if (!currentDocKey && !isImported) return <EmptyState />;
+  return <Panel />;
 };
 
 /**
@@ -247,12 +252,19 @@ function PanelApp() {
   return (
     <ErrorBoundary>
       <YorkieSourceProvider>
-        <Panel />
+        <TimelineProvider>
+          <PanesProvider>
+            <PanelOrEmpty />
+          </PanesProvider>
+        </TimelineProvider>
       </YorkieSourceProvider>
     </ErrorBoundary>
   );
 }
 
+// NOTE(hackerwins): index.html declares the language too; this covers hosts
+// that render the panel into their own page, such as the capture harness.
+document.documentElement.lang = 'en';
 const root = createRoot(document.getElementById('root'));
 // @ts-ignore
 root.render(<PanelApp />);

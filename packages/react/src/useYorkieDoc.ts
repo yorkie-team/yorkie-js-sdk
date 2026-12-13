@@ -43,6 +43,11 @@ export function useYorkieDoc<R, P extends Indexable = Indexable>(
   opts?: Omit<ClientOptions, 'apiKey'> & {
     initialRoot?: R;
     initialPresence?: P;
+    /**
+     * `enableDevtools` lets the Yorkie Devtools extension inspect the
+     * document. Keep it off in production; see
+     * `DocumentProvider`'s `enableDevtools`.
+     */
     enableDevtools?: boolean;
     syncMode?: SyncMode;
     documentPollInterval?: number;

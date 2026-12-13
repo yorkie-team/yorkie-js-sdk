@@ -17,11 +17,22 @@
 import type { ReactNode, Dispatch, SetStateAction } from 'react';
 import { createContext, useContext, useState } from 'react';
 import type { RootTreeNode } from '../components/Tree';
+import type { ElementIdentity } from '../components/document/model';
 import { Code, YorkieError } from '@yorkie-js/sdk/src/util/error';
 
+/**
+ * `SelectedNode` is the row Detail shows. `identity` lets Detail find the
+ * element again after a change moves it; `removed` marks a selection whose
+ * element a later change removed, which Detail keeps open as such.
+ */
+export type SelectedNode = RootTreeNode & {
+  identity?: ElementIdentity;
+  removed?: boolean;
+};
+
 type SelectedNodeContext = [
-  RootTreeNode,
-  Dispatch<SetStateAction<RootTreeNode>>,
+  SelectedNode,
+  Dispatch<SetStateAction<SelectedNode>>,
 ];
 // eslint-disable-next-line @typescript-eslint/no-restricted-types
 const SelectedNodeContext = createContext<SelectedNodeContext | null>(null);
@@ -37,7 +48,7 @@ type Props = {
  * @returns A context provider wrapping the given children.
  */
 export function SelectedNodeProvider({ children }: Props) {
-  const selectedNodeState = useState(null);
+  const selectedNodeState = useState<SelectedNode>(null);
 
   return (
     <SelectedNodeContext.Provider value={selectedNodeState}>

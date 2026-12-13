@@ -17,7 +17,7 @@
 // The document most scenarios start from: one of each CRDT type, a handful of
 // local changes, and two peers whose presence arrives with the full sync.
 // `@yorkie-js/sdk` is the SDK of the `--root` checkout being shot.
-import yorkie, { DocEventType } from '@yorkie-js/sdk';
+import yorkie, { DocEventType, DocStatus } from '@yorkie-js/sdk';
 
 const hex = (n: number) => n.toString(16).padStart(24, '0');
 
@@ -49,6 +49,10 @@ export function buildRoadmap() {
     enableDevtools: true,
   });
   (doc as any).setActor(hex(0xa11ce));
+  // NOTE(hackerwins): Attaching records the `status-changed` that carries the
+  // actor, as a real attach does, so the panel can tell which client is the
+  // inspected one.
+  (doc as any).applyStatus(DocStatus.Attached);
   doc.update((root: any, p: any) => {
     root.title = new yorkie.Text();
     root.title.edit(0, 0, 'Product roadmap 2026');
@@ -108,5 +112,16 @@ export function buildRoadmap() {
     );
     return { ...m, events };
   });
+  // NOTE(hackerwins): The capture never reaches a server, so the ack a push
+  // would get is played here; without it every change reads as pending.
+  const pack = doc.createChangePack();
+  roadmapChanges = pack.getChanges();
+  (doc as any).acknowledgePushedChanges(pack);
   return doc;
 }
+
+/**
+ * `roadmapChanges` holds the changes `buildRoadmap` made, as a push would
+ * have sent them, so a scenario can hand them to a peer after the ack.
+ */
+export let roadmapChanges: Array<any> = [];

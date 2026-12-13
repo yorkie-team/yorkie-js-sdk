@@ -14,270 +14,307 @@
  * limitations under the License.
  */
 
-import { useEffect, useState, useRef } from 'react';
-import { DocEventType, Change, Devtools } from '@yorkie-js/sdk';
-import Slider from 'rc-slider';
-import { JSONView } from '../components/JsonView';
-import { replaceBigInts } from '../stringify';
-import { CursorIcon, DocumentIcon } from '../icons';
-import { DocEventScope, useDocEventsForReplay } from '../contexts/YorkieSource';
-import type { ReplayFailure } from '../replay';
+import { useMemo, useState } from 'react';
+import type { CSSProperties, KeyboardEvent } from 'react';
+import {
+  ChevronDownIcon,
+  ChevronRightIcon,
+  FirstIcon,
+  LastIcon,
+  NextIcon,
+  PrevIcon,
+} from '../icons';
+import { useTimeline } from '../contexts/Timeline';
+import { useRecordingControl, useSDKVersion } from '../contexts/YorkieSource';
+import { usePanes } from '../contexts/Panes';
+import { ChangeDetail } from '../components/history/ChangeDetail';
+import { TimelineStrip } from '../components/history/TimelineStrip';
+import {
+  navTitle,
+  paneKeyAction,
+  type NavAction,
+} from '../components/history/windowing';
+import {
+  adjacentMatch,
+  findMatches,
+  isFiltering,
+  parseQuery,
+  type TypeFilter,
+} from '../components/history/changes';
 
-// eslint-disable-next-line @typescript-eslint/naming-convention
-const SLIDER_MARK_WIDTH = 24;
+const BodyId = 'devtools-history-body';
 
-/**
- * Extracts event information from a Devtools.DocEventsForReplay object.
- *
- * The result is handed to `react-json-view`, which stringifies what it is
- * given, so the bigints an event carries — the value of an increase on a Long
- * counter, a presence value outside the int32 range — are replaced first.
- *
- * @param event - The Devtools.DocEventsForReplay object to process.
- * @returns An array of event information objects.
- */
-const getEventInfo = (event: Devtools.DocEventsForReplay) => {
-  const info = [];
-  for (const docEvent of event) {
-    if (
-      docEvent.type === DocEventType.LocalChange ||
-      docEvent.type === DocEventType.RemoteChange
-    ) {
-      // NOTE(hackerwins): This runs while rendering, so a struct the SDK
-      // cannot read would throw to the error boundary and take the whole
-      // panel with it, and "Try again" would fail the same way. Show what
-      // went wrong in place of this event's change instead.
-      try {
-        const change = Change.fromStruct(docEvent.rawChange);
-        info.push({
-          type: docEvent.type,
-          value: docEvent.value,
-          changeInfo: {
-            operations: change.getOperations().map((op) => {
-              // TODO(chacha912): Enhance to show the operation structure.
-              return {
-                desc: op.toTestString(),
-                executedAt: op.getExecutedAt().toTestString(),
-              };
-            }),
-            presenceChange: change.getPresenceChange(),
-            actor: change.getID().getActorID(),
-            changeID: change.getID().toTestString(),
-            message: change.getMessage(),
-          },
-        });
-      } catch (error) {
-        info.push({
-          type: docEvent.type,
-          value: docEvent.value,
-          error: `Cannot read this change: ${
-            error instanceof Error ? error.message : String(error)
-          }`,
-        });
-      }
-      continue;
-    }
-    info.push({
-      type: docEvent.type,
-      value: docEvent.value,
-    });
-  }
-  return replaceBigInts(info);
-};
+const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 
 /**
- * Renders the History tab showing the document events and their details.
+ * Renders the History pane: the recorded changes of the current document on
+ * a timeline strip, a filter, and the selected change in words.
  *
- * @param props.style - Inline styles for the root container.
- * @param props.selectedEvent - The currently selected event.
- * @param props.selectedEventIndexInfo - The index and last status of the selected event.
- * @param props.setSelectedEventIndexInfo - Setter function to update the selected event index.
- * @param props.replayFailure - The event the replay could not apply, if any.
+ * @param props.style - Inline styles for the root; the shell sizes the pane.
  */
-export function History({
-  style,
-  selectedEvent,
-  selectedEventIndexInfo,
-  setSelectedEventIndexInfo,
-  replayFailure,
-}) {
-  const failure = replayFailure as ReplayFailure | undefined;
-  const [openHistory, setOpenHistory] = useState(false);
-  const [sliderMarks, setSliderMarks] = useState({});
-  const scrollRef = useRef(null);
+export function History({ style }: { style?: CSSProperties }) {
   const {
-    originalEvents,
-    presenceFilteredEvents,
+    events,
+    total,
+    selectedIndex,
+    isLive,
+    selectedChangeInfo,
+    replayFailure: failure,
+    select,
+    stepBack,
+    stepForward,
+    first,
+    goLive,
     hidePresenceEvents,
     setHidePresenceEvents,
-  } = useDocEventsForReplay();
+    checkpoint,
+    syncStates,
+    selectedSyncState,
+  } = useTimeline();
+  // NOTE(hackerwins): An imported recording has no live end, only its last
+  // change, so the toolbar names that instead.
+  const { isImported } = useRecordingControl();
+  const sdkVersion = useSDKVersion();
+  const { historyOpen, setHistoryOpen } = usePanes();
+  const [query, setQuery] = useState('');
+  const [showDocument, setShowDocument] = useState(true);
+  const showPresence = !hidePresenceEvents;
 
-  const events = hidePresenceEvents ? presenceFilteredEvents : originalEvents;
+  // NOTE(hackerwins): Hiding presence takes those changes off the list (the
+  // replay still applies them), so only the document chip and the text
+  // narrow the matches among what is listed.
+  const terms = useMemo(() => parseQuery(query), [query]);
+  const matchTypes: TypeFilter = useMemo(
+    () => ({ document: showDocument, presence: true }),
+    [showDocument],
+  );
+  const filtering = isFiltering(terms, matchTypes);
+  const matchList = useMemo(
+    () =>
+      filtering && historyOpen
+        ? findMatches(events, terms, matchTypes)
+        : undefined,
+    [filtering, historyOpen, events, terms, matchTypes],
+  );
+  const matchSet = useMemo(
+    () => (matchList ? new Set(matchList) : undefined),
+    [matchList],
+  );
 
-  const handleSliderEvent = (value) => {
-    setSelectedEventIndexInfo({
-      index: value,
-      isLast: value === events.length - 1,
-    });
+  const hasChanges = total > 0 && selectedIndex !== null;
+  const atFirst = !hasChanges || selectedIndex === 0;
+  const targets = matchList
+    ? {
+        first: matchList[0],
+        prev: adjacentMatch(matchList, selectedIndex, -1),
+        next: adjacentMatch(matchList, selectedIndex, 1),
+        last: matchList[matchList.length - 1],
+      }
+    : undefined;
+  const nav: Record<NavAction, { disabled: boolean; run: () => void }> = {
+    first: {
+      disabled: targets
+        ? targets.first === undefined || targets.first === selectedIndex
+        : atFirst,
+      run: () => (targets ? select(targets.first) : first()),
+    },
+    prev: {
+      disabled: targets ? targets.prev === undefined : atFirst,
+      run: () => (targets ? select(targets.prev) : stepBack()),
+    },
+    next: {
+      disabled: targets ? targets.next === undefined : !hasChanges || isLive,
+      run: () => (targets ? select(targets.next) : stepForward()),
+    },
+    last: {
+      disabled: targets
+        ? targets.last === undefined || targets.last === selectedIndex
+        : !hasChanges || isLive,
+      run: () => (targets ? select(targets.last) : goLive()),
+    },
+  };
+  const runNav = (action: NavAction) => {
+    if (!nav[action].disabled) nav[action].run();
   };
 
-  const toggleHidePresenceEvent = () => {
-    setSelectedEventIndexInfo({
-      index: null,
-      isLast: true,
-    });
-    setHidePresenceEvents((prev: boolean) => !prev);
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (!historyOpen || e.defaultPrevented) return;
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    const action = paneKeyAction(e.key, e.target as Element);
+    if (!action) return;
+    e.preventDefault();
+    runNav(action);
   };
 
-  useEffect(() => {
-    if (!openHistory || selectedEventIndexInfo.index === null) return;
-    if (scrollRef.current) {
-      scrollRef.current.scrollLeft =
-        selectedEventIndexInfo.index * SLIDER_MARK_WIDTH -
-        scrollRef.current.clientWidth / 2;
-    }
-  }, [openHistory, selectedEventIndexInfo]);
+  const toggleDocument = () => {
+    if (showDocument && !showPresence) return;
+    setShowDocument((v) => !v);
+  };
+  const togglePresence = () => {
+    if (showPresence && !showDocument) return;
+    setHidePresenceEvents((v) => !v);
+  };
 
-  useEffect(() => {
-    if (!openHistory || events.length === 0) return;
-
-    const marks = {};
-    for (const [index, event] of events.entries()) {
-      const source = event.event[0].source;
-
-      marks[index] = (
-        <span className={`mark-history mark-${source} mark-${event.scope}`}>
-          {event.scope === DocEventScope.Presence ? (
-            <CursorIcon />
-          ) : (
-            <DocumentIcon />
-          )}
-        </span>
-      );
-    }
-    setSliderMarks(marks);
-  }, [openHistory, events]);
+  const navButton = (action: NavAction, Icon: typeof FirstIcon) => {
+    const label = navTitle(action, !!targets);
+    return (
+      <button
+        type="button"
+        className="icon-btn"
+        aria-label={label}
+        title={label}
+        aria-disabled={nav[action].disabled || undefined}
+        onClick={() => runNav(action)}
+      >
+        <Icon />
+      </button>
+    );
+  };
 
   return (
     <div
-      className="devtools-history"
-      style={{
-        minHeight: openHistory ? 80 : 40,
-        maxHeight: openHistory ? '90%' : 40,
-        ...style,
-      }}
+      className={`devtools-history${historyOpen ? ' is-open' : ''}`}
+      style={style}
+      onKeyDown={onKeyDown}
     >
-      <div className="content-wrap">
-        <div className="devtools-tab-toolbar">
-          <span className="title">
-            History
-            <button
-              className="toggle-tab-btn"
-              onClick={() => {
-                setOpenHistory((v) => !v);
-              }}
-            >
-              {openHistory ? '▾' : '▸'}
+      <div className="toolbar history-toolbar">
+        <button
+          type="button"
+          className="history-disclosure"
+          aria-expanded={historyOpen}
+          aria-controls={BodyId}
+          onClick={() => setHistoryOpen(!historyOpen)}
+        >
+          {historyOpen ? (
+            <ChevronDownIcon aria-hidden="true" />
+          ) : (
+            <ChevronRightIcon aria-hidden="true" />
+          )}
+          <span className="toolbar-title">History</span>
+        </button>
+        {historyOpen && (
+          <span className="history-nav" role="group" aria-label="Navigate">
+            {navButton('first', FirstIcon)}
+            {navButton('prev', PrevIcon)}
+            {navButton('next', NextIcon)}
+            {navButton('last', LastIcon)}
+          </span>
+        )}
+        {hasChanges && !isLive ? (
+          <span className="history-position">
+            <span className="history-position-text">
+              Viewing change {selectedIndex + 1} of {total}
+            </span>
+            <button type="button" className="text-btn" onClick={goLive}>
+              {isImported ? 'Back to latest' : 'Back to live'}
             </button>
           </span>
-          {failure && (
-            <span
-              className="history-replay-failure"
-              role="status"
-              title={failure.message}
-            >
-              Replay stopped at event {failure.index + 1} of {events.length} —
-              showing the state before it
-            </span>
-          )}
-          {openHistory && (
-            <span>
-              <span className="devtools-history-buttons">
-                <span className="history-index">
-                  {events.length === 0 || selectedEventIndexInfo.index === null
-                    ? 0
-                    : selectedEventIndexInfo.index + 1}{' '}
-                  / {events.length}
-                </span>
-                <button
-                  onClick={() => {
-                    setSelectedEventIndexInfo({
-                      index: 0,
-                      isLast: events.length === 1,
-                    });
-                  }}
-                >
-                  ⇤
-                </button>
-                <button
-                  onClick={() => {
-                    setSelectedEventIndexInfo((prev) => {
-                      return prev.index === 0
-                        ? prev
-                        : { index: prev.index - 1, isLast: false };
-                    });
-                  }}
-                >
-                  ←
-                </button>
-                <button
-                  onClick={() => {
-                    setSelectedEventIndexInfo((prev) => {
-                      return prev.index === events.length - 1
-                        ? prev
-                        : { index: prev.index + 1, isLast: false };
-                    });
-                  }}
-                >
-                  →
-                </button>
-                <button
-                  onClick={() => {
-                    setSelectedEventIndexInfo({
-                      index: events.length - 1,
-                      isLast: true,
-                    });
-                  }}
-                >
-                  ⇥
-                </button>
-                <button
-                  onClick={toggleHidePresenceEvent}
-                  title={
-                    hidePresenceEvents
-                      ? 'Show only root changes'
-                      : 'Show all changes'
-                  }
-                >
-                  {hidePresenceEvents ? '¥' : 'Y'}
-                </button>
-              </span>
-            </span>
-          )}
-        </div>
-        {openHistory && (
+        ) : (
           <>
-            <div
-              ref={scrollRef}
-              style={{ width: '100%', overflowX: 'auto', minHeight: '46px' }}
-              className="history-slider-wrap"
-              data-length={events.length}
+            <span className="history-count muted">
+              {plural(total, 'change')}
+            </span>
+            {hasChanges && (
+              <span className="pill pill--accent">
+                {isImported ? 'Latest' : 'Live'}
+              </span>
+            )}
+          </>
+        )}
+        <span className="toolbar-spacer" />
+        {failure && (
+          <span className="history-failure" role="status">
+            <span className="badge badge--error" title={failure.message}>
+              Can&apos;t replay change {failure.index + 1}
+            </span>
+            <button
+              type="button"
+              className="text-btn"
+              title={`Select change ${failure.index + 1} to see why it failed: ${failure.message}`}
+              onClick={() => {
+                setHistoryOpen(true);
+                select(failure.index);
+              }}
             >
-              <Slider
-                dots
-                min={0}
-                marks={sliderMarks}
-                max={events.length - 1}
-                value={selectedEventIndexInfo.index}
-                step={1}
-                onChange={handleSliderEvent}
-                style={{
-                  width: events.length * SLIDER_MARK_WIDTH + 'px',
+              Show change
+            </button>
+          </span>
+        )}
+      </div>
+      <div id={BodyId} className="history-body" hidden={!historyOpen}>
+        {historyOpen && (
+          <>
+            <div className="history-filter">
+              <button
+                type="button"
+                className="history-chip"
+                aria-pressed={showDocument}
+                aria-disabled={(showDocument && !showPresence) || undefined}
+                title={
+                  showDocument && !showPresence
+                    ? 'Keep at least one type shown'
+                    : 'Document changes'
+                }
+                onClick={toggleDocument}
+              >
+                Document
+              </button>
+              <button
+                type="button"
+                className="history-chip"
+                aria-pressed={showPresence}
+                aria-disabled={(showPresence && !showDocument) || undefined}
+                title={
+                  showPresence && !showDocument
+                    ? 'Keep at least one type shown'
+                    : 'Presence changes'
+                }
+                onClick={togglePresence}
+              >
+                Presence
+              </button>
+              <input
+                type="search"
+                className="history-search"
+                placeholder="Filter by path, actor or message"
+                aria-label="Filter by path, actor or message"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape' && query) {
+                    e.preventDefault();
+                    setQuery('');
+                  }
                 }}
               />
+              <span className="history-match-count muted" aria-live="polite">
+                {matchList
+                  ? matchList.length === 0
+                    ? 'No matches'
+                    : `${matchList.length} ${
+                        matchList.length === 1 ? 'match' : 'matches'
+                      }`
+                  : ''}
+              </span>
             </div>
-            <div className="devtools-event-wrap">
-              <JSONView src={getEventInfo(selectedEvent)} />
+            <TimelineStrip
+              events={events}
+              selectedIndex={selectedIndex}
+              matches={matchSet}
+              syncStates={syncStates}
+              onSelect={select}
+            />
+            <div
+              className="history-detail"
+              tabIndex={0}
+              aria-label="Selected change"
+            >
+              <ChangeDetail
+                info={selectedChangeInfo}
+                syncState={selectedSyncState}
+                checkpoint={checkpoint}
+                sdkVersion={sdkVersion}
+              />
             </div>
           </>
         )}

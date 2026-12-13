@@ -15,46 +15,8 @@
  */
 
 import { useSDKVersion } from '../contexts/YorkieSource';
-
-/**
- * `normalizeVersion` drops surrounding spaces and a leading `v`, so `v0.7.32`
- * and `0.7.32` read as the same release.
- */
-const normalizeVersion = (version: string): string =>
-  version.trim().replace(/^v/i, '');
-
-/**
- * `ParsedVersion` is `major.minor.patch` plus whether a pre-release suffix
- * (`-rc.1`) follows it.
- */
-type ParsedVersion = { core: [number, number, number]; prerelease: boolean };
-
-/**
- * `MaxVersionLength` bounds the version strings `parseVersion` reads.
- *
- * NOTE(hackerwins): The version arrives from the inspected page, which can
- * post anything. No real release is anywhere near this long, so a longer
- * string is treated as malformed rather than matched.
- */
-const MaxVersionLength = 64;
-
-/**
- * `parseVersion` reads `major.minor.patch[-pre][+build]`, or returns
- * `undefined` for anything else, including strings longer than
- * `MaxVersionLength`.
- */
-function parseVersion(version: string): ParsedVersion | undefined {
-  if (version.length > MaxVersionLength) return undefined;
-  const match =
-    /^(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$/.exec(
-      normalizeVersion(version),
-    );
-  if (!match) return undefined;
-  return {
-    core: [Number(match[1]), Number(match[2]), Number(match[3])],
-    prerelease: match[4] !== undefined,
-  };
-}
+import { compareVersions, normalizeVersion } from '../version';
+import { WarningIcon } from '../icons';
 
 /**
  * `isSDKNewer` tells whether the SDK on the page is a later release than the
@@ -68,18 +30,7 @@ export function isSDKNewer(
   sdkVersion: string | undefined,
   extensionVersion: string | undefined,
 ): boolean {
-  if (typeof sdkVersion !== 'string' || typeof extensionVersion !== 'string') {
-    return false;
-  }
-  const sdk = parseVersion(sdkVersion);
-  const extension = parseVersion(extensionVersion);
-  if (!sdk || !extension) return false;
-  for (let i = 0; i < 3; i++) {
-    if (sdk.core[i] !== extension.core[i]) {
-      return sdk.core[i] > extension.core[i];
-    }
-  }
-  return !sdk.prerelease && extension.prerelease;
+  return (compareVersions(sdkVersion, extensionVersion) ?? 0) > 0;
 }
 
 /**
@@ -110,11 +61,22 @@ export function VersionNotice() {
   const extensionVersion = getExtensionVersion();
   if (!isSDKNewer(sdkVersion, extensionVersion)) return null;
 
+  // NOTE(hackerwins): The next step sits outside the status text so the
+  // announcement stays the one sentence that says what is wrong.
   return (
-    <div className="devtools-version-notice" role="status">
-      This page runs @yorkie-js/sdk v{normalizeVersion(sdkVersion)}, newer than
-      Devtools v{normalizeVersion(extensionVersion)}. Some views may be
-      incomplete until Devtools updates.
+    <div className="banner banner--warn banner--wrap devtools-version-notice">
+      <span className="banner-icon" aria-hidden="true">
+        <WarningIcon />
+      </span>
+      <span className="banner-text">
+        <span role="status">
+          This page runs @yorkie-js/sdk v{normalizeVersion(sdkVersion)}, newer
+          than Devtools v{normalizeVersion(extensionVersion)}. Some views may be
+          incomplete until Devtools updates.
+        </span>{' '}
+        Update Devtools from chrome://extensions, or it updates on its own
+        within a day.
+      </span>
     </div>
   );
 }

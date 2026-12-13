@@ -15,6 +15,7 @@
  */
 
 import { Component, type ErrorInfo, type ReactNode } from 'react';
+import { ExternalLink, ReportIssueURL } from './ExternalLink';
 
 type Props = { children: ReactNode };
 type State = { error?: Error; componentStack: string };
@@ -49,7 +50,7 @@ export class ErrorBoundary extends Component<Props, State> {
    */
   componentDidCatch(error: Error, info: ErrorInfo) {
     this.setState({ componentStack: info.componentStack || '' });
-    console.error('[YD] Devtools panel failed to render.', error, info);
+    console.error('[Yorkie Devtools] The panel failed to render.', error, info);
   }
 
   /**
@@ -62,22 +63,25 @@ export class ErrorBoundary extends Component<Props, State> {
     }
 
     return (
-      <div className="yorkie-devtools-error">
-        <p className="error-title">Yorkie Devtools stopped</p>
+      <div className="yorkie-devtools-error" role="alert">
+        <h1 className="error-title">Yorkie Devtools stopped</h1>
         <p className="error-desc">
-          The panel could not render this document.
-          <br />
-          Try again, or reload the page it is inspecting.
+          The panel could not render this document. Try again, or reload the
+          page it is inspecting. If it keeps happening, report it with the
+          details below.
         </p>
-        <button
-          type="button"
-          className="retry-btn"
-          onClick={() =>
-            this.setState({ error: undefined, componentStack: '' })
-          }
-        >
-          Try again
-        </button>
+        <div className="error-actions">
+          <button
+            type="button"
+            className="text-btn text-btn--primary"
+            onClick={() =>
+              this.setState({ error: undefined, componentStack: '' })
+            }
+          >
+            Try again
+          </button>
+          <ExternalLink href={ReportIssueURL}>Report this issue</ExternalLink>
+        </div>
         <details className="error-detail">
           <summary>Details</summary>
           <pre>
