@@ -16,7 +16,11 @@
 
 import { describe, it, expect } from 'vitest';
 import yorkie from '@yorkie-js/sdk';
-import { highlightRanges } from '../src/devtools/components/document/model';
+import {
+  highlightRanges,
+  identityAt,
+  locateElement,
+} from '../src/devtools/components/document/model';
 import { readDetail } from '../src/devtools/components/document/read';
 
 const read = (doc: InstanceType<typeof yorkie.Document>, path: string) =>
@@ -112,6 +116,95 @@ describe('readDetail', () => {
     const after = read(doc, '$.t')!;
     expect(after.json).toBe(before.json);
     expect(after.key).not.toBe(before.key);
+  });
+});
+
+describe('locateElement', () => {
+  const pathOf = (
+    doc: InstanceType<typeof yorkie.Document>,
+    identity: ReturnType<typeof identityAt>,
+    path: string,
+  ) => locateElement(doc.toJSForTest(), identity!, path)?.path;
+
+  it('follows an array item when an earlier item is removed', () => {
+    const doc = new yorkie.Document<any>('d');
+    doc.update((r) => {
+      r.todos = ['a', 'b', 'c', 'd', 'e'];
+    });
+    const third = identityAt(doc.toJSForTest(), '$.todos.3');
+    doc.update((r) => {
+      r.todos.delete!(0);
+    });
+    const got = locateElement(doc.toJSForTest(), third!, '$.todos.3');
+    expect(got?.path).toBe('$.todos.2');
+    expect(got?.element.value).toBe('d');
+  });
+
+  it('follows a nested member when its array item moves', () => {
+    const doc = new yorkie.Document<any>('d');
+    doc.update((r) => {
+      r.todos = [{ title: 'a' }, { title: 'b' }];
+    });
+    const id = identityAt(doc.toJSForTest(), '$.todos.1.title');
+    doc.update((r) => {
+      r.todos.delete!(0);
+    });
+    expect(pathOf(doc, id, '$.todos.1.title')).toBe('$.todos.0.title');
+  });
+
+  it('reads a removed array item as gone, not its neighbour', () => {
+    const doc = new yorkie.Document<any>('d');
+    doc.update((r) => {
+      r.todos = ['a', 'b', 'c'];
+    });
+    const id = identityAt(doc.toJSForTest(), '$.todos.1');
+    doc.update((r) => {
+      r.todos.delete!(1);
+    });
+    expect(pathOf(doc, id, '$.todos.1')).toBeUndefined();
+    const last = identityAt(doc.toJSForTest(), '$.todos.1');
+    doc.update((r) => {
+      r.todos.delete!(1);
+    });
+    expect(pathOf(doc, last, '$.todos.1')).toBeUndefined();
+  });
+
+  it('follows the key when an object member is set again', () => {
+    const doc = new yorkie.Document<any>('d');
+    doc.update((r) => {
+      r.o = { title: 'a' };
+      r.t = treeOf('ab');
+    });
+    const title = identityAt(doc.toJSForTest(), '$.o.title');
+    const tree = identityAt(doc.toJSForTest(), '$.t');
+    doc.update((r) => {
+      r.o.title = 'b';
+      r.t = { x: 1 };
+    });
+    const got = locateElement(doc.toJSForTest(), title!, '$.o.title');
+    expect(got?.path).toBe('$.o.title');
+    expect(got?.element.value).toBe('b');
+    expect(pathOf(doc, tree, '$.t')).toBe('$.t');
+    doc.update((r) => {
+      delete r.o.title;
+    });
+    expect(pathOf(doc, title, '$.o.title')).toBeUndefined();
+  });
+
+  it('keeps the root and unchanged paths', () => {
+    const doc = new yorkie.Document<any>('d');
+    doc.update((r) => {
+      r.n = 0;
+    });
+    const root = identityAt(doc.toJSForTest(), '$');
+    const n = identityAt(doc.toJSForTest(), '$.n');
+    expect(n?.key).toBe('n');
+    doc.update((r) => {
+      r.m = 1;
+    });
+    expect(pathOf(doc, root, '$')).toBe('$');
+    expect(pathOf(doc, n, '$.n')).toBe('$.n');
+    expect(identityAt(doc.toJSForTest(), '$.missing')).toBeUndefined();
   });
 });
 

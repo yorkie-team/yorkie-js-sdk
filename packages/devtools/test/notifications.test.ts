@@ -372,7 +372,7 @@ describe('takeNewErrors', () => {
     expect(takeNewErrors('doc-a', errors, seen)).toHaveLength(0);
   });
 
-  it('tells untimed errors of one type apart by their index', () => {
+  it('keys untimed errors by content and occurrence, not index', () => {
     const untimed = (code: string) =>
       ({
         event: { type: 'write-rejected', value: { code } },
@@ -382,11 +382,31 @@ describe('takeNewErrors', () => {
     expect(
       takeNewErrors('doc', [untimed('A'), untimed('B')], seen),
     ).toHaveLength(1);
-    expect(notificationKey('doc', untimed('A'), 0)).toBe(
-      'doc|#0|write-rejected',
+    // A second identical record is a new occurrence.
+    expect(
+      takeNewErrors('doc', [untimed('A'), untimed('B'), untimed('A')], seen),
+    ).toHaveLength(1);
+    // The cap drops the oldest: nothing left is new, so the pane stays shut.
+    expect(
+      takeNewErrors('doc', [untimed('B'), untimed('A')], seen),
+    ).toHaveLength(0);
+    expect(takeNewErrors('doc', [untimed('A')], seen)).toHaveLength(0);
+    // A new record after the drop still opens the pane.
+    expect(
+      takeNewErrors('doc', [untimed('B'), untimed('A'), untimed('C')], seen),
+    ).toHaveLength(1);
+
+    const key = notificationKey('doc', untimed('A'));
+    expect(key).toMatch(/^doc\|~write-rejected:[0-9a-f]{8}#0$/);
+    expect(notificationKey('doc', untimed('A'), 1)).toBe(
+      key.replace('#0', '#1'),
     );
-    expect(notificationKey('doc', n('write-rejected', {}, 7), 0)).toBe(
+    expect(notificationKey('doc', untimed('B'))).not.toBe(key);
+    expect(notificationKey('doc', n('write-rejected', {}, 7), 3)).toBe(
       'doc|7|write-rejected',
+    );
+    expect(notificationKey('doc', n('write-rejected', {}, 0))).toBe(
+      'doc|0|write-rejected',
     );
   });
 });

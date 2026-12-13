@@ -27,10 +27,13 @@ import { copyText } from '../components/document/clipboard';
 import { readDetail } from '../components/document/read';
 import {
   collectMatches,
+  identityAt,
   isContainer,
+  locateElement,
   toPlainJSON,
 } from '../components/document/model';
 import { useSelectedNode } from '../contexts/SelectedNode';
+import type { SelectedNode } from '../contexts/SelectedNode';
 import { useTimeline } from '../contexts/Timeline';
 import {
   useCurrentDocKey,
@@ -99,32 +102,63 @@ export function Document({
   const apiRef = useRef<TreeApi<RootTreeNode> | undefined>(undefined);
   const searchRef = useRef<HTMLInputElement>(null);
   const detailKey = useRef<string | undefined>(undefined);
+  // NOTE(hackerwins): The tree's `onOpen` reads the document and its snapshot
+  // through refs, so the callback keeps one identity across changes and the
+  // tree props stay stable.
+  const docRef = useRef(doc);
+  docRef.current = doc;
+  const rootRef = useRef(root);
 
   // NOTE(hackerwins): Detail is rebuilt only when the selected value's
   // content changed (`versionKey`), not on every document change. Rebuilding
   // a 5,000-node Tree graph per change cost ~0.6 s.
   const loadDetail = useCallback(
-    (node: RootTreeNode, snapshot: Devtools.JSONElement, force: boolean) => {
-      if (!doc) return;
-      const read = readDetail(doc, snapshot, node.path);
-      if (!read) {
+    (node: SelectedNode, snapshot: Devtools.JSONElement, force: boolean) => {
+      const current = docRef.current;
+      if (!current) return;
+      // NOTE(hackerwins): A row opened from the tree has no identity yet; a
+      // selection carried across a change follows its element, not its path.
+      const identity = node.identity ?? identityAt(snapshot, node.path);
+      if (!identity) {
         setSelectedNode(null);
         setDetail(undefined);
         detailKey.current = undefined;
         return;
       }
-      if (!force && read.key === detailKey.current) return;
+      const located = locateElement(snapshot, identity, node.path);
+      const read = located && readDetail(current, snapshot, located.path);
+      if (!located || !read) {
+        detailKey.current = undefined;
+        setDetail(undefined);
+        if (!node.removed)
+          setSelectedNode({ ...node, identity, removed: true });
+        return;
+      }
+      const { path } = located;
+      if (
+        !force &&
+        !node.removed &&
+        path === node.path &&
+        read.key === detailKey.current
+      ) {
+        return;
+      }
       detailKey.current = read.key;
       const { element } = read;
       setSelectedNode({
         ...node,
+        id: path,
+        path,
+        key: element.key,
         type: element.type,
         value: element.value,
         createdAt: element.createdAt,
+        identity: identityAt(snapshot, path) ?? identity,
+        removed: false,
       });
       setDetail({ key: read.key, json: read.json, tree: read.graph?.() });
     },
-    [doc, setSelectedNode],
+    [setSelectedNode],
   );
 
   useEffect(() => {
@@ -132,6 +166,7 @@ export function Document({
       // NOTE(hackerwins): While switching documents the replayed document is
       // null for one round trip. Clearing here keeps the previous document's
       // tree from being rendered under the newly selected key.
+      rootRef.current = null;
       setRoot(null);
       setSelectedNode(null);
       setDetail(undefined);
@@ -140,23 +175,26 @@ export function Document({
     }
     // TODO(chacha912): Enhance to prevent updates when there are no changes in the root.
     const snapshot = doc.toJSForTest();
+    rootRef.current = snapshot;
     setRoot(snapshot);
     if (selectedNode) loadDetail(selectedNode, snapshot, false);
   }, [doc]);
 
   const openNode = useCallback(
-    (node: RootTreeNode) => loadDetail(node, root, true),
-    [loadDetail, root],
+    (node: RootTreeNode) => loadDetail(node, rootRef.current, true),
+    [loadDetail],
   );
 
   const closeDetail = useCallback(() => {
-    const id = selectedNode?.id;
+    // NOTE(hackerwins): A removed selection's path now names another row, so
+    // focus returns to the tree, not to that row.
+    const id = selectedNode?.removed ? undefined : selectedNode?.id;
     setSelectedNode(null);
     setDetail(undefined);
     detailKey.current = undefined;
     const api = apiRef.current;
-    if (id && api) {
-      api.focus(id);
+    if (api) {
+      if (id) api.focus(id);
       (api.listEl.current?.closest('[tabindex]') as HTMLElement)?.focus();
     }
   }, [selectedNode, setSelectedNode]);
@@ -248,8 +286,49 @@ export function Document({
     }
   };
 
+  const closeButton = (
+    <button
+      type="button"
+      className="icon-btn"
+      aria-label="Close detail (Esc)"
+      title="Close detail (Esc)"
+      onClick={closeDetail}
+    >
+      <CloseIcon />
+    </button>
+  );
+
+  // NOTE(hackerwins): Detail stays open on a removed element instead of
+  // closing or showing whatever now sits at its path, so the developer sees
+  // that it went away. In History the element may not exist yet at the
+  // selected change; stepping to a change where it does brings it back.
+  const removedPane = selectedNode?.removed && (
+    <section className="selected-content" aria-label="Detail">
+      <div className="toolbar detail-header">
+        <code
+          className="detail-path detail-path--removed"
+          title={selectedNode.path}
+        >
+          {selectedNode.path}
+        </code>
+        <span className="toolbar-spacer" />
+        {closeButton}
+      </div>
+      <div className="selected-view detail-removed" role="status">
+        <p>
+          {isLive
+            ? 'This element was removed by a later change.'
+            : 'This element does not exist at the selected change. Step through History to find it.'}
+        </p>
+        <button type="button" className="text-btn" onClick={closeDetail}>
+          Close detail
+        </button>
+      </div>
+    </section>
+  );
+
   const isTree = selectedNode?.type === 'YORKIE_TREE';
-  const detailPane = selectedNode && detail && (
+  const detailPane = selectedNode && !selectedNode.removed && detail && (
     <section
       className={classNames(
         'selected-content',
@@ -309,21 +388,13 @@ export function Document({
             <span className="toolbar-divider" />
           </>
         )}
-        <button
-          type="button"
-          className="icon-btn"
-          aria-label="Close detail (Esc)"
-          title="Close detail (Esc)"
-          onClick={closeDetail}
-        >
-          <CloseIcon />
-        </button>
+        {closeButton}
       </div>
       <div className="selected-view">
         {isTree && viewType === 'graph' ? (
-          <TreeGraph key={selectedNode.id} nodes={visibleGraphNodes} />
+          <TreeGraph key={selectedNode.createdAt} nodes={visibleGraphNodes} />
         ) : (
-          <JSONDetail key={selectedNode.id} json={detail.json} />
+          <JSONDetail key={selectedNode.createdAt} json={detail.json} />
         )}
       </div>
     </section>
@@ -424,7 +495,7 @@ export function Document({
               apiRef={apiRef}
             />
           }
-          detail={detailPane || null}
+          detail={removedPane || detailPane || null}
         />
       </div>
     </div>

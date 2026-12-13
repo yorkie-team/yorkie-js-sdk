@@ -389,3 +389,92 @@ export function highlightRanges(
   }
   return out;
 }
+
+/**
+ * `ElementIdentity` is what a selection keeps to find its element again after
+ * the document changes: the element's `createdAt` timeticket and, for a member
+ * of an object, the parent's `createdAt` and the member key.
+ */
+export type ElementIdentity = {
+  createdAt: string;
+  parentCreatedAt?: string;
+  key?: string;
+};
+
+/** `parentPath` drops the last segment of a path; `$` has no parent. */
+export const parentPath = (path: string): string | undefined => {
+  const at = path.lastIndexOf('.');
+  return at === -1 ? undefined : path.slice(0, at);
+};
+
+/**
+ * `identityAt` returns the identity of the element at `path` in `root`, or
+ * undefined when the path does not resolve.
+ */
+export function identityAt(
+  root: JSONElement | undefined,
+  path: string,
+): ElementIdentity | undefined {
+  const element = findElement(root, path);
+  if (!element) return undefined;
+  const parent = parentPath(path);
+  const parentEl = parent === undefined ? undefined : findElement(root, parent);
+  if (!parentEl || parentEl.type !== 'YORKIE_OBJECT') {
+    return { createdAt: element.createdAt };
+  }
+  return {
+    createdAt: element.createdAt,
+    parentCreatedAt: parentEl.createdAt,
+    key: element.key,
+  };
+}
+
+/**
+ * `locateElement` finds where the element of `identity` is in `root` now,
+ * starting from the `path` it had. It returns the element and its current
+ * path, or undefined when the element is gone.
+ *
+ * NOTE(hackerwins): A path names a position, not an element: once `todos[0]`
+ * is removed, `$.todos.3` is the former `todos[4]`. Selection follows the
+ * `createdAt` timeticket instead, which the snapshot carries and no edit
+ * changes. Setting an object member replaces its element, so a member whose
+ * element is gone but whose parent still holds the key follows the key: the
+ * new value of `$.title` is still `$.title`. An array item has no such key;
+ * its replacement is another element, so it reads as removed.
+ */
+export function locateElement(
+  root: JSONElement | undefined,
+  identity: ElementIdentity,
+  path: string,
+): { element: JSONElement; path: string } | undefined {
+  if (!root) return undefined;
+  const atPath = findElement(root, path);
+  if (atPath && atPath.createdAt === identity.createdAt) {
+    return { element: atPath, path };
+  }
+  let found: { element: JSONElement; path: string } | undefined;
+  let parent: { element: JSONElement; path: string } | undefined;
+  forEachElement(root, (el, p) => {
+    if (!found && el.createdAt === identity.createdAt) {
+      found = { element: el, path: p };
+    }
+    if (
+      !parent &&
+      identity.parentCreatedAt !== undefined &&
+      el.createdAt === identity.parentCreatedAt
+    ) {
+      parent = { element: el, path: p };
+    }
+  });
+  if (found) return found;
+  if (
+    parent &&
+    identity.key !== undefined &&
+    parent.element.type === 'YORKIE_OBJECT'
+  ) {
+    const p = childPath(parent.path, identity.key);
+    const member = findElement(root, p);
+    if (member) return { element: member, path: p };
+  }
+  return undefined;
+}

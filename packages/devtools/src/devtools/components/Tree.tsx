@@ -200,7 +200,11 @@ function RootNodeRenderer(props: NodeRendererProps<RootTreeNode>) {
         className={classNames(
           'tree-item',
           data.isLastChild && 'last-child',
-          selectedNode?.id === data.id && 'is-selected',
+          // NOTE(hackerwins): A removed selection keeps its old path, which
+          // now names another element, so no row is marked.
+          !selectedNode?.removed &&
+            selectedNode?.id === data.id &&
+            'is-selected',
           node.isFocused && node.tree.isFocused && 'is-focused',
         )}
       >

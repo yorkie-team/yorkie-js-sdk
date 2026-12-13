@@ -438,23 +438,65 @@ export function listNotifications(
   return rows;
 }
 
+const timestampOf = (notification: unknown): number | undefined =>
+  isObject(notification) ? finiteNumber(notification.timestamp) : undefined;
+
+/** FNV-1a over UTF-16 code units, as 8 hex digits. */
+function fnv1a(s: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(16).padStart(8, '0');
+}
+
+/**
+ * `notificationFingerprint` names the content of a notification: its event
+ * type and a short hash of its JSON. Unserializable payloads hash as empty.
+ */
+export function notificationFingerprint(
+  notification: Devtools.DocNotification,
+): string {
+  const { type } = readEvent(notification);
+  let json = '';
+  try {
+    json =
+      JSON.stringify(notification, (_, v) =>
+        typeof v === 'bigint' ? `${v}n` : v,
+      ) ?? '';
+  } catch {
+    json = '';
+  }
+  return `${type ?? ''}:${fnv1a(json)}`;
+}
+
 /**
  * `notificationKey` identifies a notification of a document across list
  * replacements: a full sync resends the same records as new objects, and the
- * cap drops the oldest, so neither identity nor index is stable. A record
- * without a timestamp falls back to its index, which is the best left.
+ * cap drops the oldest, so neither identity nor index is stable. A timed
+ * record keys by its timestamp and type. An untimed record keys by its
+ * content fingerprint and `occurrence`, how many earlier records of the list
+ * share that fingerprint.
+ *
+ * NOTE(hackerwins): Keying an untimed record by its index made every record
+ * look new once the cap dropped the oldest, and the pane opened again for
+ * errors already seen. Counting from the oldest record has the opposite
+ * failure: after the cap drops a copy, a new identical record can take a key
+ * already seen and not open the pane. The pane is open for that same error
+ * already, so this is the cheaper mistake.
  */
 export function notificationKey(
   docKey: string,
   notification: Devtools.DocNotification,
-  index: number,
+  occurrence = 0,
 ): string {
   const { type } = readEvent(notification);
-  const timestamp = isObject(notification)
-    ? finiteNumber(notification.timestamp)
-    : undefined;
-  const when = timestamp === undefined ? `#${index}` : String(timestamp);
-  return `${docKey}|${when}|${type ?? ''}`;
+  const timestamp = timestampOf(notification);
+  if (timestamp !== undefined) {
+    return `${docKey}|${timestamp}|${type ?? ''}`;
+  }
+  return `${docKey}|~${notificationFingerprint(notification)}#${occurrence}`;
 }
 
 /**
@@ -469,9 +511,16 @@ export function takeNewErrors(
 ): Array<string> {
   const fresh: Array<string> = [];
   if (!Array.isArray(notifications)) return fresh;
-  notifications.forEach((notification, index) => {
+  const occurrences = new Map<string, number>();
+  notifications.forEach((notification) => {
     if (describeNotification(notification).severity !== 'error') return;
-    const key = notificationKey(docKey, notification, index);
+    let occurrence = 0;
+    if (timestampOf(notification) === undefined) {
+      const print = notificationFingerprint(notification);
+      occurrence = occurrences.get(print) ?? 0;
+      occurrences.set(print, occurrence + 1);
+    }
+    const key = notificationKey(docKey, notification, occurrence);
     if (seen.has(key)) return;
     seen.add(key);
     fresh.push(key);
