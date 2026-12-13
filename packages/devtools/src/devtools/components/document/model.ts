@@ -404,12 +404,16 @@ export function highlightRanges(
 /**
  * `ElementIdentity` is what a selection keeps to find its element again after
  * the document changes: the element's `createdAt` timeticket and, for a member
- * of an object, the parent's `createdAt` and the member key.
+ * of an object, the parent's `createdAt` and the member key. `type` and
+ * `ancestors` (the containers on its path, root first) let `locateElement`
+ * follow the path when a container above the element was replaced.
  */
 export type ElementIdentity = {
   createdAt: string;
   parentCreatedAt?: string;
   key?: string;
+  type?: JSONElement['type'];
+  ancestors?: Array<{ createdAt: string; type: JSONElement['type'] }>;
 };
 
 /** `parentPath` drops the last segment of a path; `$` has no parent. */
@@ -428,16 +432,62 @@ export function identityAt(
 ): ElementIdentity | undefined {
   const element = findElement(root, path);
   if (!element) return undefined;
-  const parent = parentPath(path);
-  const parentEl = parent === undefined ? undefined : findElement(root, parent);
+  const segments = path.split('.');
+  const ancestors: NonNullable<ElementIdentity['ancestors']> = [];
+  for (let i = 1; i < segments.length; i++) {
+    const container = findElement(root, segments.slice(0, i).join('.'));
+    if (!container) return { createdAt: element.createdAt };
+    ancestors.push({ createdAt: container.createdAt, type: container.type });
+  }
+  const parentEl = ancestors[ancestors.length - 1];
   if (!parentEl || parentEl.type !== 'YORKIE_OBJECT') {
-    return { createdAt: element.createdAt };
+    return { createdAt: element.createdAt, type: element.type, ancestors };
   }
   return {
     createdAt: element.createdAt,
     parentCreatedAt: parentEl.createdAt,
     key: element.key,
+    type: element.type,
+    ancestors,
   };
+}
+
+/**
+ * `followReplacedPath` returns the element at `path` when the containers
+ * above the selected element were replaced by object sets alone, as in
+ * `root.settings = {...}` with `$.settings.theme` selected.
+ *
+ * NOTE(hackerwins): Below the deepest container that is still the same
+ * element, every segment has to be an object key, before and now. A key
+ * names the same place in the new object; an array index would name a
+ * sibling of the removed item, which must read as removed.
+ */
+function followReplacedPath(
+  root: JSONElement,
+  identity: ElementIdentity,
+  path: string,
+): JSONElement | undefined {
+  const { ancestors, type } = identity;
+  const segments = path.split('.');
+  if (!ancestors || type === undefined) return undefined;
+  if (ancestors.length !== segments.length - 1) return undefined;
+  let anchor = -1;
+  const current: Array<JSONElement | undefined> = [];
+  for (let i = 0; i < ancestors.length; i++) {
+    current.push(findElement(root, segments.slice(0, i + 1).join('.')));
+    if (current[i]?.createdAt === ancestors[i].createdAt) anchor = i;
+  }
+  if (anchor === -1) return undefined;
+  for (let i = anchor; i < ancestors.length; i++) {
+    if (
+      ancestors[i].type !== 'YORKIE_OBJECT' ||
+      current[i]?.type !== 'YORKIE_OBJECT'
+    ) {
+      return undefined;
+    }
+  }
+  const element = findElement(root, path);
+  return element && element.type === type ? element : undefined;
 }
 
 /**
@@ -451,7 +501,8 @@ export function identityAt(
  * changes. Setting an object member replaces its element, so a member whose
  * element is gone but whose parent still holds the key follows the key: the
  * new value of `$.title` is still `$.title`. An array item has no such key;
- * its replacement is another element, so it reads as removed.
+ * its replacement is another element, so it reads as removed. When the
+ * parent itself was replaced, see `followReplacedPath`.
  */
 export function locateElement(
   root: JSONElement | undefined,
@@ -487,5 +538,6 @@ export function locateElement(
     const member = findElement(root, p);
     if (member) return { element: member, path: p };
   }
-  return undefined;
+  const followed = followReplacedPath(root, identity, path);
+  return followed ? { element: followed, path } : undefined;
 }

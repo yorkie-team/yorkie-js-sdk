@@ -193,6 +193,48 @@ describe('locateElement', () => {
     expect(pathOf(doc, last, '$.todos.1')).toBeUndefined();
   });
 
+  it('follows the path when an object above the element is replaced', () => {
+    const doc = new yorkie.Document<any>('d');
+    doc.update((r) => {
+      r.settings = { theme: 'dark', ui: { size: 1 } };
+    });
+    const theme = identityAt(doc.toJSForTest(), '$.settings.theme');
+    const size = identityAt(doc.toJSForTest(), '$.settings.ui.size');
+    doc.update((r) => {
+      r.settings = { theme: 'light', ui: { size: 2 } };
+    });
+    const got = locateElement(doc.toJSForTest(), theme!, '$.settings.theme');
+    expect(got?.path).toBe('$.settings.theme');
+    expect(got?.element.value).toBe('light');
+    expect(pathOf(doc, size, '$.settings.ui.size')).toBe('$.settings.ui.size');
+
+    // A value of another type at the old path is not the same element.
+    doc.update((r) => {
+      r.settings = { theme: { name: 'light' } };
+    });
+    expect(pathOf(doc, theme, '$.settings.theme')).toBeUndefined();
+  });
+
+  it('does not follow a path through a removed array item', () => {
+    const doc = new yorkie.Document<any>('d');
+    doc.update((r) => {
+      r.todos = [{ title: 'a' }, { title: 'b' }, { title: 'c' }];
+    });
+    const title = identityAt(doc.toJSForTest(), '$.todos.1.title');
+    doc.update((r) => {
+      r.todos.delete!(1);
+    });
+    // `$.todos.1.title` now resolves to the former third item's title.
+    expect(pathOf(doc, title, '$.todos.1.title')).toBeUndefined();
+
+    // Nor through an array that was itself replaced.
+    const first = identityAt(doc.toJSForTest(), '$.todos.0.title');
+    doc.update((r) => {
+      r.todos = [{ title: 'x' }];
+    });
+    expect(pathOf(doc, first, '$.todos.0.title')).toBeUndefined();
+  });
+
   it('follows the key when an object member is set again', () => {
     const doc = new yorkie.Document<any>('d');
     doc.update((r) => {
