@@ -69,11 +69,11 @@ affected view in its body. Logic-only changes skip this. The script is
 
 ```sh
 git worktree add ../js-sdk-main origin/main && (cd ../js-sdk-main && pnpm i)
-node scripts/capture-before-after shoot --root ../js-sdk-main --scenario full --out .captures/before/full.png
-node scripts/capture-before-after shoot --scenario full --out .captures/after/full.png
-node scripts/capture-before-after compose --out .captures/pr \
+node scripts/capture-before-after/index.mjs shoot --root ../js-sdk-main --scenario full --out .captures/before/full.png
+node scripts/capture-before-after/index.mjs shoot --scenario full --out .captures/after/full.png
+node scripts/capture-before-after/index.mjs compose --out .captures/pr \
   --pair "Full|.captures/before/full.png|.captures/after/full.png"
-node scripts/capture-before-after publish --pr <n> --dir .captures/pr   # prints the Markdown
+node scripts/capture-before-after/index.mjs publish --pr <n> --dir .captures/pr   # prints the Markdown
 ```
 
 ## Project Docs

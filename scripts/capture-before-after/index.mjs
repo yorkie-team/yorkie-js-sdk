@@ -27,13 +27,13 @@
  *
  * Run the commands from the repo root; relative paths resolve from there.
  *
- *   node scripts/capture-before-after shoot --root ../main \
+ *   node scripts/capture-before-after/index.mjs shoot --root ../main \
  *     --scenario full --out .captures/before/full.png
- *   node scripts/capture-before-after shoot \
+ *   node scripts/capture-before-after/index.mjs shoot \
  *     --scenario full --out .captures/after/full.png
- *   node scripts/capture-before-after compose \
+ *   node scripts/capture-before-after/index.mjs compose \
  *     --out .captures/pr --pair "Full|.captures/before/full.png|.captures/after/full.png"
- *   node scripts/capture-before-after publish --pr 1600 --dir .captures/pr \
+ *   node scripts/capture-before-after/index.mjs publish --pr 1600 --dir .captures/pr \
  *     [--remote upstream] [--dry-run]
  *
  * `publish` pushes to `--remote` (default `origin`), and the Markdown links
@@ -494,7 +494,7 @@ const [command, ...rest] = process.argv.slice(2);
 const commands = { shoot, compose, publish };
 if (!Object.hasOwn(commands, command ?? '')) {
   console.error(
-    'usage: node scripts/capture-before-after <shoot|compose|publish> [--options]',
+    'usage: node scripts/capture-before-after/index.mjs <shoot|compose|publish> [--options]',
   );
   process.exit(2);
 }
