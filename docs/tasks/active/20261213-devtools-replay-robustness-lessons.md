@@ -34,3 +34,13 @@ branch diff (SDK recording, panel replay, guards and tooling).
   incremental replay equals a full replay on a real Document. All fixed,
   with the minor findings on banner wording, notification `type`, the
   presence test and the capture script.
+- Round 2 (design fit, blast radius): blocked on one Important finding —
+  the todo record still had every box open and the old "differs" wording.
+  Fixed, with the minor ones: `toReplayBaseline` back to private, one
+  `restartRecording` for the cap and the reset path, a note on what the
+  Proxy view must not be passed to, the capture entry moved to
+  `scripts/capture-before-after/index.mjs` (out of `setup.sh`'s hook-source
+  glob), stylesheets loaded in the panel page's own order, a
+  `scripts/README.md` row. Left as is: the semver parser handles an
+  extension pre-release that a manifest cannot carry; it is a few lines and
+  keeps the compare symmetric.

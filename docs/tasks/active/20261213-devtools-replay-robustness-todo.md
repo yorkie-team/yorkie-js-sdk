@@ -30,27 +30,30 @@ page runs, and that it hides its own failures:
 
 ## Plan
 
-- [ ] SDK: bound the recording. Past the limit, the recording restarts from a
+- [x] SDK: bound the recording. Past the limit, the recording restarts from a
       snapshot of the document as it stands (`toReplayBaseline`), the same
       shape `resetDevtoolsRecording` already hands the panel, and the panel is
-      told through a full sync. Unit tests in `test/unit/devtools_test.ts`.
-- [ ] SDK: announce the SDK version on `doc::available` (optional field, so
+      told through a full sync. The baseline is a batch: the snapshot, plus
+      Attached with the actor and Initialized with the online peers when the
+      document is attached, so the Presence tab survives the restart. Unit
+      tests in `test/unit/devtools_test.ts`.
+- [x] SDK: announce the SDK version on `doc::available` (optional field, so
       older panels ignore it).
-- [ ] Panel: while following the tail, apply only the appended events to the
+- [x] Panel: while following the tail, apply only the appended events to the
       replayed document instead of replaying from the start.
-- [ ] Panel: surface a replay that stopped early (event M of N) in the
+- [x] Panel: surface a replay that stopped early (event M of N) in the
       History toolbar; an empty history reads "0 / 0".
-- [ ] Panel: guard `Change.fromStruct` in the History detail.
-- [ ] Panel: validate `doc::sync::full` (array) and
+- [x] Panel: guard `Change.fromStruct` in the History detail.
+- [x] Panel: validate `doc::sync::full` (array) and
       `doc::notification::partial` (object) before they reach state.
-- [ ] Panel: fix presence selection for keys that contain `-`.
-- [ ] Panel: show a notice when the page's SDK version differs from the
-      extension's.
-- [ ] `scripts/capture-before-after.mjs` for the devtools panel (bundle the
+- [x] Panel: fix presence selection for keys that contain `-`.
+- [x] Panel: show a notice when the page's SDK is newer than the extension
+      (an exact compare would show on most pages; see lessons).
+- [x] `scripts/capture-before-after/` for the devtools panel (bundle the
       panel with a mocked `chrome`, replay a scripted document, shoot,
       compose, publish), ported from the dashboard and homepage scripts.
 - [ ] Before → After screenshots in the PR body.
-- [ ] `pnpm verify:fast`, `pnpm devtools test`, `pnpm devtools typecheck`.
+- [x] `pnpm verify:fast`, `pnpm devtools test`, `pnpm devtools typecheck`.
 
 ## Out of scope
 
@@ -63,3 +66,7 @@ Found by the same review, left for follow-up issues:
 - History slider DOM grows with the history (N marks, N×24px width).
 - New debugging features: sync status bar, export/import of a recording,
   event filters and diff, tree search.
+- A protocol version on `doc::available`, so the notice can tell an
+  incompatible pair rather than a newer SDK.
+- Back-port the capture script's hardening (flag validation, remote check
+  before push, title escaping) to the dashboard and homepage copies.
