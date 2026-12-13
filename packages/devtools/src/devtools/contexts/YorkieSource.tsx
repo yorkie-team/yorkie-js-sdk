@@ -21,13 +21,22 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useReducer,
   useRef,
   useState,
 } from 'react';
 
-import { DocEventType, Devtools, type SDKToPanelMessage } from '@yorkie-js/sdk';
+import { Devtools, type SDKToPanelMessage } from '@yorkie-js/sdk';
 import { connectPort, sendToSDK } from '../../port';
 import { Code, YorkieError } from '@yorkie-js/sdk/src/util/error';
+import {
+  appendToLists,
+  buildLists,
+  type TimelineEntry,
+  type TimelineLists,
+} from '../timeline';
+
+export { DocEventScope, getDocEventsScope } from '../timeline';
 
 const DocKeyContext = createContext<string>(null);
 const DocListContext = createContext<{
@@ -35,8 +44,15 @@ const DocListContext = createContext<{
   selectDocument: (docKey: string) => void;
 }>(null);
 const YorkieDocContext = createContext(null);
-const DocEventsForReplayContext = createContext<{
-  events: Array<Devtools.DocEventsForReplay>;
+/**
+ * `DocEventsForReplay` is the recorded list of the current document as every
+ * consumer reads it.
+ */
+type DocEventsForReplay = {
+  /** Every recorded batch, in order, with its scope. */
+  originalEvents: ReadonlyArray<TimelineEntry>;
+  /** The batches the slider lists: `originalEvents` while presence shows. */
+  presenceFilteredEvents: ReadonlyArray<TimelineEntry>;
   // `syncGeneration` counts the times the event list was REPLACED rather than
   // appended to. Consumers that cache something derived from the whole list
   // watch this instead of the list itself, so a partial sync does not make
@@ -44,7 +60,77 @@ const DocEventsForReplayContext = createContext<{
   syncGeneration: number;
   hidePresenceEvents: boolean;
   setHidePresenceEvents: Dispatch<SetStateAction<boolean>>;
-}>(null);
+};
+const DocEventsForReplayContext = createContext<DocEventsForReplay>(null);
+
+/**
+ * `ReplayListState` is the recorded list with the filter it was built for.
+ */
+type ReplayListState = TimelineLists & {
+  syncGeneration: number;
+  hidePresenceEvents: boolean;
+};
+
+type ReplayListAction =
+  | { type: 'reset' }
+  | { type: 'full'; events: Array<Devtools.DocEventsForReplay> }
+  | { type: 'append'; event: Devtools.DocEventsForReplay }
+  | { type: 'hide-presence'; next: SetStateAction<boolean> };
+
+/**
+ * `reduceReplayList` keeps the recorded list and both of its listed forms.
+ *
+ * NOTE(hackerwins): The scope of a batch and whether the filter hides it used
+ * to be looked up in each consumer over the whole list, so every partial sync
+ * re-ran it for every batch, once in the panel and once in History. The list
+ * is built here once: a full sync or a filter toggle builds it from scratch,
+ * and an append looks up the appended batch only.
+ */
+function reduceReplayList(
+  state: ReplayListState,
+  action: ReplayListAction,
+): ReplayListState {
+  switch (action.type) {
+    case 'reset':
+      // NOTE(hackerwins): Clearing the list is not a replacement the replay
+      // has to rebuild for: the empty list clears the replay on its own, so
+      // `syncGeneration` stays as it is.
+      return { ...state, ...buildLists([], state.hidePresenceEvents) };
+    case 'full':
+      return {
+        ...state,
+        ...buildLists(action.events, state.hidePresenceEvents),
+        syncGeneration: state.syncGeneration + 1,
+      };
+    case 'append':
+      return {
+        ...state,
+        ...appendToLists(state, action.event, state.hidePresenceEvents),
+      };
+    case 'hide-presence': {
+      const hidePresenceEvents =
+        typeof action.next === 'function'
+          ? action.next(state.hidePresenceEvents)
+          : action.next;
+      if (hidePresenceEvents === state.hidePresenceEvents) return state;
+      return {
+        ...state,
+        ...buildLists(
+          state.entries.map((entry) => entry.event),
+          hidePresenceEvents,
+        ),
+        hidePresenceEvents,
+      };
+    }
+  }
+}
+
+const InitialReplayList: ReplayListState = {
+  entries: [],
+  visible: [],
+  syncGeneration: 0,
+  hidePresenceEvents: false,
+};
 /**
  * `MaxNotifications` caps the notifications the panel keeps for the document
  * it shows.
@@ -137,10 +223,10 @@ export function YorkieSourceProvider({ children }: Props) {
     setDocKeys(next);
   }, []);
   const [doc, setDoc] = useState(null);
-  const [docEventsForReplay, setDocEventsForReplay] = useState<
-    Array<Devtools.DocEventsForReplay>
-  >([]);
-  const [syncGeneration, setSyncGeneration] = useState(0);
+  const [replayList, dispatchReplayList] = useReducer(
+    reduceReplayList,
+    InitialReplayList,
+  );
   const [docNotifications, setDocNotifications] = useState<
     Array<Devtools.DocNotification>
   >([]);
@@ -148,7 +234,11 @@ export function YorkieSourceProvider({ children }: Props) {
   const [sdkVersion, setSDKVersion] = useState<string | undefined>(undefined);
 
   // filter out presence events
-  const [hidePresenceEvents, setHidePresenceEvents] = useState(false);
+  const setHidePresenceEvents = useCallback(
+    (next: SetStateAction<boolean>) =>
+      dispatchReplayList({ type: 'hide-presence', next }),
+    [],
+  );
 
   const resetDocument = () => {
     setSDKVersion(undefined);
@@ -156,7 +246,7 @@ export function YorkieSourceProvider({ children }: Props) {
     setCurrentDocKey('');
     docKeysRef.current = [];
     setDocKeys([]);
-    setDocEventsForReplay([]);
+    dispatchReplayList({ type: 'reset' });
     setDocNotifications([]);
     setDoc(null);
   };
@@ -164,7 +254,7 @@ export function YorkieSourceProvider({ children }: Props) {
   const selectDocument = useCallback((docKey: string) => {
     currentDocKeyRef.current = docKey;
     setCurrentDocKey(docKey);
-    setDocEventsForReplay([]);
+    dispatchReplayList({ type: 'reset' });
     setDocNotifications([]);
     setDoc(null);
     sendToSDK({ msg: 'devtools::subscribe', docKey });
@@ -236,13 +326,12 @@ export function YorkieSourceProvider({ children }: Props) {
           ) {
             break;
           }
-          setDocEventsForReplay(message.events);
-          setSyncGeneration((generation) => generation + 1);
+          dispatchReplayList({ type: 'full', events: message.events });
           break;
         case 'doc::sync::partial':
           if (message.docKey !== currentDocKeyRef.current) break;
           if (!isReplayEventList(message.event)) break;
-          setDocEventsForReplay((events) => [...events, message.event]);
+          dispatchReplayList({ type: 'append', event: message.event });
           break;
         case 'doc::notification::full':
           if (message.docKey !== currentDocKeyRef.current) break;
@@ -299,12 +388,13 @@ export function YorkieSourceProvider({ children }: Props) {
   // every notification, even while the list is collapsed.
   const eventsForReplay = useMemo(
     () => ({
-      events: docEventsForReplay,
-      syncGeneration,
-      hidePresenceEvents,
+      originalEvents: replayList.entries,
+      presenceFilteredEvents: replayList.visible,
+      syncGeneration: replayList.syncGeneration,
+      hidePresenceEvents: replayList.hidePresenceEvents,
       setHidePresenceEvents,
     }),
-    [docEventsForReplay, syncGeneration, hidePresenceEvents],
+    [replayList, setHidePresenceEvents],
   );
   const yorkieDoc = useMemo(() => [doc, setDoc], [doc]);
 
@@ -418,73 +508,19 @@ export function useSDKVersion(): string | undefined {
 }
 
 /**
- * `DocEventScope` represents the scope of the document event.
- */
-export enum DocEventScope {
-  Root = 'root',
-  Presence = 'presence',
-  Document = 'document',
-}
-
-export const getDocEventsScope = (
-  events: Devtools.DocEventsForReplay,
-): DocEventScope => {
-  for (const e of events) {
-    if (
-      e.type === DocEventType.Snapshot ||
-      e.type === DocEventType.LocalChange ||
-      e.type === DocEventType.RemoteChange
-    ) {
-      return DocEventScope.Root;
-    } else if (e.type === DocEventType.StatusChanged) {
-      return DocEventScope.Document;
-    }
-  }
-
-  return DocEventScope.Presence;
-};
-
-/**
- * Hook to access and manipulate document events for replay.
+ * Hook to access the recorded events of the current document for replay.
  *
  * @throws YorkieError if called outside of a YorkieSourceProvider.
- * @returns An object containing the original events, filtered events, and methods to control filtering.
+ * @returns The recorded events with their scope, the ones the slider lists,
+ * and the presence filter.
  */
-export function useDocEventsForReplay() {
-  const { events, syncGeneration, hidePresenceEvents, setHidePresenceEvents } =
-    useContext(DocEventsForReplayContext);
-
-  if (events === undefined) {
+export function useDocEventsForReplay(): DocEventsForReplay {
+  const value = useContext(DocEventsForReplayContext);
+  if (value === null) {
     throw new YorkieError(
       Code.ErrContextNotProvided,
       'useDocEventsForReplay should be used within YorkieSourceProvider',
     );
   }
-
-  // create an enhanced events with metadata
-  const enhancedEvents = useMemo(() => {
-    return events.map((event) => {
-      const scope = getDocEventsScope(event);
-
-      return {
-        event,
-        scope,
-        isFiltered: hidePresenceEvents && scope === DocEventScope.Presence,
-      };
-    });
-  }, [hidePresenceEvents, events]);
-
-  // filter out presence events from the original events
-  const presenceFilteredEvents = useMemo(() => {
-    if (!hidePresenceEvents) return enhancedEvents;
-    return enhancedEvents.filter((e) => !e.isFiltered);
-  }, [enhancedEvents]);
-
-  return {
-    originalEvents: enhancedEvents,
-    presenceFilteredEvents,
-    syncGeneration,
-    hidePresenceEvents,
-    setHidePresenceEvents,
-  };
+  return value;
 }

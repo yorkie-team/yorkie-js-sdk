@@ -1,0 +1,408 @@
+/*
+ * Copyright 2026 The Yorkie Authors. All rights reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import { Change, DocEventType, type Devtools } from '@yorkie-js/sdk';
+import { replaceBigInts } from './stringify';
+
+/**
+ * `DocEventScope` represents the scope of the document event.
+ */
+export enum DocEventScope {
+  Root = 'root',
+  Presence = 'presence',
+  Document = 'document',
+}
+
+/**
+ * `getDocEventsScope` returns what one recorded batch changed: the root, the
+ * document's status, or only presence.
+ */
+export const getDocEventsScope = (
+  events: Devtools.DocEventsForReplay,
+): DocEventScope => {
+  for (const e of events) {
+    if (
+      e.type === DocEventType.Snapshot ||
+      e.type === DocEventType.LocalChange ||
+      e.type === DocEventType.RemoteChange
+    ) {
+      return DocEventScope.Root;
+    } else if (e.type === DocEventType.StatusChanged) {
+      return DocEventScope.Document;
+    }
+  }
+
+  return DocEventScope.Presence;
+};
+
+/**
+ * `TimelineEntry` is one recorded batch as the panel lists it, with its scope
+ * looked up once. `isFiltered` marks a batch the slider hides; the replay
+ * still applies it.
+ */
+export type TimelineEntry = {
+  event: Devtools.DocEventsForReplay;
+  scope: DocEventScope;
+  isFiltered: boolean;
+};
+
+/**
+ * `TimelineLists` is the recorded list in the two forms the panel reads:
+ * `entries` holds every batch in order, and `visible` the ones the slider
+ * lists. `visible` is `entries` itself while presence is shown.
+ */
+export type TimelineLists = {
+  entries: ReadonlyArray<TimelineEntry>;
+  visible: ReadonlyArray<TimelineEntry>;
+};
+
+/**
+ * `toEntry` looks up the scope of one batch and whether the presence filter
+ * hides it.
+ */
+export function toEntry(
+  event: Devtools.DocEventsForReplay,
+  hidePresenceEvents: boolean,
+): TimelineEntry {
+  const scope = getDocEventsScope(event);
+  return {
+    event,
+    scope,
+    isFiltered: hidePresenceEvents && scope === DocEventScope.Presence,
+  };
+}
+
+/**
+ * `buildLists` builds both lists from a whole recorded list.
+ */
+export function buildLists(
+  events: ReadonlyArray<Devtools.DocEventsForReplay>,
+  hidePresenceEvents: boolean,
+): TimelineLists {
+  const entries = events.map((event) => toEntry(event, hidePresenceEvents));
+  return {
+    entries,
+    visible: hidePresenceEvents
+      ? entries.filter((entry) => !entry.isFiltered)
+      : entries,
+  };
+}
+
+/**
+ * `appendToLists` returns the lists with one batch appended, looking up the
+ * scope of that batch only.
+ *
+ * NOTE(hackerwins): The lists stay immutable, so every consumer that keys an
+ * effect or a memo on a list sees the append. The copy that costs is a copy of
+ * references, and the SDK restarts its recording at 1,000 batches, so it stays
+ * small. What made an append expensive was the scope lookup re-run over every
+ * batch, once per consumer, and that now runs once for the new batch.
+ */
+export function appendToLists(
+  lists: TimelineLists,
+  event: Devtools.DocEventsForReplay,
+  hidePresenceEvents: boolean,
+): TimelineLists {
+  const entry = toEntry(event, hidePresenceEvents);
+  const entries = [...lists.entries, entry];
+  if (!hidePresenceEvents) return { entries, visible: entries };
+  return {
+    entries,
+    visible: entry.isFiltered ? lists.visible : [...lists.visible, entry],
+  };
+}
+
+/**
+ * `TimelineSelection` is the listed position the panel shows. `index` is
+ * `null` while nothing is listed. `isLast` means the user follows the tail, so
+ * an appended batch moves the selection with it.
+ */
+// NOTE(hackerwins): `null` is what rc-slider takes for "no value", and the
+// panel has always kept the empty selection that way.
+// eslint-disable-next-line @typescript-eslint/no-restricted-types
+export type TimelineSelection = { index: number | null; isLast: boolean };
+
+/**
+ * `LiveSelection` is the selection of an empty list, which follows the tail
+ * once batches arrive.
+ */
+export const LiveSelection: TimelineSelection = { index: null, isLast: true };
+
+/**
+ * `selectAt` selects the listed batch at `index`, clamped to the list. Landing
+ * on the last one follows the tail.
+ */
+export function selectAt(index: number, total: number): TimelineSelection {
+  if (total <= 0) return LiveSelection;
+  const clamped = Math.min(Math.max(Math.trunc(index), 0), total - 1);
+  return { index: clamped, isLast: clamped === total - 1 };
+}
+
+/**
+ * `stepSelection` moves the selection by `delta` listed batches. It returns
+ * `selection` itself when the move would leave the list, so handing the result
+ * to a state setter does not render again.
+ */
+export function stepSelection(
+  selection: TimelineSelection,
+  delta: number,
+  total: number,
+): TimelineSelection {
+  if (selection.index === null || total <= 0) return selection;
+  const next = selection.index + delta;
+  if (next < 0 || next > total - 1) return selection;
+  return selectAt(next, total);
+}
+
+/**
+ * `followList` returns the selection after the listed batches changed to
+ * `total` entries.
+ *
+ * NOTE(hackerwins): A re-announced document replaces the list with its own,
+ * which can be shorter than the position the user is holding. Follow the tail
+ * when the user was on it, and otherwise keep their position unless the new
+ * list no longer reaches it. Following hands back a new object even when the
+ * index is unchanged, since the replay effect is keyed on the selection and an
+ * appended batch must reach it.
+ */
+export function followList(
+  selection: TimelineSelection,
+  total: number,
+): TimelineSelection {
+  // NOTE(chacha912): If there are no events, reset the selection.
+  if (total === 0) return LiveSelection;
+  if (
+    selection.isLast ||
+    selection.index === null ||
+    selection.index > total - 1
+  ) {
+    return { index: total - 1, isLast: true };
+  }
+  return selection;
+}
+
+/**
+ * `OperationSummary` is one operation of a change as the SDK reports it in the
+ * change's `value` (`OpInfo`): its `type`, the `path` of the element it ran
+ * on, and the fields of that type (`key`, `index`, `from`, `to`, `value`, ...).
+ */
+export type OperationSummary = {
+  type: string;
+  path: string;
+  [field: string]: unknown;
+};
+
+/**
+ * `DecodedChange` is what `Change.fromStruct` reads from a change's
+ * `rawChange`, in the shape History has always shown.
+ */
+export type DecodedChange = {
+  operations: Array<{ desc: string; executedAt: string }>;
+  presenceChange: unknown;
+  actor: string;
+  changeID: string;
+  message: string;
+};
+
+/**
+ * `DocEventSummary` is one event of a recorded batch, read for display. The
+ * change fields are set only for local and remote changes.
+ */
+export type DocEventSummary = {
+  type: string;
+  /** `local`, `remote` or `undoredo`, as the event says. */
+  source?: string;
+  /** The event's `value`, with bigints replaced. */
+  value: unknown;
+  actor?: string;
+  changeID?: string;
+  message?: string;
+  /** The operations of the change from `value`, with bigints replaced. */
+  operations?: Array<OperationSummary>;
+  /** The change decoded from `rawChange`, absent when it cannot be read. */
+  decoded?: DecodedChange;
+  /** Why `rawChange` could not be read. */
+  error?: string;
+};
+
+/**
+ * `ChangeSummary` is a recorded batch read once for every pane that shows it.
+ */
+export type ChangeSummary = {
+  scope: DocEventScope;
+  events: Array<DocEventSummary>;
+  /** The paths the batch's operations touched, in order, without repeats. */
+  touchedPaths: Array<string>;
+};
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null;
+
+/**
+ * `readOperations` returns the operations a change event reports in its
+ * `value`, skipping any that lack a string `type` and `path`.
+ *
+ * NOTE(hackerwins): The batch arrived over a port that anything in the
+ * inspected page can post to, and only its event types were checked on the
+ * way in. A malformed `value` yields no operations instead of throwing while
+ * a pane renders.
+ */
+function readOperations(value: unknown): Array<OperationSummary> {
+  if (!isObject(value) || !Array.isArray(value.operations)) return [];
+  return value.operations.filter(
+    (op): op is OperationSummary =>
+      isObject(op) &&
+      typeof op.type === 'string' &&
+      typeof op.path === 'string',
+  );
+}
+
+/**
+ * `operationPath` returns the path of the element an operation changed. Set,
+ * add, move and remove report their container in `path` and the member in
+ * `key` or `index`; the rest report the element itself.
+ */
+export function operationPath(op: OperationSummary): string {
+  switch (op.type) {
+    case 'set':
+      return typeof op.key === 'string' ? `${op.path}.${op.key}` : op.path;
+    case 'add':
+    case 'move':
+      return typeof op.index === 'number' ? `${op.path}.${op.index}` : op.path;
+    case 'remove':
+      if (typeof op.key === 'string') return `${op.path}.${op.key}`;
+      if (typeof op.index === 'number') return `${op.path}.${op.index}`;
+      return op.path;
+    default:
+      return op.path;
+  }
+}
+
+/**
+ * `touchedPaths` returns the paths of the elements a recorded batch changed,
+ * like `$.todos.0`, in order and without repeats. Batches that hold no change
+ * (presence, status, snapshots) touch none.
+ */
+export function touchedPaths(
+  events: Devtools.DocEventsForReplay,
+): Array<string> {
+  const paths = new Set<string>();
+  for (const event of events) {
+    if (
+      event.type !== DocEventType.LocalChange &&
+      event.type !== DocEventType.RemoteChange
+    ) {
+      continue;
+    }
+    for (const op of readOperations(event.value)) {
+      paths.add(operationPath(op));
+    }
+  }
+  return [...paths];
+}
+
+/**
+ * `decodeChange` reads a change's `rawChange` the way History has shown it.
+ * It throws when the SDK cannot read the struct.
+ */
+function decodeChange(rawChange: unknown): DecodedChange {
+  const change = Change.fromStruct(rawChange as never);
+  return {
+    operations: change.getOperations().map((op) => {
+      // TODO(chacha912): Enhance to show the operation structure.
+      return {
+        desc: op.toTestString(),
+        executedAt: op.getExecutedAt().toTestString(),
+      };
+    }),
+    presenceChange: replaceBigInts(change.getPresenceChange()),
+    actor: change.getID().getActorID(),
+    changeID: change.getID().toTestString(),
+    message: change.getMessage(),
+  };
+}
+
+/**
+ * `summarizeEvents` reads a recorded batch for display: each event's type,
+ * source and value, and for a change its actor, ID, message and operations.
+ *
+ * The result is handed to `react-json-view`, which stringifies what it is
+ * given, so the bigints an event carries — the value of an increase on a Long
+ * counter, a presence value outside the int32 range — are replaced first.
+ */
+export function summarizeEvents(
+  events: Devtools.DocEventsForReplay,
+): ChangeSummary {
+  const summaries: Array<DocEventSummary> = [];
+  for (const docEvent of events) {
+    const summary: DocEventSummary = {
+      type: docEvent.type,
+      value: replaceBigInts(docEvent.value),
+    };
+    if (typeof docEvent.source === 'string') summary.source = docEvent.source;
+    if (
+      docEvent.type === DocEventType.LocalChange ||
+      docEvent.type === DocEventType.RemoteChange
+    ) {
+      summary.operations = replaceBigInts(
+        readOperations(docEvent.value),
+      ) as Array<OperationSummary>;
+      const value = docEvent.value as unknown;
+      if (isObject(value) && typeof value.message === 'string') {
+        summary.message = value.message;
+      }
+      if (isObject(value) && typeof value.actor === 'string') {
+        summary.actor = value.actor;
+      }
+      // NOTE(hackerwins): A pane reads this while rendering, so a struct the
+      // SDK cannot read would throw to the error boundary and take the whole
+      // panel with it, and "Try again" would fail the same way. Show what
+      // went wrong in place of this event's change instead.
+      try {
+        const decoded = decodeChange(docEvent.rawChange);
+        summary.decoded = decoded;
+        summary.actor = decoded.actor;
+        summary.changeID = decoded.changeID;
+        summary.message = decoded.message;
+      } catch (error) {
+        summary.error = `Cannot read this change: ${
+          error instanceof Error ? error.message : String(error)
+        }`;
+      }
+    }
+    summaries.push(summary);
+  }
+  return {
+    scope: getDocEventsScope(events),
+    events: summaries,
+    touchedPaths: touchedPaths(events),
+  };
+}
+
+/**
+ * `toEventDetail` returns a summary in the shape History's event view has
+ * always shown: `type` and `value`, then `changeInfo` or `error` for a change.
+ */
+export function toEventDetail(summary: ChangeSummary): Array<unknown> {
+  return summary.events.map((e) => {
+    if (e.decoded)
+      return { type: e.type, value: e.value, changeInfo: e.decoded };
+    if (e.error !== undefined) {
+      return { type: e.type, value: e.value, error: e.error };
+    }
+    return { type: e.type, value: e.value };
+  });
+}
