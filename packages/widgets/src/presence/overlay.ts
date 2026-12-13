@@ -90,7 +90,10 @@ const penCursor = `url("data:image/svg+xml,${encodeURIComponent(
   '<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 22 22"><path d="M14.5 3.5l4 4L8 18l-5 1 1-5z" fill="#16181b" stroke="#f1f0ea" stroke-width="1.5" stroke-linejoin="round"/></svg>',
 )}") 3 19, crosshair`;
 
-const arrow = `<svg class="arrow" width="18" height="22" viewBox="0 0 18 22" aria-hidden="true"><path d="M2 1.5v15.6l4.3-3.9 2.9 6.6 2.8-1.2-2.9-6.5h5.9z" fill="var(--c)" stroke="#fff" stroke-width="1.5" stroke-linejoin="round"/></svg>`;
+// The arrow in the visitor's color with a white edge for dark pages and a
+// soft board-ink rim outside it for light ones, where white alone vanished.
+const arrowPath = 'M2 1.5v15.6l4.3-3.9 2.9 6.6 2.8-1.2-2.9-6.5h5.9z';
+const arrow = `<svg class="arrow" width="18" height="22" viewBox="0 0 18 22" aria-hidden="true"><path d="${arrowPath}" fill="none" stroke="rgba(22, 24, 27, 0.35)" stroke-width="3" stroke-linejoin="round"/><path d="${arrowPath}" fill="var(--c)" stroke="#fff" stroke-width="1.5" stroke-linejoin="round"/></svg>`;
 
 const styles = `
 :host {
