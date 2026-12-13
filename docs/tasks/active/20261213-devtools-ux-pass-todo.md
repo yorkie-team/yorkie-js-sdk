@@ -26,18 +26,22 @@ performance, copy and information architecture, comparable tools) found:
 
 ## Plan
 
-- [ ] Wave 1: tokens, light/dark theme, fonts, icons, CSS split per pane
-- [ ] Wave 1: timeline state in a context; enhanced events computed once
-- [ ] Wave 2: History (slider perf, open height, tooltips, filter, live mode)
-- [ ] Wave 2: shell (status bar, past-state banner, empty state, docking)
-- [ ] Wave 2: Document/Tree/Detail (density, keyboard, search, copy,
+- [x] Wave 1: tokens, light/dark theme, fonts, icons, CSS split per pane
+- [x] Wave 1: timeline state in a context; enhanced events computed once
+- [x] Wave 2: History (slider perf, open height, tooltips, filter, live mode)
+- [x] Wave 2: shell (status bar, past-state banner, empty state, docking)
+- [x] Wave 2: Document/Tree/Detail (density, keyboard, search, copy,
       highlight, detail perf)
-- [ ] Wave 2: Presence and Notifications (identity, data-loss prominence)
-- [ ] Docs: README, design doc, `enableDevtools` JSDoc on production use
-- [ ] Before/after captures
-- [ ] Review rounds, verify:fast, PR
+- [x] Wave 2: Presence and Notifications (identity, data-loss prominence)
+- [x] Docs: README, design doc, `enableDevtools` JSDoc on production use
+- [x] Before/after captures
+- [x] Review rounds (2), verify:fast
+- [ ] PR
 
 ## Out of scope
 
+- Detail follows the selected path, not the element, so a remote removal
+  before it shifts what Detail shows (on `main` already).
+- The yorkie.dev devtools page describes the old layout and copy.
 - Per-change sync state (pending/acked) and export/import need a new SDK
   message and a protocol version; they stay in #1593.
