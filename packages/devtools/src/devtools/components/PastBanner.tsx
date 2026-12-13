@@ -16,6 +16,7 @@
 
 import { useTimeline } from '../contexts/Timeline';
 import { usePanes } from '../contexts/Panes';
+import { useRecordingControl } from '../contexts/YorkieSource';
 import { pastBannerText } from '../shell';
 import { InfoIcon } from '../icons';
 
@@ -28,6 +29,7 @@ import { InfoIcon } from '../icons';
 export function PastBanner() {
   const { selectedIndex, total, isLive, goLive } = useTimeline();
   const { historyOpen } = usePanes();
+  const { isImported } = useRecordingControl();
   const text = pastBannerText(selectedIndex ?? undefined, total, isLive);
   // NOTE(hackerwins): An open History toolbar already says which change is
   // shown and offers "Back to live". The banner is for a collapsed History,
@@ -44,7 +46,7 @@ export function PastBanner() {
       </span>
       <span className="banner-action">
         <button type="button" className="text-btn" onClick={goLive}>
-          Back to live
+          {isImported ? 'Back to latest' : 'Back to live'}
         </button>
       </span>
     </div>

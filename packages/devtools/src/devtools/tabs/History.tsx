@@ -25,7 +25,7 @@ import {
   PrevIcon,
 } from '../icons';
 import { useTimeline } from '../contexts/Timeline';
-import { useSDKVersion } from '../contexts/YorkieSource';
+import { useRecordingControl, useSDKVersion } from '../contexts/YorkieSource';
 import { usePanes } from '../contexts/Panes';
 import { ChangeDetail } from '../components/history/ChangeDetail';
 import { TimelineStrip } from '../components/history/TimelineStrip';
@@ -71,6 +71,9 @@ export function History({ style }: { style?: CSSProperties }) {
     syncStates,
     selectedSyncState,
   } = useTimeline();
+  // NOTE(hackerwins): An imported recording has no live end, only its last
+  // change, so the toolbar names that instead.
+  const { isImported } = useRecordingControl();
   const sdkVersion = useSDKVersion();
   const { historyOpen, setHistoryOpen } = usePanes();
   const [query, setQuery] = useState('');
@@ -203,7 +206,7 @@ export function History({ style }: { style?: CSSProperties }) {
               Viewing change {selectedIndex + 1} of {total}
             </span>
             <button type="button" className="text-btn" onClick={goLive}>
-              Back to live
+              {isImported ? 'Back to latest' : 'Back to live'}
             </button>
           </span>
         ) : (
@@ -211,7 +214,11 @@ export function History({ style }: { style?: CSSProperties }) {
             <span className="history-count muted">
               {plural(total, 'change')}
             </span>
-            {hasChanges && <span className="pill pill--accent">Live</span>}
+            {hasChanges && (
+              <span className="pill pill--accent">
+                {isImported ? 'Latest' : 'Live'}
+              </span>
+            )}
           </>
         )}
         <span className="toolbar-spacer" />
