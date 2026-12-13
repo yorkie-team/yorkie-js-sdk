@@ -126,7 +126,19 @@ export interface DocumentOptions {
   disablePresence?: boolean;
 
   /**
-   * `enableDevtools` enables devtools if true.
+   * `enableDevtools` lets the Yorkie Devtools extension inspect this document
+   * if true. Defaults to false.
+   *
+   * While it is on, the document records its changes whether or not a
+   * Devtools panel is open: up to 1,000 change batches and 500 notifications,
+   * restarting from a snapshot of the document past the batch limit. Its
+   * events also carry the raw change and snapshot. The recording is kept on
+   * `window.docEventsForReplayByDocKey`, and while a panel is connected the
+   * document contents and changes are posted to the page with
+   * `window.postMessage`, so any script on the page can read them.
+   *
+   * Keep it off in production, for example with `import.meta.env.DEV` or
+   * `process.env.NODE_ENV !== 'production'`.
    */
   enableDevtools?: boolean;
 

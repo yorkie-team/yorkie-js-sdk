@@ -58,6 +58,12 @@
  *   version-mismatch  `doc::available` carries an `sdkVersion` one minor
  *                     above the extension's (`packages/devtools/package.json`),
  *                     the case the panel shows a notice for.
+ *   data-loss         A rejected write and dropped local changes, then a
+ *                     `synced` that would otherwise sit on top of them.
+ *   document-large    A 300-key object, a 12-deep Tree, a ~200 KB Text and a
+ *                     5,000-node Tree; `window.__docLarge.edit(k)` edits one.
+ *   history-tail      700 changes; `window.__history.append(n, ms)` appends
+ *                     more while the panel follows the tail.
  *
  * Viewport: `--width`/`--height`, default 1280×800 at 1x (`--scale`).
  * Presets for the usual docking: docked-bottom 1280×320, docked-side 420×900.
