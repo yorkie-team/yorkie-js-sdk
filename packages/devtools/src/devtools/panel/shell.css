@@ -1,0 +1,240 @@
+/*
+ * Panel shell: layout of the panes, pane toolbars, separators, the version
+ * notice, and the empty and error screens.
+ */
+
+.yorkie-devtools {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100vh;
+  background: var(--surface);
+}
+
+.devtools-data {
+  display: flex;
+  flex-direction: row;
+  flex: 1;
+  min-height: 0;
+}
+
+/* A pane: a toolbar on top, its content below. */
+.content-wrap {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.content-wrap .content {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Pane toolbars until each pane moves to .toolbar. */
+.devtools-tab-toolbar,
+.content-wrap > .title {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1);
+  height: var(--toolbar-h);
+  min-height: var(--toolbar-h);
+  padding: 0 var(--space-1);
+  overflow: hidden;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-toolbar);
+  white-space: nowrap;
+}
+
+.content-wrap > .title,
+.devtools-tab-toolbar .title {
+  font-size: var(--fs-ui);
+  font-weight: var(--fw-strong);
+}
+
+.content-wrap > .title {
+  padding: 0 var(--space-2);
+}
+
+.devtools-tab-toolbar .title {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  padding-left: var(--space-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.devtools-tab-toolbar .doc-select {
+  max-width: 80%;
+  height: var(--row-h);
+  padding: 0 var(--space-1);
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text);
+  font-weight: var(--fw-strong);
+}
+
+.devtools-tab-toolbar .doc-select:hover {
+  border-color: var(--border);
+  background: var(--surface);
+}
+
+.toggle-tab-btn {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: var(--hit);
+  height: var(--hit);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--fs-ui);
+  font-weight: 400;
+}
+
+.toggle-tab-btn:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+/*
+ * Separators: a 1px line with a wider transparent hit area on both sides.
+ */
+.separator {
+  position: relative;
+  z-index: 2;
+  flex-shrink: 0;
+  width: 1px;
+  background-color: var(--border);
+  cursor: col-resize;
+}
+
+.separator::before {
+  content: '';
+  position: absolute;
+  inset: 0 -3px;
+}
+
+.separator.separator-horizontal {
+  width: 100%;
+  height: 1px;
+  cursor: row-resize;
+}
+
+.separator.separator-horizontal::before {
+  inset: -3px 0;
+}
+
+.separator:hover,
+.separator.separator-dragging {
+  background-color: var(--accent);
+}
+
+.separator:focus-visible {
+  outline: none;
+  background-color: var(--focus-ring);
+  box-shadow: 0 0 0 1px var(--focus-ring);
+}
+
+/* Version notice: a warn banner. */
+.devtools-version-notice {
+  flex-shrink: 0;
+  padding: var(--space-1) var(--space-2);
+  border-bottom: 1px solid var(--warn-border);
+  background: var(--warn-bg);
+  color: var(--warn-text);
+  font-size: var(--fs-ui);
+  line-height: var(--lh-ui);
+}
+
+/* Empty and error screens */
+.yorkie-devtools-empty,
+.yorkie-devtools-error {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  height: 100vh;
+  padding: var(--space-6);
+  background: var(--surface);
+  color: var(--text);
+  text-align: center;
+}
+
+.yorkie-devtools-empty .empty-title,
+.yorkie-devtools-error .error-title {
+  font-size: 13px;
+  font-weight: var(--fw-strong);
+  line-height: 20px;
+}
+
+.yorkie-devtools-empty .empty-desc,
+.yorkie-devtools-error .error-desc {
+  max-width: 60ch;
+  color: var(--text-secondary);
+}
+
+.yorkie-devtools-empty code,
+.yorkie-devtools-error code {
+  padding: 0 var(--space-half);
+  border-radius: 3px;
+  background: var(--surface-toolbar);
+  color: var(--text);
+}
+
+.yorkie-devtools-empty .reload-btn,
+.yorkie-devtools-error .retry-btn {
+  display: inline-flex;
+  align-items: center;
+  height: var(--hit);
+  margin-top: var(--space-2);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--accent-text);
+}
+
+.yorkie-devtools-empty .reload-btn:hover,
+.yorkie-devtools-error .retry-btn:hover {
+  background: var(--surface-hover);
+}
+
+.yorkie-devtools-error .error-detail {
+  width: 100%;
+  max-width: 640px;
+  margin-top: var(--space-2);
+  color: var(--text-secondary);
+}
+
+.yorkie-devtools-error .error-detail summary {
+  cursor: pointer;
+  user-select: none;
+}
+
+.yorkie-devtools-error .error-detail pre {
+  max-height: 40vh;
+  margin: var(--space-2) 0 0;
+  padding: var(--space-2) var(--space-3);
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-code);
+  color: var(--text);
+  line-height: var(--lh-ui);
+  text-align: left;
+  white-space: pre-wrap;
+  word-break: break-word;
+}

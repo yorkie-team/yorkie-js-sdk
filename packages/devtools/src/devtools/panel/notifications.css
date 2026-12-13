@@ -1,0 +1,66 @@
+/*
+ * Notifications pane: events outside the replay history.
+ */
+
+.devtools-notifications {
+  width: 100%;
+  flex-shrink: 0;
+  max-height: 40%;
+  overflow-y: auto;
+  border-top: 1px solid var(--border);
+}
+
+.devtools-notifications .content-wrap {
+  height: auto;
+  overflow: visible;
+}
+
+.devtools-notifications .devtools-tab-toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+
+.notification-list {
+  display: flex;
+  flex-direction: column;
+  font-size: var(--fs-ui);
+}
+
+.notification-empty {
+  padding: var(--space-1) var(--space-2);
+  color: var(--text-secondary);
+}
+
+.notification-row {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  min-height: var(--row-h);
+  padding: var(--space-half) var(--space-2);
+  border-bottom: 1px solid var(--divider);
+}
+
+.notification-row:hover {
+  background: var(--surface-hover);
+}
+
+.notification-row .notification-time {
+  flex-shrink: 0;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--fs-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.notification-row .notification-type {
+  flex-shrink: 0;
+  color: var(--text);
+  font-weight: var(--fw-strong);
+}
+
+.notification-row .notification-detail {
+  min-width: 0;
+  color: var(--text);
+  word-break: break-word;
+}

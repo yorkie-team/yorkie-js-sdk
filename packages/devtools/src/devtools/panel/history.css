@@ -1,0 +1,158 @@
+/*
+ * History pane: toolbar controls, the change slider (rc-slider) and the
+ * selected change's JSON.
+ */
+
+.devtools-history {
+  width: 100%;
+  flex-shrink: 0;
+  overflow: hidden;
+}
+
+.devtools-history-buttons {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-half);
+}
+
+.devtools-history-buttons .history-index {
+  margin-right: var(--space-1);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--fs-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.devtools-history-buttons button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--hit);
+  height: var(--hit);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+.devtools-history-buttons button:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.devtools-history-buttons button svg {
+  width: var(--icon);
+  height: var(--icon);
+}
+
+.history-replay-failure {
+  min-width: 0;
+  height: var(--row-h);
+  margin: 0 var(--space-2) 0 auto;
+  padding: 0 var(--space-2);
+  overflow: hidden;
+  border: 1px solid var(--warn-border);
+  border-radius: var(--radius);
+  background: var(--warn-bg);
+  color: var(--warn-text);
+  font-size: var(--fs-small);
+  font-weight: 400;
+  line-height: 18px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  cursor: help;
+}
+
+.devtools-event-wrap {
+  flex: 1;
+  min-height: 0;
+  padding: var(--space-1) var(--space-2) var(--space-1) var(--space-6);
+  overflow-y: auto;
+}
+
+/* rc-slider */
+.rc-slider {
+  position: relative;
+  width: 100%;
+  padding: 14px;
+  margin: 0 14px;
+  touch-action: none;
+  box-sizing: border-box;
+}
+.rc-slider * {
+  box-sizing: border-box;
+}
+.rc-slider-rail {
+  position: absolute;
+  left: 0;
+  width: 100%;
+  height: 1px;
+  background-color: var(--border);
+}
+.rc-slider-track {
+  position: absolute;
+  height: 1px;
+  background-color: var(--text-secondary);
+}
+.rc-slider-handle {
+  position: absolute;
+  width: 24px;
+  height: 24px;
+  top: 2px;
+  left: 0;
+  border-radius: var(--radius);
+  background-color: color-mix(in srgb, var(--accent) 22%, transparent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+  cursor: grab;
+  touch-action: pan-x;
+}
+.rc-slider-handle:hover {
+  background-color: color-mix(in srgb, var(--accent) 32%, transparent);
+}
+.rc-slider-handle:active {
+  background-color: color-mix(in srgb, var(--accent) 32%, transparent);
+  cursor: grabbing;
+}
+.rc-slider-handle:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+.rc-slider-mark {
+  position: absolute;
+  top: 5px;
+  left: 0;
+  width: 100%;
+  font-size: var(--fs-small);
+}
+.rc-slider-mark-text {
+  position: absolute;
+  display: inline-block;
+  text-align: center;
+  vertical-align: middle;
+  cursor: pointer;
+}
+.rc-slider-mark-text .mark-history {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  width: 18px;
+  height: 18px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background-color: var(--surface);
+  cursor: pointer;
+}
+.rc-slider-mark-text-active .mark-history {
+  border-color: var(--text-secondary);
+}
+.rc-slider-mark-text .mark-local {
+  color: var(--mark-local);
+}
+.rc-slider-mark-text .mark-remote {
+  color: var(--mark-remote);
+}
+
+.history-slider-wrap[data-length='1'] .rc-slider-rail {
+  display: none;
+}

@@ -26,6 +26,8 @@ import type { Devtools, Json } from '@yorkie-js/sdk';
 
 import {
   ArrayIcon,
+  ChevronDownIcon,
+  ChevronRightIcon,
   CounterIcon,
   ObjectIcon,
   PrimitiveIcon,
@@ -58,8 +60,25 @@ export type PresenceJsonNode = {
 export type PresenceTreeNode = UserNode | PresenceJsonNode;
 
 const RootPath = '$';
-const RowHeight = 42;
-const RowIndent = 22;
+// NOTE(hackerwins): These match `--row-h` and `--indent` in tokens.css.
+// react-arborist positions rows itself, so the numbers live here as well.
+const RowHeight = 20;
+const RowIndent = 12;
+
+/**
+ * `Disclosure` draws the expand/collapse chevron of a container row. A leaf
+ * row passes no `isOpen` and gets an empty slot of the same width, so keys
+ * line up across siblings.
+ */
+const Disclosure = ({ isOpen }: { isOpen?: boolean }) => (
+  <span className="tree-disclosure" aria-hidden="true">
+    {isOpen === undefined ? null : isOpen ? (
+      <ChevronDownIcon />
+    ) : (
+      <ChevronRightIcon />
+    )}
+  </span>
+);
 
 const TypeIcon = ({ type }) => {
   switch (type) {
@@ -104,11 +123,11 @@ function RootNodeRenderer(props: NodeRendererProps<RootTreeNode>) {
               props.node.data.isLastChild && 'last-child',
             )}
           >
-            <span className="arrow-icon">{props.node.isOpen ? '▾' : '▸'}</span>
+            <Disclosure isOpen={props.node.isOpen} />
             <span className={classNames('icon', type)} title={type}>
               <TypeIcon type={props.node.data.type} />
             </span>
-            {props.node.data.key}
+            <span className="tree-key">{props.node.data.key}</span>
             <span className="timeticket">{props.node.data.createdAt}</span>
           </span>
         </div>
@@ -132,10 +151,12 @@ function RootNodeRenderer(props: NodeRendererProps<RootTreeNode>) {
               selectedNode?.id === props.node.data.id && 'is-selected',
             )}
           >
+            <Disclosure />
             <span className={classNames('icon', type)} title={type}>
               <TypeIcon type={props.node.data.type} />
             </span>
-            <span>{props.node.data.key} :&nbsp;</span>
+            <span className="tree-key">{props.node.data.key}</span>
+            <span className="tree-colon">:</span>
             <span className="tree-value">
               {stringifyValue(props.node.data.value)}
             </span>
@@ -161,11 +182,11 @@ function PresenceNodeRenderer(props: NodeRendererProps<PresenceTreeNode>) {
           className="tree-wrap"
         >
           <span className="tree-item">
-            <span className="arrow-icon">{props.node.isOpen ? '▾' : '▸'}</span>
+            <Disclosure isOpen={props.node.isOpen} />
             <span className={classNames('icon', 'user')}>
               <TypeIcon type="USER" />
             </span>
-            {props.node.data.clientID}
+            <span className="tree-key">{props.node.data.clientID}</span>
           </span>
         </div>
       );
@@ -188,7 +209,9 @@ function PresenceNodeRenderer(props: NodeRendererProps<PresenceTreeNode>) {
               selectedPresence?.id === props.node.data.id && 'is-selected',
             )}
           >
-            {props.node.data.key} :&nbsp;
+            <Disclosure />
+            <span className="tree-key">{props.node.data.key}</span>
+            <span className="tree-colon">:</span>
             <span className="tree-value">
               {stringifyValue(props.node.data.value)}
             </span>

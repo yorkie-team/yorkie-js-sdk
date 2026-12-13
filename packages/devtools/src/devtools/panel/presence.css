@@ -1,0 +1,8 @@
+/*
+ * Presence pane. Rows and Detail share the tree rules in document.css.
+ */
+
+.yorkie-presence {
+  flex: 1;
+  min-width: 0;
+}

@@ -1,0 +1,166 @@
+/*
+ * Design tokens for the Yorkie Devtools panel.
+ *
+ * NOTE(hackerwins): This is the only file that may hold color literals. The
+ * values follow Chrome DevTools' own light and dark palettes so the panel
+ * reads as part of DevTools. Yorkie's brand colors survive only in the CRDT
+ * type badges (`--type-*`). `theme.ts` sets `data-theme` on <html> from
+ * `chrome.devtools.panels.themeName`, falling back to prefers-color-scheme.
+ */
+
+:root {
+  color-scheme: light;
+
+  /* Type */
+  --font-ui: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: ui-monospace, Menlo, Consolas, 'DejaVu Sans Mono', monospace;
+  --fs-ui: 12px;
+  --fs-small: 11px;
+  --fs-mono: 11px;
+  --lh-ui: 16px;
+  --fw-strong: 600;
+
+  /* Size */
+  --row-h: 20px;
+  --toolbar-h: 28px;
+  --indent: 12px;
+  --icon: 16px;
+  --hit: 24px;
+  --radius: 4px;
+
+  /* Spacing (4px scale; --space-half for hairline gaps) */
+  --space-half: 2px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+
+  /* Surfaces */
+  --surface: #ffffff;
+  --surface-toolbar: #f1f3f4;
+  --surface-hover: #e8eaed;
+  --surface-active: #dadce0;
+  --surface-selected: #d3e3fd;
+  --surface-selected-inactive: #e8eaed;
+  --surface-code: #f8f9fa;
+  /* Text that sits on --surface-selected */
+  --selected-text-secondary: #5f6368;
+  --selected-key: #881391;
+
+  /* Text */
+  --text: #1f1f1f;
+  --text-secondary: #5f6368;
+  --text-disabled: #9aa0a6;
+  --text-on-accent: #ffffff;
+
+  /* Lines */
+  --border: #dadce0;
+  --divider: #e8eaed;
+  --scrollbar: #c4c7c5;
+
+  /* Accent and focus */
+  --accent: #1a73e8;
+  --accent-text: #0b57d0;
+  --focus-ring: #1a73e8;
+
+  /* Status */
+  --warn-bg: #fffbe5;
+  --warn-text: #5c3c00;
+  --warn-border: #fdf0b4;
+  --warn-icon: #e37400;
+  --error-bg: #fcebeb;
+  --error-text: #b3261e;
+  --error-border: #f9d4d3;
+  --error-icon: #d93025;
+  --info-bg: #e8f0fe;
+  --info-text: #0b57d0;
+  --info-border: #d3e3fd;
+  --ok-text: #137333;
+
+  /* History marks: who made the change */
+  --mark-local: #e37400;
+  --mark-remote: #1a73e8;
+
+  /* CRDT type badges: Yorkie brand palette */
+  --type-object: #f5b103;
+  --type-array: #10b266;
+  --type-primitive: #a6a19e;
+  --type-text: #208aed;
+  --type-tree: #764af3;
+  --type-counter: #e93d47;
+  --type-user: #f27b2f;
+
+  /* Code and JSON values (DevTools console colors) */
+  --code-plain: var(--text);
+  --code-key: #881391;
+  --code-string: #c80000;
+  --code-number: #1a1aa6;
+  --code-keyword: #0d22aa;
+  --code-class: #6c3bd1;
+  --code-punct: #5f6368;
+  --code-line-number: #5f6368;
+
+  /* Removed CRDT nodes */
+  --removed-bg: var(--error-bg);
+  --removed-text: var(--error-text);
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+
+  --surface: #1f1f1f;
+  --surface-toolbar: #282828;
+  --surface-hover: #353535;
+  --surface-active: #474747;
+  --surface-selected: #004a77;
+  --surface-selected-inactive: #3c3c3c;
+  --surface-code: #242424;
+  --selected-text-secondary: #c7c7c7;
+  --selected-key: #f4b3f7;
+
+  --text: #e3e3e3;
+  --text-secondary: #a8a8a8;
+  --text-disabled: #6e6e6e;
+  --text-on-accent: #062e6f;
+
+  --border: #474747;
+  --divider: #3c3c3c;
+  --scrollbar: #5e5e5e;
+
+  --accent: #7cacf8;
+  --accent-text: #a8c7fa;
+  --focus-ring: #7cacf8;
+
+  --warn-bg: #413d1c;
+  --warn-text: #f5d76e;
+  --warn-border: #5c5419;
+  --warn-icon: #fdd663;
+  --error-bg: #4e2a2a;
+  --error-text: #f9b6b0;
+  --error-border: #6b3434;
+  --error-icon: #f28b82;
+  --info-bg: #0f2a4a;
+  --info-text: #a8c7fa;
+  --info-border: #1f3f66;
+  --ok-text: #81c995;
+
+  --mark-local: #fdc433;
+  --mark-remote: #7cacf8;
+
+  --type-object: #fdc433;
+  --type-array: #5ad198;
+  --type-primitive: #807b78;
+  --type-text: #6db4f5;
+  --type-tree: #a385fb;
+  --type-counter: #f7777e;
+  --type-user: #fda36a;
+
+  --code-key: #e36eec;
+  --code-string: #f29766;
+  --code-number: #9980ff;
+  --code-keyword: #7cacf8;
+  --code-class: #c58af9;
+  --code-punct: #a8a8a8;
+  --code-line-number: #a8a8a8;
+}
