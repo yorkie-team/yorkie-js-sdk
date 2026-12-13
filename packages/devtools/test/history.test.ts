@@ -31,6 +31,8 @@ import {
 } from '../src/devtools/components/history/changes';
 import {
   contentWidth,
+  navTitle,
+  paneKeyAction,
   revealScrollLeft,
   sliderKeyTarget,
   visibleRange,
@@ -241,5 +243,39 @@ describe('history windowing', () => {
     expect(sliderKeyTarget('ArrowLeft', null, 10)).toBe(8);
     expect(sliderKeyTarget('Enter', 5, 10)).toBeUndefined();
     expect(sliderKeyTarget('Home', null, 0)).toBeUndefined();
+  });
+});
+
+describe('History keys', () => {
+  it('maps pane keys outside fields, the slider and the detail', () => {
+    document.body.innerHTML = `
+      <div class="devtools-history">
+        <button id="nav"></button>
+        <input id="search" type="search" />
+        <div id="strip" role="slider"></div>
+        <div class="history-detail" tabindex="0"><pre id="raw"></pre></div>
+      </div>`;
+    const at = (id: string) => document.getElementById(id)!;
+    expect(paneKeyAction('ArrowLeft', at('nav'))).toBe('prev');
+    expect(paneKeyAction('ArrowRight', at('nav'))).toBe('next');
+    expect(paneKeyAction('Home', at('nav'))).toBe('first');
+    expect(paneKeyAction('End', at('nav'))).toBe('last');
+    expect(paneKeyAction('Enter', at('nav'))).toBeUndefined();
+    expect(paneKeyAction('Home', at('search'))).toBeUndefined();
+    expect(paneKeyAction('ArrowLeft', at('strip'))).toBeUndefined();
+    expect(paneKeyAction('Home', at('raw'))).toBeUndefined();
+    expect(
+      paneKeyAction('End', document.querySelector('.history-detail')!),
+    ).toBeUndefined();
+    document.body.innerHTML = '';
+  });
+
+  it('names the keys only while the buttons step every change', () => {
+    expect(navTitle('prev', false)).toBe('Previous change (←)');
+    expect(navTitle('last', false)).toBe('Latest change (End)');
+    expect(navTitle('first', true)).toBe('First match');
+    expect(navTitle('prev', true)).toBe('Previous match');
+    expect(navTitle('next', true)).toBe('Next match');
+    expect(navTitle('last', true)).toBe('Last match');
   });
 });

@@ -32,6 +32,7 @@ import {
   summarizeEvents,
   toEventDetail,
   touchedPaths,
+  containerPaths,
 } from '../src/devtools/timeline';
 
 /**
@@ -135,7 +136,7 @@ describe('lists', () => {
 });
 
 describe('touchedPaths', () => {
-  it('names the element each operation changed', () => {
+  it('names the element written, and the container removed from apart', () => {
     const batches = record([
       (root) => {
         root.title = 'draft';
@@ -153,10 +154,42 @@ describe('touchedPaths', () => {
       ['$.title', '$.todos'],
       ['$.todos.0'],
       ['$.text'],
-      ['$.todos.0'],
-      ['$.title'],
+      [],
+      [],
+    ]);
+    expect(batches.map(containerPaths)).toEqual([
+      [],
+      [],
+      [],
+      ['$.todos'],
+      ['$'],
     ]);
     expect(touchedPaths(presence())).toEqual([]);
+    expect(containerPaths(presence())).toEqual([]);
+  });
+
+  it('names the container of a remove and the member of the rest', () => {
+    const batch = [
+      {
+        type: DocEventType.RemoteChange,
+        source: 'remote',
+        value: {
+          operations: [
+            { type: 'set', path: '$', key: 'title' },
+            { type: 'add', path: '$.todos', index: 1 },
+            { type: 'move', path: '$.todos', index: 0 },
+            { type: 'remove', path: '$.todos', index: 2 },
+            { type: 'remove', path: '$.meta', key: 'tag' },
+          ],
+        },
+      },
+    ] as any;
+    expect(touchedPaths(batch)).toEqual(['$.title', '$.todos.1', '$.todos.0']);
+    expect(containerPaths(batch)).toEqual(['$.todos', '$.meta']);
+    // The operations table still names the member a remove took out.
+    expect(operationPath({ type: 'remove', path: '$.todos', index: 2 })).toBe(
+      '$.todos.2',
+    );
   });
 
   it('skips operations it cannot read', () => {
@@ -169,6 +202,7 @@ describe('touchedPaths', () => {
       { type: DocEventType.LocalChange, source: 'local', value: null },
     ] as any;
     expect(touchedPaths(malformed)).toEqual([]);
+    expect(containerPaths(malformed)).toEqual([]);
     expect(
       operationPath({ type: 'increase', path: '$.counter', value: 1 }),
     ).toBe('$.counter');

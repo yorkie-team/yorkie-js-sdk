@@ -29,6 +29,11 @@ import { usePanes } from '../contexts/Panes';
 import { ChangeDetail } from '../components/history/ChangeDetail';
 import { TimelineStrip } from '../components/history/TimelineStrip';
 import {
+  navTitle,
+  paneKeyAction,
+  type NavAction,
+} from '../components/history/windowing';
+import {
   adjacentMatch,
   findMatches,
   isFiltering,
@@ -98,7 +103,7 @@ export function History({ style }: { style?: CSSProperties }) {
         last: matchList[matchList.length - 1],
       }
     : undefined;
-  const nav = {
+  const nav: Record<NavAction, { disabled: boolean; run: () => void }> = {
     first: {
       disabled: targets
         ? targets.first === undefined || targets.first === selectedIndex
@@ -120,31 +125,14 @@ export function History({ style }: { style?: CSSProperties }) {
       run: () => (targets ? select(targets.last) : goLive()),
     },
   };
-  const runNav = (action: keyof typeof nav) => {
+  const runNav = (action: NavAction) => {
     if (!nav[action].disabled) nav[action].run();
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (!historyOpen || e.defaultPrevented) return;
     if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
-    const target = e.target as HTMLElement;
-    // NOTE(hackerwins): Text fields and the strip's slider handle these keys
-    // themselves; the pane takes them everywhere else inside it.
-    if (
-      target.closest(
-        'input, textarea, select, [contenteditable="true"], [role="slider"]',
-      )
-    ) {
-      return;
-    }
-    const action = (
-      {
-        ArrowLeft: 'prev',
-        ArrowRight: 'next',
-        Home: 'first',
-        End: 'last',
-      } as const
-    )[e.key];
+    const action = paneKeyAction(e.key, e.target as Element);
     if (!action) return;
     e.preventDefault();
     runNav(action);
@@ -159,22 +147,21 @@ export function History({ style }: { style?: CSSProperties }) {
     setHidePresenceEvents((v) => !v);
   };
 
-  const navButton = (
-    action: keyof typeof nav,
-    label: string,
-    Icon: typeof FirstIcon,
-  ) => (
-    <button
-      type="button"
-      className="icon-btn"
-      aria-label={label}
-      title={label}
-      aria-disabled={nav[action].disabled || undefined}
-      onClick={() => runNav(action)}
-    >
-      <Icon />
-    </button>
-  );
+  const navButton = (action: NavAction, Icon: typeof FirstIcon) => {
+    const label = navTitle(action, !!targets);
+    return (
+      <button
+        type="button"
+        className="icon-btn"
+        aria-label={label}
+        title={label}
+        aria-disabled={nav[action].disabled || undefined}
+        onClick={() => runNav(action)}
+      >
+        <Icon />
+      </button>
+    );
+  };
 
   return (
     <div
@@ -199,10 +186,10 @@ export function History({ style }: { style?: CSSProperties }) {
         </button>
         {historyOpen && (
           <span className="history-nav" role="group" aria-label="Navigate">
-            {navButton('first', 'First change (Home)', FirstIcon)}
-            {navButton('prev', 'Previous change (←)', PrevIcon)}
-            {navButton('next', 'Next change (→)', NextIcon)}
-            {navButton('last', 'Latest change (End)', LastIcon)}
+            {navButton('first', FirstIcon)}
+            {navButton('prev', PrevIcon)}
+            {navButton('next', NextIcon)}
+            {navButton('last', LastIcon)}
           </span>
         )}
         {hasChanges && !isLive ? (

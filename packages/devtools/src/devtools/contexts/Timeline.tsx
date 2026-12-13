@@ -215,13 +215,19 @@ export function TimelineProvider({ children }: { children?: ReactNode }) {
   );
   const setHidePresenceEvents = useCallback(
     (next: SetStateAction<boolean>) => {
+      const value =
+        typeof next === 'function' ? next(hidePresenceEvents) : next;
+      // NOTE(hackerwins): Setting the value it already has leaves the list as
+      // it is, so no list change would follow to move a cleared selection
+      // onto the tail; it would stay null with changes listed.
+      if (value === hidePresenceEvents) return;
       // NOTE(hackerwins): A listed index names a different batch once the
       // filter flips, so the selection goes back to the tail. The list change
       // that follows moves it onto the new last batch.
       setSelectedEventIndexInfo(LiveSelection);
-      setHidePresence(next);
+      setHidePresence(value);
     },
-    [setHidePresence],
+    [hidePresenceEvents, setHidePresence],
   );
 
   const timeline = useMemo<Timeline>(

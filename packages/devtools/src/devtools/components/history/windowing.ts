@@ -107,3 +107,63 @@ export function sliderKeyTarget(
       return undefined;
   }
 }
+
+/**
+ * `NavAction` is a History navigation button and the pane key that runs it.
+ */
+export type NavAction = 'first' | 'prev' | 'next' | 'last';
+
+const NavKeys: Record<string, NavAction> = {
+  ArrowLeft: 'prev',
+  ArrowRight: 'next',
+  Home: 'first',
+  End: 'last',
+};
+
+/**
+ * `NavTitles` names each navigation button. Without a filter the buttons
+ * step through every change, as the pane keys and the slider do. With one
+ * they step between matches, which the slider does not, so the key is left
+ * out of the title rather than promise a key that steps differently on the
+ * strip.
+ */
+const NavTitles: Record<NavAction, [string, string]> = {
+  first: ['First change (Home)', 'First match'],
+  prev: ['Previous change (←)', 'Previous match'],
+  next: ['Next change (→)', 'Next match'],
+  last: ['Latest change (End)', 'Last match'],
+};
+
+/**
+ * `navTitle` returns the label of a navigation button, by whether a filter
+ * is set.
+ */
+export function navTitle(action: NavAction, filtering: boolean): string {
+  return NavTitles[action][filtering ? 1 : 0];
+}
+
+/**
+ * `paneKeyAction` returns the navigation a key pressed on `target` runs in
+ * the History pane, or `undefined` when the pane leaves the key alone.
+ *
+ * NOTE(hackerwins): Text fields and the strip's slider handle these keys
+ * themselves, and the selected change is a scroll region where Home, End and
+ * the arrows scroll it (the operations table and the raw JSON are wider than
+ * the pane). The pane takes them everywhere else inside it.
+ */
+export function paneKeyAction(
+  key: string,
+  target: Element,
+): NavAction | undefined {
+  const action = NavKeys[key];
+  if (!action) return undefined;
+  if (
+    target.closest(
+      'input, textarea, select, [contenteditable="true"], [role="slider"], ' +
+        '.history-detail',
+    )
+  ) {
+    return undefined;
+  }
+  return action;
+}

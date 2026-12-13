@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { memo, useLayoutEffect, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import type { TimelineEntry } from '../../timeline';
 import { markInfo, markTitle, markValueText } from './changes';
@@ -116,14 +116,22 @@ export function TimelineStrip({
     return () => observer.disconnect();
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = trackRef.current;
-    if (!el || selectedIndex === null || width === 0) return;
-    const next = revealScrollLeft(selectedIndex, el.scrollLeft, el.clientWidth);
-    if (next !== undefined) {
-      el.scrollLeft = next;
-      setScrollLeft(el.scrollLeft);
+    if (!el) return;
+    if (selectedIndex !== null && width !== 0) {
+      const next = revealScrollLeft(
+        selectedIndex,
+        el.scrollLeft,
+        el.clientWidth,
+      );
+      if (next !== undefined) el.scrollLeft = next;
     }
+    // NOTE(hackerwins): A shorter list (another document) makes the browser
+    // clamp `scrollLeft` without a promised `scroll` event, and a window
+    // computed from the old offset would render no marks. Read it back on
+    // every change, before paint, whether or not this effect scrolled.
+    setScrollLeft(el.scrollLeft);
   }, [selectedIndex, width, total]);
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -132,7 +140,9 @@ export function TimelineStrip({
     if (target === undefined) return;
     e.preventDefault();
     // NOTE(hackerwins): The pane also maps arrows to the navigation buttons;
-    // on the slider they step one change, as a slider should.
+    // on the slider they step one change, as a slider should, even while a
+    // filter is set and the buttons step between matches (their titles then
+    // drop the key, see `navTitle`).
     e.stopPropagation();
     onSelect(target);
   };

@@ -244,8 +244,10 @@ export type DocEventSummary = {
 export type ChangeSummary = {
   scope: DocEventScope;
   events: Array<DocEventSummary>;
-  /** The paths the batch's operations touched, in order, without repeats. */
+  /** The paths of the elements the batch wrote, in order, without repeats. */
   touchedPaths: Array<string>;
+  /** The containers the batch removed members from. */
+  containerPaths: Array<string>;
 };
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
@@ -292,12 +294,45 @@ export function operationPath(op: OperationSummary): string {
 }
 
 /**
- * `touchedPaths` returns the paths of the elements a recorded batch changed,
- * like `$.todos.0`, in order and without repeats. Batches that hold no change
- * (presence, status, snapshots) touch none.
+ * `touchedPaths` returns the paths of the elements a recorded batch wrote,
+ * like `$.todos.0`, in order and without repeats: set, add and move name the
+ * element they wrote. A remove is in `containerPaths` instead. Batches that
+ * hold no change (presence, status, snapshots) touch none.
  */
 export function touchedPaths(
   events: Devtools.DocEventsForReplay,
+): Array<string> {
+  return collectPaths(events, (op) =>
+    op.type === 'remove' ? undefined : operationPath(op),
+  );
+}
+
+/**
+ * `containerPaths` returns the paths of the containers a recorded batch
+ * removed members from, like `$.todos`, in order and without repeats.
+ *
+ * NOTE(hackerwins): After a remove, the path of the removed member names
+ * another element (the next one moved into its index) or none at all, so
+ * marking it would point at something the change did not touch. The
+ * container is what changed, but only its membership: the members it still
+ * holds are untouched, so this list is kept apart from `touchedPaths`, whose
+ * paths also mark everything under them.
+ */
+export function containerPaths(
+  events: Devtools.DocEventsForReplay,
+): Array<string> {
+  return collectPaths(events, (op) =>
+    op.type === 'remove' ? op.path : undefined,
+  );
+}
+
+/**
+ * `collectPaths` returns the paths `pick` names for the operations of the
+ * batch's changes, in order and without repeats.
+ */
+function collectPaths(
+  events: Devtools.DocEventsForReplay,
+  pick: (op: OperationSummary) => string | undefined,
 ): Array<string> {
   const paths = new Set<string>();
   for (const event of events) {
@@ -308,7 +343,8 @@ export function touchedPaths(
       continue;
     }
     for (const op of readOperations(event.value)) {
-      paths.add(operationPath(op));
+      const path = pick(op);
+      if (path !== undefined) paths.add(path);
     }
   }
   return [...paths];
@@ -389,6 +425,7 @@ export function summarizeEvents(
     scope: getDocEventsScope(events),
     events: summaries,
     touchedPaths: touchedPaths(events),
+    containerPaths: containerPaths(events),
   };
 }
 

@@ -15,7 +15,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { act, cleanup, render } from '@testing-library/react';
+import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import yorkie, { DocEventType } from '@yorkie-js/sdk';
 import {
   isDocEventForReplay,
@@ -36,6 +36,8 @@ import {
   YorkieSourceProvider,
   useYorkieDoc,
 } from '../src/devtools/contexts/YorkieSource';
+import { TimelineStrip } from '../src/devtools/components/history/TimelineStrip';
+import { DocEventScope, type TimelineEntry } from '../src/devtools/timeline';
 import {
   TimelineProvider,
   useTimeline,
@@ -186,6 +188,23 @@ describe('TimelineProvider', () => {
     expect(timeline.selectedIndex).toBe(5);
   });
 
+  it('keeps the selection when the filter is set to its value', () => {
+    send({
+      msg: 'doc::sync::full',
+      docKey: DocKey,
+      events: batches.slice(0, 3),
+    });
+    run(() => timeline.select(1));
+    run(() => timeline.setHidePresenceEvents(false));
+    expect(timeline.selectedIndex).toBe(1);
+
+    run(() => timeline.setHidePresenceEvents(true));
+    run(() => timeline.setHidePresenceEvents(true));
+    expect(timeline.hidePresenceEvents).toBe(true);
+    expect(timeline.selectedIndex).toBe(2);
+    expect(timeline.isLive).toBe(true);
+  });
+
   it('clears the selection when the document goes away', () => {
     send({ msg: 'doc::sync::full', docKey: DocKey, events: batches });
     send({ msg: 'doc::unavailable', docKey: DocKey });
@@ -193,5 +212,74 @@ describe('TimelineProvider', () => {
     expect(timeline.selectedIndex).toBeNull();
     expect(timeline.selectedEvent).toEqual([]);
     expect(timeline.selectedChangeInfo).toBeUndefined();
+  });
+});
+
+describe('TimelineStrip', () => {
+  const entries = (count: number): Array<TimelineEntry> =>
+    Array.from({ length: count }, () => ({
+      event: [
+        {
+          type: DocEventType.LocalChange,
+          source: 'local',
+          value: { operations: [] },
+        },
+      ] as unknown as DocEventsForReplay,
+      scope: DocEventScope.Root,
+      isFiltered: false,
+    }));
+
+  beforeEach(() => {
+    vi.stubGlobal(
+      'ResizeObserver',
+      vi.fn(function () {
+        return { observe: () => undefined, disconnect: () => undefined };
+      }),
+    );
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(600);
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it('renders marks after a shorter list clamps the scroll', () => {
+    const long = entries(1000);
+    const { container, rerender } = render(
+      <TimelineStrip
+        events={long}
+        selectedIndex={999}
+        matches={undefined}
+        onSelect={() => undefined}
+      />,
+    );
+    // NOTE(hackerwins): jsdom neither scrolls nor clamps, so the track keeps
+    // its own offset and the test clamps it the way a browser would.
+    const track = container.querySelector('.history-track') as HTMLElement;
+    let offset = 0;
+    Object.defineProperty(track, 'scrollLeft', {
+      get: () => offset,
+      set: (value: number) => {
+        offset = value;
+      },
+    });
+    offset = 23400;
+    fireEvent.scroll(track);
+    expect(container.querySelectorAll('.history-mark').length).toBeGreaterThan(
+      0,
+    );
+
+    offset = 0;
+    rerender(
+      <TimelineStrip
+        events={entries(20)}
+        selectedIndex={19}
+        matches={undefined}
+        onSelect={() => undefined}
+      />,
+    );
+    expect(container.querySelectorAll('.history-mark')).toHaveLength(20);
   });
 });
