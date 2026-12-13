@@ -42,7 +42,6 @@
   --surface-hover: #e8eaed;
   --surface-active: #dadce0;
   --surface-selected: #d3e3fd;
-  --surface-selected-inactive: #e8eaed;
   --surface-code: #f8f9fa;
   /* Text that sits on --surface-selected */
   --selected-text-secondary: #5f6368;
@@ -114,7 +113,6 @@
   --surface-hover: #353535;
   --surface-active: #474747;
   --surface-selected: #004a77;
-  --surface-selected-inactive: #3c3c3c;
   --surface-code: #242424;
   --selected-text-secondary: #c7c7c7;
   --selected-key: #f4b3f7;
@@ -163,4 +161,21 @@
   --code-class: #c58af9;
   --code-punct: #a8a8a8;
   --code-line-number: #a8a8a8;
+}
+
+/*
+ * NOTE(hackerwins): `theme.ts` runs in the deferred panel bundle, so the first
+ * paint has no `data-theme` yet. Only the frame (html and body) is painted
+ * then, so this block gives the untagged root the dark frame colors when the
+ * system prefers dark, and a dark DevTools does not flash a white panel. The
+ * full palette arrives with `data-theme` a moment later; keep these values in
+ * step with the dark palette above.
+ */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    color-scheme: dark;
+
+    --surface: #1f1f1f;
+    --text: #e3e3e3;
+  }
 }

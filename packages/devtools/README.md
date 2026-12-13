@@ -2,6 +2,8 @@
 
 Yorkie Devtools is a Chrome extension for debugging Yorkie documents. It adds a `Yorkie 🐾` panel to Chrome DevTools that shows the document, the clients present on it, the changes that built it, and the connection and sync events around them.
 
+For a step-by-step setup, see the [Devtools guide](https://yorkie.dev/docs/tools/devtools).
+
 <img src="https://github.com/yorkie-team/yorkie-js-sdk/assets/81357083/bb7e5df1-9704-4a90-b458-4dd89c17002a" width="660" alt="Yorkie Devtools" />
 
 ## Installation
@@ -42,27 +44,32 @@ Gate the option on a build-time development flag, such as `import.meta.env.DEV` 
 
 ## A tour of the panel
 
-- **Status bar**: connection, sync status, the number of peers and changes, and a badge when Notifications holds a problem. Click the badge to open Notifications.
+- **Status bar**: connection, sync status (`Sync failed` when the last sync did not go through), the number of peers and changes, and a badge when Notifications holds a problem. Click the badge to open Notifications.
 - **History**: the recorded changes on a strip, with Document and Presence filter chips and a text filter by path, actor or message. Selecting a change shows a summary of its operations, with the raw event under a disclosure, and replays the document to that point.
 - **Viewing the past**: while a past change is selected, a banner says which one; `Back to live` returns to the latest change.
 - **Document**: the document tree with each element's CRDT type. Search the tree, copy a path or value, and open an element to see its details. Paths touched by the selected change are highlighted, and large containers start collapsed.
 - **Presence**: the clients on the document, with each client's name, color and short ID; your own client is marked `(you)`.
-- **Notifications**: events that are not changes, such as connection and sync status, auth errors, rejected writes and dropped local changes, each with a severity and a next step. Problems are grouped under `Needs attention`, and the pane opens by itself when an error arrives.
+- **Notifications**: events that are not changes, such as connection and sync status, auth errors, rejected writes and dropped local changes, each with a severity and a next step. `All` lists every event in the order it arrived, `Problems` shows only errors and warnings, and the pane opens by itself when an error arrives.
 
 When the page has more than one document with Devtools enabled, pick one from the document selector. The panel follows the DevTools light or dark theme, and stacks its panes in one column when DevTools is narrower than 640px.
 
 ## Keyboard shortcuts
 
-| Where                       | Key                     | Action                                          |
-| --------------------------- | ----------------------- | ----------------------------------------------- |
-| History change strip        | `←` / `→`               | Select the previous or next change              |
-| History change strip        | `Home`                  | Select the first change                         |
-| History change strip        | `End`                   | Select the latest change and go back to live    |
-| Document and Presence trees | `↑` / `↓`               | Move between rows                               |
-| Document and Presence trees | `→` / `←`               | Expand or collapse a container, or go to parent |
-| Document and Presence trees | `Enter`                 | Open the details of the focused row             |
-| Details                     | `Esc`                   | Close the details                               |
-| Anywhere                    | `Tab` / `Shift` + `Tab` | Move between controls                           |
+| Where                       | Key                     | Action                                                                                           |
+| --------------------------- | ----------------------- | ------------------------------------------------------------------------------------------------ |
+| History change strip        | `←` / `→` or `↑` / `↓`  | Select the previous or next change                                                               |
+| History change strip        | `PageUp` / `PageDown`   | Move 10 changes back or forward                                                                  |
+| History change strip        | `Home`                  | Select the first change                                                                          |
+| History change strip        | `End`                   | Select the latest change and go back to live                                                     |
+| History, with a filter      | Navigation buttons      | With a filter set, the navigation buttons (and `←` / `→` outside the strip) jump between matches |
+| History filter              | `Esc`                   | Clear the filter                                                                                 |
+| Document                    | `⌘F` / `Ctrl+F`         | Focus the search                                                                                 |
+| Document search             | `Esc`                   | Clear the search                                                                                 |
+| Document and Presence trees | `↑` / `↓`               | Move between rows                                                                                |
+| Document and Presence trees | `→` / `←`               | Expand or collapse a container, or go to parent                                                  |
+| Document tree               | `Enter`                 | Open the details of the focused row                                                              |
+| Document details            | `Esc`                   | Close the details                                                                                |
+| Anywhere                    | `Tab` / `Shift` + `Tab` | Move between controls                                                                            |
 
 ## Troubleshooting
 
@@ -88,6 +95,6 @@ To start developing with Yorkie Devtools, follow these steps:
 2. Run `pnpm devtools dev` in the root directory of the repository or `pnpm dev` in the project directory.
 3. Open your Chrome browser and go to [chrome://extensions](chrome://extensions).
 4. Enable "Developer mode."
-5. Click on "Load unpacked" and select the output directory `dist/chrome-mv3-prod`.
+5. Click on "Load unpacked" and select the output directory: `dist/chrome-mv3-dev` for `pnpm dev`, or `dist/chrome-mv3-prod` for `pnpm build`.
 
 See [docs/design/devtools.md](../../docs/design/devtools.md) for how the panel talks to the SDK and how it is built.
