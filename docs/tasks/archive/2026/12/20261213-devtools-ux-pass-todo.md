@@ -48,3 +48,10 @@ performance, copy and information architecture, comparable tools) found:
 
 - The yorkie.dev devtools page describes the old layout and copy; it lives
   in the homepage repo and changes after the release.
+- The Tree graph is capped rather than virtualized; selecting a 5,000-node
+  Tree still takes about 380 ms.
+- Row copy buttons are not reachable from the keyboard.
+- `restoreFromBytes` builds a temporary Document whose devtools hookup is
+  never torn down (pre-existing on `main`).
+- The first arrow key on the History separator after opening may start
+  from the library's stale position.
