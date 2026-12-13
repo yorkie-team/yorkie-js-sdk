@@ -24,21 +24,51 @@ const normalizeVersion = (version: string): string =>
   version.trim().replace(/^v/i, '');
 
 /**
- * `isVersionMismatch` tells whether the SDK on the page and the extension come
- * from different releases. A version that is missing or empty on either side
- * is not a mismatch: older SDKs do not announce theirs.
+ * `ParsedVersion` is `major.minor.patch` plus whether a pre-release suffix
+ * (`-rc.1`) follows it.
  */
-export function isVersionMismatch(
+type ParsedVersion = { core: [number, number, number]; prerelease: boolean };
+
+/**
+ * `parseVersion` reads `major.minor.patch[-pre][+build]`, or returns
+ * `undefined` for anything else.
+ */
+function parseVersion(version: string): ParsedVersion | undefined {
+  const match =
+    /^(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$/.exec(
+      normalizeVersion(version),
+    );
+  if (!match) return undefined;
+  return {
+    core: [Number(match[1]), Number(match[2]), Number(match[3])],
+    prerelease: match[4] !== undefined,
+  };
+}
+
+/**
+ * `isSDKNewer` tells whether the SDK on the page is a later release than the
+ * extension. Only that direction is worth a notice: the Web Store updates the
+ * extension on its own while apps pin the SDK, so an older SDK is the usual
+ * case. A pre-release (`0.7.32-rc.1`) counts as lower than its release. A
+ * version that is missing or unparsable on either side is no notice: older
+ * SDKs do not announce theirs.
+ */
+export function isSDKNewer(
   sdkVersion: string | undefined,
   extensionVersion: string | undefined,
 ): boolean {
   if (typeof sdkVersion !== 'string' || typeof extensionVersion !== 'string') {
     return false;
   }
-  const sdk = normalizeVersion(sdkVersion);
-  const extension = normalizeVersion(extensionVersion);
+  const sdk = parseVersion(sdkVersion);
+  const extension = parseVersion(extensionVersion);
   if (!sdk || !extension) return false;
-  return sdk !== extension;
+  for (let i = 0; i < 3; i++) {
+    if (sdk.core[i] !== extension.core[i]) {
+      return sdk.core[i] > extension.core[i];
+    }
+  }
+  return !sdk.prerelease && extension.prerelease;
 }
 
 /**
@@ -57,21 +87,23 @@ export function getExtensionVersion(): string | undefined {
 }
 
 /**
- * `VersionNotice` shows a non-blocking notice when the page runs a release of
- * `@yorkie-js/sdk` other than the one this extension was built with, since the
- * message protocol between them may differ.
+ * `VersionNotice` shows a non-blocking notice when the page runs a newer
+ * release of `@yorkie-js/sdk` than this extension, since the newer SDK may
+ * send messages the panel does not read yet.
  *
- * @returns The notice, or `null` when the versions match or are unknown.
+ * @returns The notice, or `null` when the SDK is not newer or a version is
+ * unknown.
  */
 export function VersionNotice() {
   const sdkVersion = useSDKVersion();
   const extensionVersion = getExtensionVersion();
-  if (!isVersionMismatch(sdkVersion, extensionVersion)) return null;
+  if (!isSDKNewer(sdkVersion, extensionVersion)) return null;
 
   return (
     <div className="devtools-version-notice" role="status">
-      This page runs @yorkie-js/sdk v{normalizeVersion(sdkVersion)}; Devtools is
-      v{normalizeVersion(extensionVersion)}. Keep both on the same release.
+      This page runs @yorkie-js/sdk v{normalizeVersion(sdkVersion)}, newer than
+      Devtools v{normalizeVersion(extensionVersion)}. Some views may be
+      incomplete until Devtools updates.
     </div>
   );
 }

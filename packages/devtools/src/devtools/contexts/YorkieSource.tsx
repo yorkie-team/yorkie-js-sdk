@@ -54,14 +54,36 @@ const SDKVersionContext = createContext<string | undefined | null>(null);
 
 /**
  * `isDocNotification` checks that a value posted as a notification has the
- * shape the Notifications tab reads: an object with an `event` object.
+ * shape the Notifications tab reads: an object with an `event` object whose
+ * `type` is a string.
  */
 export function isDocNotification(
   value: unknown,
 ): value is Devtools.DocNotification {
   if (typeof value !== 'object' || value === null) return false;
   const { event } = value as { event?: unknown };
-  return typeof event === 'object' && event !== null;
+  if (typeof event !== 'object' || event === null) return false;
+  // NOTE(hackerwins): The Notifications tab renders `type` as a React child,
+  // so an object there would throw while rendering.
+  return typeof (event as { type?: unknown }).type === 'string';
+}
+
+/**
+ * `isReplayEventList` checks that a value posted as one replay entry has the
+ * shape History and the scope lookup read: a non-empty list whose every entry
+ * is an object with a string `type`. History reads `event[0].source`, so an
+ * empty list or a `null` entry would throw while rendering.
+ */
+export function isReplayEventList(
+  value: unknown,
+): value is Devtools.DocEventsForReplay {
+  if (!Array.isArray(value) || value.length === 0) return false;
+  return value.every(
+    (e) =>
+      typeof e === 'object' &&
+      e !== null &&
+      typeof (e as { type?: unknown }).type === 'string',
+  );
 }
 
 type Props = {
@@ -183,13 +205,20 @@ export function YorkieSourceProvider({ children }: Props) {
           // NOTE(hackerwins): Anything running in the inspected page can post
           // a message the relay forwards verbatim. A malformed list must be
           // dropped here instead of taking the panel to the error boundary.
-          if (!Array.isArray(message.events)) break;
+          // The whole message goes when one entry is malformed: replaying a
+          // list with a gap would show a document the page never had.
+          if (
+            !Array.isArray(message.events) ||
+            !message.events.every(isReplayEventList)
+          ) {
+            break;
+          }
           setDocEventsForReplay(message.events);
           setSyncGeneration((generation) => generation + 1);
           break;
         case 'doc::sync::partial':
           if (message.docKey !== currentDocKeyRef.current) break;
-          if (!Array.isArray(message.event)) break;
+          if (!isReplayEventList(message.event)) break;
           setDocEventsForReplay((events) => [...events, message.event]);
           break;
         case 'doc::notification::full':

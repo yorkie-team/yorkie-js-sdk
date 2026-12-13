@@ -16,11 +16,33 @@
 
 import { useEffect, useState } from 'react';
 import { PresenceTree } from '../components/Tree';
+import type { PresenceJsonNode } from '../components/Tree';
 import { JSONDetail } from '../components/Detail';
 import { useSelectedPresence } from '../contexts/SelectedPresence';
 import { useYorkieDoc } from '../contexts/YorkieSource';
 import { CloseIcon } from '../icons';
 import { stringifyValue } from '../stringify';
+
+/**
+ * `readSelectedPresence` looks the selected presence entry up again in the
+ * document, so the detail view follows the latest value.
+ *
+ * NOTE(hackerwins): The owner and the key come from their own fields, not from
+ * splitting `id`: a presence key may contain `-`.
+ *
+ * @returns The current value of the entry, or `undefined` when its client is
+ * gone.
+ */
+export function readSelectedPresence(
+  doc: {
+    getPresence(clientID: string): Record<string, unknown> | undefined;
+  },
+  selected: PresenceJsonNode,
+): { value: PresenceJsonNode['value'] } | undefined {
+  const presence = doc.getPresence(selected.clientID);
+  if (!presence) return undefined;
+  return { value: presence[selected.key] as PresenceJsonNode['value'] };
+}
 
 /**
  * Displays the Presence tab, listing self and others, and shows details
@@ -47,16 +69,12 @@ export function Presence() {
 
     // NOTE(chacha912): When the presence changes, also update the currently selected presence.
     if (!selectedPresence) return;
-    const { clientID, key } = selectedPresence;
-    const selectedPresenceValue = doc.getPresence(clientID);
-    if (!selectedPresenceValue) {
+    const next = readSelectedPresence(doc, selectedPresence);
+    if (!next) {
       setSelectedPresence(null);
       return;
     }
-    setSelectedPresence((prev) => ({
-      ...prev,
-      value: selectedPresenceValue[key],
-    }));
+    setSelectedPresence((prev) => ({ ...prev, value: next.value }));
   }, [doc]);
 
   return (

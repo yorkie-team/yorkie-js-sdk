@@ -14,9 +14,17 @@
  * limitations under the License.
  */
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
+
+// NOTE(hackerwins): The Presence tab reaches `port.ts` through its contexts,
+// and that module talks to `chrome` as it loads.
+vi.mock('../src/port', () => ({
+  connectPort: () => undefined,
+  sendToSDK: () => undefined,
+}));
 import { presenceChildAccessor } from '../src/devtools/components/Tree';
 import type { UserNode } from '../src/devtools/components/Tree';
+import { readSelectedPresence } from '../src/devtools/tabs/Presence';
 
 describe('presenceChildAccessor', () => {
   const user: UserNode = {
@@ -44,5 +52,33 @@ describe('presenceChildAccessor', () => {
   it('has no children for a presence value', () => {
     const [child] = presenceChildAccessor(user);
     expect(presenceChildAccessor(child)).toBeNull();
+  });
+});
+
+describe('readSelectedPresence', () => {
+  const clientID = '6729a1b2c3d4e5f60718293a';
+  const user: UserNode = {
+    id: clientID,
+    type: 'USER',
+    clientID,
+    presence: { 'cursor-color': '#f27b2f', name: 'yorkie' },
+  };
+  const selected = presenceChildAccessor(user).find(
+    (n) => n.key === 'cursor-color',
+  );
+
+  it('reads the latest value of a key that contains a dash', () => {
+    const doc = {
+      getPresence: (id: string) =>
+        id === clientID
+          ? { 'cursor-color': '#000000', name: 'yorkie' }
+          : undefined,
+    };
+    expect(readSelectedPresence(doc, selected)).toEqual({ value: '#000000' });
+  });
+
+  it('reports a client that is gone', () => {
+    const doc = { getPresence: () => undefined };
+    expect(readSelectedPresence(doc, selected)).toBeUndefined();
   });
 });

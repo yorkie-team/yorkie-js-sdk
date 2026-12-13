@@ -30,13 +30,14 @@ vi.mock('../src/port', () => ({
 import {
   YorkieSourceProvider,
   isDocNotification,
+  isReplayEventList,
   useDocEventsForReplay,
   useDocNotifications,
 } from '../src/devtools/contexts/YorkieSource';
 import {
   VersionNotice,
   getExtensionVersion,
-  isVersionMismatch,
+  isSDKNewer,
 } from '../src/devtools/components/VersionNotice';
 
 const send = (message: unknown) => {
@@ -58,7 +59,8 @@ const stubChrome = (manifestVersion?: string) => {
 
 /**
  * `Probe` reads the panel state the way the tabs do, so a malformed message
- * that reached state would throw while rendering.
+ * that reached state would throw while rendering. `useDocEventsForReplay`
+ * runs the scope lookup on every entry, and History reads `event[0].source`.
  */
 const Probe = () => {
   const { originalEvents } = useDocEventsForReplay();
@@ -66,6 +68,11 @@ const Probe = () => {
   return (
     <div>
       <span data-testid="events">{originalEvents.length}</span>
+      <span data-testid="sources">
+        {originalEvents
+          .map((e) => `${e.event[0].source ?? '-'}:${e.scope}`)
+          .join(',')}
+      </span>
       <span data-testid="notifications">
         {notifications.map((n) => n.event.type).join(',')}
       </span>
@@ -73,26 +80,63 @@ const Probe = () => {
   );
 };
 
-describe('isVersionMismatch', () => {
-  it('flags different releases', () => {
-    expect(isVersionMismatch('0.7.31', '0.7.32')).toBe(true);
-    expect(isVersionMismatch('0.7.32-rc.1', '0.7.32')).toBe(true);
+describe('isSDKNewer', () => {
+  it('flags an SDK newer than the extension', () => {
+    expect(isSDKNewer('0.7.33', '0.7.32')).toBe(true);
+    expect(isSDKNewer('0.8.0', '0.7.32')).toBe(true);
+    expect(isSDKNewer('1.0.0', '0.7.32')).toBe(true);
+    expect(isSDKNewer('v0.7.33', '0.7.32')).toBe(true);
   });
 
-  it('accepts the same release, with or without a leading v', () => {
-    expect(isVersionMismatch('0.7.32', '0.7.32')).toBe(false);
-    expect(isVersionMismatch('v0.7.32', '0.7.32')).toBe(false);
+  it('stays quiet for the same or an older SDK', () => {
+    expect(isSDKNewer('0.7.32', '0.7.32')).toBe(false);
+    expect(isSDKNewer('v0.7.32', '0.7.32')).toBe(false);
+    expect(isSDKNewer('0.7.31', '0.7.32')).toBe(false);
+    expect(isSDKNewer('0.6.40', '0.7.32')).toBe(false);
   });
 
-  it('stays quiet when either version is unknown', () => {
-    expect(isVersionMismatch(undefined, '0.7.32')).toBe(false);
-    expect(isVersionMismatch('0.7.32', undefined)).toBe(false);
-    expect(isVersionMismatch('', '0.7.32')).toBe(false);
+  it('ranks a pre-release below its release', () => {
+    expect(isSDKNewer('0.7.32-rc.1', '0.7.32')).toBe(false);
+    expect(isSDKNewer('0.7.32', '0.7.32-rc.1')).toBe(true);
+    expect(isSDKNewer('0.7.33-rc.1', '0.7.32')).toBe(true);
+  });
+
+  it('stays quiet when either version is unknown or malformed', () => {
+    expect(isSDKNewer(undefined, '0.7.32')).toBe(false);
+    expect(isSDKNewer('0.7.33', undefined)).toBe(false);
+    expect(isSDKNewer('', '0.7.32')).toBe(false);
+    expect(isSDKNewer('0.8', '0.7.32')).toBe(false);
+    expect(isSDKNewer('latest', '0.7.32')).toBe(false);
+    expect(isSDKNewer('0.8.0', 'dev')).toBe(false);
+  });
+});
+
+describe('isReplayEventList', () => {
+  it('accepts a non-empty list of typed events', () => {
+    expect(isReplayEventList([{ type: 'snapshot', source: 'local' }])).toBe(
+      true,
+    );
+  });
+
+  it('rejects anything History cannot read', () => {
+    for (const value of [
+      [],
+      [null],
+      [1],
+      [[]],
+      [[null]],
+      [{}],
+      [{ type: 1 }],
+      'x',
+      null,
+    ]) {
+      expect(isReplayEventList(value)).toBe(false);
+    }
   });
 });
 
 describe('isDocNotification', () => {
-  it('accepts an object with an event object', () => {
+  it('accepts an object with a typed event object', () => {
     expect(isDocNotification({ event: { type: 'x' }, timestamp: 0 })).toBe(
       true,
     );
@@ -103,6 +147,8 @@ describe('isDocNotification', () => {
       expect(isDocNotification(value)).toBe(false);
     }
     expect(isDocNotification({ event: 'connected' })).toBe(false);
+    expect(isDocNotification({ event: {} })).toBe(false);
+    expect(isDocNotification({ event: { type: { x: 1 } } })).toBe(false);
   });
 });
 
@@ -133,9 +179,35 @@ describe('YorkieSourceProvider', () => {
     send({ msg: 'doc::sync::partial', docKey: 'doc-1', event: 'x' });
     expect(screen.getByTestId('events').textContent).toBe('0');
 
-    send({ msg: 'doc::sync::full', docKey: 'doc-1', events: [[]] });
-    send({ msg: 'doc::sync::partial', docKey: 'doc-1', event: [] });
+    for (const events of [[[]], [null], [[null]], [1], [[{}]]]) {
+      send({ msg: 'doc::sync::full', docKey: 'doc-1', events });
+    }
+    // NOTE(hackerwins): One bad entry drops the whole list, so the replay
+    // never shows a document with a gap in its history.
+    send({
+      msg: 'doc::sync::full',
+      docKey: 'doc-1',
+      events: [[{ type: 'snapshot', source: 'local' }], []],
+    });
+    for (const event of [[], [null], [1], [{ source: 'local' }]]) {
+      send({ msg: 'doc::sync::partial', docKey: 'doc-1', event });
+    }
+    expect(screen.getByTestId('events').textContent).toBe('0');
+
+    send({
+      msg: 'doc::sync::full',
+      docKey: 'doc-1',
+      events: [[{ type: 'snapshot', source: 'local' }]],
+    });
+    send({
+      msg: 'doc::sync::partial',
+      docKey: 'doc-1',
+      event: [{ type: 'presence-changed', source: 'remote' }],
+    });
     expect(screen.getByTestId('events').textContent).toBe('2');
+    expect(screen.getByTestId('sources').textContent).toBe(
+      'local:root,remote:presence',
+    );
 
     send({ msg: 'doc::notification::partial', docKey: 'doc-1' });
     send({
@@ -146,7 +218,11 @@ describe('YorkieSourceProvider', () => {
     send({
       msg: 'doc::notification::full',
       docKey: 'doc-1',
-      notifications: [null, { event: { type: 'connection-changed' } }],
+      notifications: [
+        null,
+        { event: { type: { x: 1 } } },
+        { event: { type: 'connection-changed' } },
+      ],
     });
     send({
       msg: 'doc::notification::partial',
@@ -158,7 +234,7 @@ describe('YorkieSourceProvider', () => {
     );
   });
 
-  it('shows the version notice only when the releases differ', () => {
+  it('shows the version notice only when the SDK is newer', () => {
     stubChrome('0.7.32');
     render(
       <YorkieSourceProvider>
@@ -167,18 +243,18 @@ describe('YorkieSourceProvider', () => {
     );
     expect(screen.queryByRole('status')).toBeNull();
 
-    send({ msg: 'doc::available', docKey: 'doc-1', sdkVersion: '0.7.31' });
-    expect(screen.getByRole('status').textContent).toContain(
-      '@yorkie-js/sdk v0.7.31',
+    send({ msg: 'doc::available', docKey: 'doc-1', sdkVersion: '0.8.0' });
+    expect(screen.getByRole('status').textContent).toBe(
+      'This page runs @yorkie-js/sdk v0.8.0, newer than Devtools v0.7.32. ' +
+        'Some views may be incomplete until Devtools updates.',
     );
-    expect(screen.getByRole('status').textContent).toContain('Devtools is');
 
-    send({ msg: 'doc::available', docKey: 'doc-1', sdkVersion: '0.7.32' });
+    send({ msg: 'doc::available', docKey: 'doc-1', sdkVersion: '0.7.31' });
     expect(screen.queryByRole('status')).toBeNull();
 
     // NOTE(hackerwins): An older SDK announces no version; the notice must not
     // keep the version the previous page sent.
-    send({ msg: 'doc::available', docKey: 'doc-1', sdkVersion: '0.7.31' });
+    send({ msg: 'doc::available', docKey: 'doc-1', sdkVersion: '0.8.0' });
     send({ msg: 'doc::available', docKey: 'doc-1' });
     expect(screen.queryByRole('status')).toBeNull();
   });
