@@ -63,3 +63,14 @@ Kept on purpose:
   rolled-up `.d.ts`. `verify:fast` does not run `verify:exports`; run it
   (after building all published packages) when a test imports across
   packages.
+
+### Round 3 (final, one reviewer on the round 2 fix)
+
+- The round 2 ordering holds for an option change, an option change then
+  unmount, `activate` turning false, StrictMode and a late activate.
+- Fixed: when the new client's activate rejects before React renders the
+  `loading` update, both updates batch away and only `error` changes; the
+  retired client stayed activated. `error` joins the flush effect's deps.
+  The added test passes either way under `act`, which renders `loading`
+  first; the scenario was traced by reading, not reproduced.
+- Stopped here: three rounds, the last one finding only this.

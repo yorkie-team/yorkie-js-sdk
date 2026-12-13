@@ -45,7 +45,7 @@ own effect created.
 - [x] Docs: doc comments on `useYorkie`, `YorkieProvider`, `useDocument`
       say what is retried, for how long, and how to stop it
 - [x] `pnpm verify:fast` green
-- [ ] Self review (max 3 rounds), logged in lessons
+- [x] Self review (max 3 rounds), logged in lessons
 
 - [x] Unmount: the provider defers a plain `deactivate()` one task so
       children's detaches queue first (no keepalive while the page lives)
@@ -54,5 +54,7 @@ own effect created.
 ## Out of scope
 
 - Token refresh + resend for detach, remove, manual sync, deactivate,
-  revisions: #1564.
-- `peekChannel` never refreshing the token on a 401.
+  revisions, and `peekChannel` never refreshing the token on a 401: #1564.
+- A client the SDK deactivated by itself, an attach answered
+  `ErrDocumentAlreadyAttached` after a lost response, and two providers on
+  one key detaching each other: #1596.
