@@ -52,8 +52,11 @@ const DefaultMaxRecordedBatches = 1000;
 
 /**
  * `DefaultMaxRecordedNotifications` caps the notifications one registration
- * keeps. They are not replayed, so the oldest are simply dropped. Repeats are
- * already collapsed by `isStatusRepeat`, so 500 are distinct records.
+ * keeps. They are not replayed, so the oldest are simply dropped.
+ * `isStatusRepeat` collapses a repeat of the most recent record of the same
+ * type, but not one that alternates with another stream: the `AuthError`s of
+ * the sync loop and the watch loop are all recorded (see
+ * `docs/design/devtools.md`). The cap is what bounds those.
  */
 const DefaultMaxRecordedNotifications = 500;
 
@@ -239,9 +242,11 @@ function isPanelConnected(): boolean {
 }
 
 /**
- * `docEventsForReplayByDocKey` stores all events in the document for replaying
- * (time-traveling feature) in Devtools. Later, external storage such as
- * IndexedDB will be used.
+ * `docEventsForReplayByDocKey` stores the replayable events of each document
+ * for the time travel feature in Devtools. It holds at most
+ * `DefaultMaxRecordedBatches` batches per document in memory: the batch past
+ * the cap restarts the recording from a baseline batch, so the oldest history
+ * is lost but the list still replays to the current state.
  */
 const docEventsForReplayByDocKey = new Map<string, Array<DocEventsForReplay>>();
 declare global {

@@ -129,8 +129,12 @@ the `Change` and is serialized, so the persisted-log replay
 The devtools recording is dropped, because it holds the changes as they were
 minted. The panel replays a history onto a freshly built empty document, so a
 recording that merely started over would be missing its beginning; the
-re-issued root is handed to `resetDevtoolsRecording` as a snapshot event that
-becomes the recording's first entry.
+re-issued root goes to `resetDevtoolsRecording` as the batch
+`Document.toReplayBaselineBatch` builds, which becomes the recording's first
+entry. The reset runs inside `Client.attach` before `applyStatus(Attached)`,
+so that batch is the snapshot alone: the attach records its own status and
+watch events after it. The recording cap in `setupDevtools` restarts the
+recording through the same path.
 
 ### What the round trip must keep
 
