@@ -297,18 +297,19 @@ export function limitLines(
   return { text: text.slice(0, cutAt), total, shown: max };
 }
 
-/** `matchesQuery` tests a row's key and value preview, case-insensitively. */
+/**
+ * `matchesQuery` tests a row's key and value preview, case-insensitively.
+ * It uses the same rule as `highlightRanges`, so every row it keeps has a
+ * highlight and every highlight sits on a row it keeps.
+ */
 export function matchesQuery(
   key: string | undefined,
   preview: string | undefined,
   query: string,
 ): boolean {
-  const q = query.trim().toLowerCase();
-  if (!q) return false;
-  return (
-    (key ?? '').toLowerCase().includes(q) ||
-    (preview ?? '').toLowerCase().includes(q)
-  );
+  const re = queryPattern(query);
+  if (!re) return false;
+  return re.test(key ?? '') || re.test(preview ?? '');
 }
 
 /** `rowPreview` is the text search reads for a row: empty for containers. */
@@ -369,6 +370,17 @@ export function findElement(
 const RegExpSyntax = /[\\^$.*+?()[\]{}|/]/g;
 
 /**
+ * `queryPattern` compiles a search query into the one rule filter, count and
+ * highlight share: literal text, Unicode case-insensitive. Undefined for a
+ * blank query.
+ */
+function queryPattern(query: string, flags = 'iu'): RegExp | undefined {
+  const q = query.trim();
+  if (!q) return undefined;
+  return new RegExp(q.replace(RegExpSyntax, '\\$&'), flags);
+}
+
+/**
  * `highlightRanges` returns the `[start, end)` ranges of `text` that match
  * `query`, case-insensitively and without overlap.
  *
@@ -380,9 +392,8 @@ export function highlightRanges(
   text: string,
   query: string,
 ): Array<[number, number]> {
-  const q = query.trim();
-  if (!q || !text) return [];
-  const re = new RegExp(q.replace(RegExpSyntax, '\\$&'), 'giu');
+  const re = queryPattern(query, 'giu');
+  if (!re || !text) return [];
   const out: Array<[number, number]> = [];
   for (const m of text.matchAll(re)) {
     out.push([m.index!, m.index! + m[0].length]);

@@ -264,7 +264,8 @@ export const DocumentProvider = <R, P extends Indexable = Indexable>({
    * change batches and 500 notifications even with no Devtools panel open,
    * and, while a panel is connected, posts its contents to the page with
    * `window.postMessage`, where any script on the page can read them. Keep it
-   * off in production, for example with `enableDevtools={import.meta.env.DEV}`.
+   * off in production, for example with `enableDevtools={import.meta.env.DEV}`
+   * or `enableDevtools={process.env.NODE_ENV === 'development'}`.
    * See `DocumentOptions.enableDevtools`.
    */
   enableDevtools?: boolean;

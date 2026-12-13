@@ -29,6 +29,38 @@ export const SetupGuideURL = 'https://yorkie.dev/docs/tools/devtools';
 export const ReportIssueURL =
   'https://github.com/yorkie-team/yorkie-js-sdk/issues/new';
 
+type TabsAPI = {
+  create?: (props: { url: string }) => Promise<unknown> | void;
+};
+
+/**
+ * `openExternal` opens `href` in a new tab through `tabs.create` and reports
+ * whether it took over the click. When `tabs.create` is missing it returns
+ * false and leaves the click to the browser.
+ *
+ * NOTE(hackerwins): The click's native navigation is already cancelled when
+ * `tabs.create` runs, so a throw or a rejection, e.g. "No current window"
+ * with only incognito windows open, falls back to `openWindow`. Otherwise
+ * the link would do nothing.
+ */
+export function openExternal(
+  href: string,
+  tabs: TabsAPI | undefined,
+  openWindow: (url: string) => void,
+): boolean {
+  if (!tabs || typeof tabs.create !== 'function') return false;
+  const fallback = () => openWindow(href);
+  try {
+    const pending = tabs.create({ url: href });
+    if (pending && typeof pending.catch === 'function') {
+      pending.catch(fallback);
+    }
+  } catch {
+    fallback();
+  }
+  return true;
+}
+
 /**
  * `ExternalLink` opens a page in a new browser tab.
  *
@@ -46,13 +78,13 @@ export function ExternalLink({
   className?: string;
 }) {
   const onClick = (event: MouseEvent<HTMLAnchorElement>) => {
-    try {
-      if (typeof chrome === 'undefined' || !chrome.tabs?.create) return;
-      event.preventDefault();
-      chrome.tabs.create({ url: href });
-    } catch {
-      // Fall back to the browser's own handling of the link.
-    }
+    const tabs =
+      typeof chrome === 'undefined' ? undefined : (chrome.tabs as TabsAPI);
+    if (!tabs || typeof tabs.create !== 'function') return;
+    event.preventDefault();
+    openExternal(href, tabs, (url) => {
+      window.open(url, '_blank', 'noopener,noreferrer');
+    });
   };
 
   return (

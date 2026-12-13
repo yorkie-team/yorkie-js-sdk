@@ -18,6 +18,7 @@ import { describe, it, expect } from 'vitest';
 import yorkie from '@yorkie-js/sdk';
 import {
   highlightRanges,
+  matchesQuery,
   identityAt,
   locateElement,
 } from '../src/devtools/components/document/model';
@@ -116,6 +117,29 @@ describe('readDetail', () => {
     const after = read(doc, '$.t')!;
     expect(after.json).toBe(before.json);
     expect(after.key).not.toBe(before.key);
+  });
+
+  it('changes the key when an element is replaced by an equal one', () => {
+    const doc = new yorkie.Document<any>('d');
+    doc.update((r) => {
+      r.t = treeOf('ab');
+      r.n = 1;
+    });
+    const tree = read(doc, '$.t')!;
+    const num = read(doc, '$.n')!;
+    doc.update((r) => {
+      r.t = treeOf('ab');
+      r.n = 1;
+    });
+    expect(read(doc, '$.t')!.json).toBe(tree.json);
+    expect(read(doc, '$.t')!.key).not.toBe(tree.key);
+    expect(read(doc, '$.n')!.key).not.toBe(num.key);
+    // An unrelated edit keeps the cached key.
+    const kept = read(doc, '$.t')!.key;
+    doc.update((r) => {
+      r.other = 2;
+    });
+    expect(read(doc, '$.t')!.key).toBe(kept);
   });
 });
 
@@ -224,6 +248,23 @@ describe('highlightRanges', () => {
       [0, 2],
       [2, 4],
     ]);
+  });
+
+  it('agrees with matchesQuery on every row it keeps', () => {
+    // NOTE(hackerwins): Lowercase substring search keeps `İstanbul` for `i`
+    // with no highlight and drops `ſ` for `s` although it highlights.
+    for (const [text, query] of [
+      ['İstanbul', 'i'],
+      ['ſ', 's'],
+      ['ABC', 'b'],
+      ['abc', 'x'],
+    ] as const) {
+      expect(matchesQuery(undefined, text, query)).toBe(
+        highlightRanges(text, query).length > 0,
+      );
+    }
+    expect(highlightRanges('ſa', 'S')).toEqual([[0, 1]]);
+    expect(matchesQuery('key', '', 'KE')).toBe(true);
   });
 
   it('treats the query as text, not a pattern', () => {

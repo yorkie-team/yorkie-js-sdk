@@ -17,6 +17,7 @@
 import { DocEventType, type Devtools } from '@yorkie-js/sdk';
 import {
   DocEventScope,
+  removalPaths,
   touchedPaths,
   type DocEventSummary,
   type OperationSummary,
@@ -36,6 +37,11 @@ export type MarkInfo = {
   message?: string;
   /** The paths the change touched, like `$.todos.0`. */
   paths: Array<string>;
+  /**
+   * The containers and members the change removed from, like `$.todos` and
+   * `$.todos.0`. Only the filter reads them; they mark nothing.
+   */
+  removedPaths: Array<string>;
   /** The operation types in the change, like `set`, without repeats. */
   opTypes: Array<string>;
   /** The type of the first event, like `local-change`. */
@@ -99,6 +105,7 @@ export function markInfo(entry: TimelineEntry): MarkInfo {
     actor,
     message,
     paths: touchedPaths(entry.event),
+    removedPaths: removalPaths(entry.event),
     opTypes: [...opTypes],
     eventType: entry.event[0]?.type ?? '',
   };
@@ -194,12 +201,13 @@ export function parseQuery(query: string): Array<string> {
 
 /**
  * `matchesTerm` reports whether one filter term names the change: part of a
- * touched path or of the message, the start of an operation type, or the
+ * touched or removed path or of the message, the start of an operation type, or the
  * start or end of the actor ID (the panel shows actors by their last four
  * characters).
  */
 function matchesTerm(info: MarkInfo, term: string): boolean {
-  if (info.paths.some((p) => p.toLowerCase().includes(term))) return true;
+  const hasTerm = (p: string) => p.toLowerCase().includes(term);
+  if (info.paths.some(hasTerm) || info.removedPaths.some(hasTerm)) return true;
   if (info.message?.toLowerCase().includes(term)) return true;
   if (info.opTypes.some((t) => t.toLowerCase().startsWith(term))) return true;
   const actor = info.actor?.toLowerCase();

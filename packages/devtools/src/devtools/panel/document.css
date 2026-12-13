@@ -1,4 +1,20 @@
 /*
+ * Copyright 2026 The Yorkie Authors. All rights reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+/*
  * Document pane: the CRDT tree (react-arborist), the Detail view of a
  * selected node, and the code and JSON renderers it uses. The Presence pane
  * reuses the tree and Detail rules.
@@ -313,12 +329,17 @@
   flex-direction: column;
 }
 
+/*
+ * NOTE(hackerwins): `clampFraction` gives Detail half of a split shorter
+ * than two minimums (`SplitMinPx`), so the tree's minimum drops to the other
+ * half there instead of pushing Detail out of the pane.
+ */
 .document-split-tree {
   display: flex;
   flex: 1 1 0;
   flex-direction: column;
-  min-width: 120px;
-  min-height: 120px;
+  min-width: min(120px, 50%);
+  min-height: min(120px, 50%);
 }
 
 .document-split-detail {

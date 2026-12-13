@@ -28,6 +28,7 @@ import {
   historyOpenHeight,
   historyPaneHeight,
   savedHistoryHeight,
+  type AppliedHeight,
   pastBannerText,
   plural,
   problemsStatus,
@@ -87,15 +88,29 @@ describe('History height', () => {
   });
 
   it('saves only a position the user moved to', () => {
+    const at = (height: number, moved = false) => ({ height, moved });
+    const saved = (s: number | undefined, p: number, a?: AppliedHeight) =>
+      savedHistoryHeight(s, p, a).saved;
     // Opened at 360: a click on the separator leaves the position there.
-    expect(savedHistoryHeight(undefined, 360, 360)).toBeUndefined();
-    expect(savedHistoryHeight(500, 500, 500)).toBe(500);
+    expect(saved(undefined, 360, at(360))).toBeUndefined();
+    expect(saved(500, 500, at(500))).toBe(500);
     // A drag or an arrow key moves it.
-    expect(savedHistoryHeight(undefined, 420, 360)).toBe(420);
-    expect(savedHistoryHeight(500, 300, 500)).toBe(300);
+    expect(saved(undefined, 420, at(360))).toBe(420);
+    expect(saved(500, 300, at(500))).toBe(300);
     // Before History opens at a measured height, nothing is saved; this is
     // the 96px a remounted panel starts at with a body height of 0.
-    expect(savedHistoryHeight(500, 96, undefined)).toBe(500);
+    expect(saved(500, 96, undefined)).toBe(500);
+  });
+
+  it('saves the opening height once the user moved back to it', () => {
+    // History opens at 360; the user drags to 420, then back to 360.
+    let applied: AppliedHeight | undefined = { height: 360, moved: false };
+    let saved: number | undefined;
+    for (const position of [360, 420, 360]) {
+      ({ saved, applied } = savedHistoryHeight(saved, position, applied));
+    }
+    expect(saved).toBe(360);
+    expect(applied).toEqual({ height: 360, moved: true });
   });
 
   it('reopens after a remount at 45% once the body is measured', () => {

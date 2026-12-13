@@ -302,7 +302,7 @@ export function operationPath(op: OperationSummary): string {
 export function touchedPaths(
   events: Devtools.DocEventsForReplay,
 ): Array<string> {
-  return collectPaths(events, (op) =>
+  return collectFinalPaths(events, (op) =>
     op.type === 'remove' ? undefined : operationPath(op),
   );
 }
@@ -321,9 +321,121 @@ export function touchedPaths(
 export function containerPaths(
   events: Devtools.DocEventsForReplay,
 ): Array<string> {
-  return collectPaths(events, (op) =>
+  return collectFinalPaths(events, (op) =>
     op.type === 'remove' ? op.path : undefined,
   );
+}
+
+/**
+ * `rebasePath` returns where `path`, named before `op` ran, points after it,
+ * or undefined when `op` removed the element at `path` or an ancestor.
+ *
+ * - `add` at index `i` of array `C`: `C.k` with `k >= i` becomes `C.(k+1)`.
+ * - `remove` of `C.j` (or of `C.key`): that member and everything under it
+ *   are gone; for an array, `C.k` with `k > j` becomes `C.(k-1)`.
+ * - `move` from `previousIndex` to `index` in `C`: the moved member follows
+ *   it and the members between shift by one toward the gap.
+ *
+ * Every other operation leaves the paths of other elements as they were.
+ */
+export function rebasePath(
+  path: string,
+  op: OperationSummary,
+): string | undefined {
+  const prefix = `${op.path}.`;
+  if (!path.startsWith(prefix)) return path;
+  const rest = path.slice(prefix.length);
+  const dot = rest.indexOf('.');
+  const head = dot === -1 ? rest : rest.slice(0, dot);
+  const tail = dot === -1 ? '' : rest.slice(dot);
+  if (op.type === 'remove' && typeof op.key === 'string') {
+    return head === op.key ? undefined : path;
+  }
+  if (!/^\d+$/.test(head)) return path;
+  const k = Number(head);
+  const at = (index: number) => `${op.path}.${index}${tail}`;
+  switch (op.type) {
+    case 'add':
+      if (typeof op.index !== 'number') return path;
+      return k >= op.index ? at(k + 1) : path;
+    case 'remove':
+      if (typeof op.index !== 'number') return path;
+      if (k === op.index) return undefined;
+      return k > op.index ? at(k - 1) : path;
+    case 'move': {
+      const from = op.previousIndex;
+      const to = op.index;
+      if (typeof from !== 'number' || typeof to !== 'number') return path;
+      if (k === from) return at(to);
+      if (from < to && k > from && k <= to) return at(k - 1);
+      if (from > to && k >= to && k < from) return at(k + 1);
+      return path;
+    }
+    default:
+      return path;
+  }
+}
+
+/**
+ * `collectFinalPaths` returns the paths `pick` names for the operations of
+ * the batch's changes, in order and without repeats, each rebased through
+ * the operations that ran after it, so they name elements of the document
+ * the batch left. A path whose element a later operation removed is dropped.
+ *
+ * NOTE(hackerwins): Each operation reports its path as it was when it ran.
+ * After a push of `'new'` to `['a', 'b']` and a delete of index 0 in one
+ * update, the add reports `$.todos.2`, but `'new'` ends at `$.todos.1`,
+ * where the tree highlights. The operations table keeps the execution-time
+ * paths. Rebasing knows array add, remove and move and object remove; a
+ * remove or move that reports no index or key (an older SDK, or one by
+ * creation time) leaves the paths as they were, so they can be off by one.
+ */
+function collectFinalPaths(
+  events: Devtools.DocEventsForReplay,
+  pick: (op: OperationSummary) => string | undefined,
+): Array<string> {
+  let paths: Array<string> = [];
+  for (const event of events) {
+    if (
+      event.type !== DocEventType.LocalChange &&
+      event.type !== DocEventType.RemoteChange
+    ) {
+      continue;
+    }
+    for (const op of readOperations(event.value)) {
+      const next: Array<string> = [];
+      for (const path of paths) {
+        const moved = rebasePath(path, op);
+        if (moved !== undefined) next.push(moved);
+      }
+      paths = next;
+      const path = pick(op);
+      if (path !== undefined) paths.push(path);
+    }
+  }
+  return [...new Set(paths)];
+}
+
+/**
+ * `removalPaths` returns what the removes of a recorded batch name, for
+ * search only: the container, like `$.todos`, and the removed member as it
+ * was addressed when the remove ran, like `$.todos.0`.
+ *
+ * NOTE(hackerwins): These stay out of `touchedPaths` and `containerPaths`,
+ * which mark the Document tree; a removed member's path there would mark
+ * whatever moved into its index.
+ */
+export function removalPaths(
+  events: Devtools.DocEventsForReplay,
+): Array<string> {
+  const paths = new Set<string>();
+  for (const path of containerPaths(events)) paths.add(path);
+  for (const path of collectPaths(events, (op) =>
+    op.type === 'remove' ? operationPath(op) : undefined,
+  )) {
+    paths.add(path);
+  }
+  return [...paths];
 }
 
 /**

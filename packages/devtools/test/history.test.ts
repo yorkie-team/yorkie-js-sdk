@@ -157,6 +157,18 @@ describe('history filter', () => {
     expect(findMatches(entries, parseQuery('nothing'), all)).toEqual([]);
   });
 
+  it('matches a change that only removes, by its container path', () => {
+    const removal: TimelineEntry = change('local', actorA, '', [
+      { type: 'remove', path: '$.todos', index: 0 },
+    ]);
+    expect(markInfo(removal)).toMatchObject({
+      paths: [],
+      removedPaths: ['$.todos', '$.todos.0'],
+    });
+    expect(findMatches([removal], parseQuery('$.todos'), all)).toEqual([0]);
+    expect(findMatches([removal], parseQuery('todos.0'), all)).toEqual([0]);
+  });
+
   it('requires every term and the kind to match', () => {
     expect(findMatches(entries, parseQuery('a11ce0 add'), all)).toEqual([0]);
     expect(

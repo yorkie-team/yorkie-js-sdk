@@ -15,7 +15,7 @@
  */
 
 import classNames from 'classnames';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { usePanes } from '../contexts/Panes';
 import {
   useCurrentDocKey,
@@ -31,8 +31,9 @@ import {
 } from '../icons';
 import {
   countProblems,
+  errorAnnouncement,
   listNotifications,
-  takeNewErrors,
+  takeNewErrorEvents,
 } from '../notifications';
 import type {
   NotificationFilter,
@@ -136,14 +137,30 @@ export function Notifications() {
   // was looking has still not been seen. Each error opens the pane once, so
   // collapsing it again sticks until another error arrives. The seen keys
   // are per document and live in Panes, so a page reload does not reopen it.
+  //
+  // Opening the pane does not move focus, so a persistent live region below
+  // also announces the errors that happened while the panel was watching.
+  const watching = useRef({ docKey, since: Date.now() });
+  if (watching.current.docKey !== docKey) {
+    watching.current = { docKey, since: Date.now() };
+  }
+  const [announcement, setAnnouncement] = useState('');
   useEffect(() => {
-    if (takeNewErrors(docKey, notifications, seenErrors.current).length > 0) {
-      setNotificationsOpen(true);
-    }
+    const fresh = takeNewErrorEvents(docKey, notifications, seenErrors.current);
+    if (fresh.length === 0) return;
+    setNotificationsOpen(true);
+    const text = errorAnnouncement(
+      fresh.map((e) => e.notification),
+      watching.current.since,
+    );
+    if (text) setAnnouncement(text);
   }, [docKey, notifications, seenErrors, setNotificationsOpen]);
 
   return (
     <div className="devtools-notifications" data-pane="notifications">
+      <div className="sr-only" role="alert">
+        {announcement}
+      </div>
       <div className="toolbar">
         <button
           type="button"

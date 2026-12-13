@@ -23,6 +23,8 @@ import {
   listNotifications,
   notificationKey,
   summarizeHealth,
+  errorAnnouncement,
+  takeNewErrorEvents,
   takeNewErrors,
 } from '../src/devtools/notifications';
 
@@ -113,6 +115,20 @@ describe('describeNotification', () => {
       describeNotification(n('write-rejected', { code: 'ErrSomethingNew' }))
         .nextStep,
     ).toMatch(/Resending will not help/);
+  });
+
+  it('ignores inherited members for page-supplied codes and reasons', () => {
+    for (const key of ['__proto__', 'constructor', 'toString']) {
+      const rejected = describeNotification(n('write-rejected', { code: key }));
+      expect(typeof rejected.nextStep).toBe('string');
+      expect(rejected.nextStep).toMatch(/Resending will not help/);
+      const dropped = describeNotification(
+        n('local-changes-dropped', { reason: key, changes: [{}] }),
+      );
+      expect(dropped.summary).toBe(
+        `1 local change was discarded because ${key}. They never reached the server.`,
+      );
+    }
   });
 
   it('reads dropped local changes as data loss with the count', () => {
@@ -408,5 +424,60 @@ describe('takeNewErrors', () => {
     expect(notificationKey('doc', n('write-rejected', {}, 0))).toBe(
       'doc|0|write-rejected',
     );
+  });
+});
+
+describe('errorAnnouncement', () => {
+  it('announces only errors stamped since the pane started watching', () => {
+    const seen = new Set<string>();
+    // A full sync replays an error recorded before the panel was watching.
+    const replay = [
+      n('connection-changed', 'connected', 5),
+      n('write-rejected', { code: 'ErrChangeTooLarge' }, 10),
+    ];
+    const first = takeNewErrorEvents('doc', replay, seen);
+    expect(first).toHaveLength(1);
+    expect(
+      errorAnnouncement(
+        first.map((e) => e.notification),
+        100,
+      ),
+    ).toBeUndefined();
+
+    const next = [
+      ...replay,
+      n('connection-changed', 'disconnected', 150),
+      n('local-changes-dropped', { changes: [{}] }, 200),
+    ];
+    const fresh = takeNewErrorEvents('doc', next, seen);
+    expect(
+      errorAnnouncement(
+        fresh.map((e) => e.notification),
+        100,
+      ),
+    ).toMatch(/^Local changes dropped: 1 local change was discarded/);
+  });
+
+  it('counts several new errors and names the latest', () => {
+    const errors = [
+      n('write-rejected', { code: 'ErrChangeTooLarge' }, 200),
+      n('local-changes-dropped', { changes: [] }, 201),
+    ];
+    expect(errorAnnouncement(errors, 100)).toMatch(
+      /^2 new errors\. Latest: Local changes dropped: /,
+    );
+    // Routine events never reach it: only errors are taken.
+    expect(
+      takeNewErrorEvents(
+        'doc',
+        [n('connection-changed', 'connected', 300)],
+        new Set(),
+      ),
+    ).toEqual([]);
+    // An error without a timestamp cannot be placed.
+    const undated = {
+      event: { type: 'write-rejected', value: {} },
+    } as Devtools.DocNotification;
+    expect(errorAnnouncement([undated], 0)).toBeUndefined();
   });
 });

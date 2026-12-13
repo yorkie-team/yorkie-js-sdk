@@ -106,7 +106,7 @@ export function StatusBar() {
       <span className="status-divider" aria-hidden="true" />
       {isImported ? (
         <span role="status" className="status-connection">
-          Imported recording
+          <span className="status-text">Imported recording</span>
         </span>
       ) : (
         <span
@@ -120,7 +120,9 @@ export function StatusBar() {
             className={`status-dot status-dot--${status.tone}`}
             aria-hidden="true"
           />
-          {status.text}
+          <span className="status-text" title={status.text}>
+            {status.text}
+          </span>
         </span>
       )}
       {/* NOTE(hackerwins): Each segment carries its divider, so a narrow bar
@@ -136,10 +138,10 @@ export function StatusBar() {
         <span className="status-item">{plural(total, 'change')}</span>
       </span>
       {pending && (
-        <span className="status-segment">
+        <span className="status-segment status-segment--pending">
           <span className="status-divider" aria-hidden="true" />
           <span
-            className="status-item"
+            className="status-item status-text"
             title="Local changes the server has not acknowledged yet"
           >
             {pending}

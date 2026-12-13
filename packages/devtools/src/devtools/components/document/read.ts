@@ -47,7 +47,10 @@ export function readDetail(
   if (!element) return undefined;
   const value = isContainer(element) ? toPlainJSON(element) : element.value;
   const json = stringifyValue(value, 2) ?? 'undefined';
-  let key = versionKey(json);
+  // NOTE(hackerwins): The key leads with the element's type and `createdAt`,
+  // so a replacement with equal content, e.g. a new Tree with new node IDs,
+  // still invalidates what Detail cached for the old element.
+  let key = `${element.type}:${element.createdAt}:${versionKey(json)}`;
   let graph: DetailRead['graph'];
   if (element.type === 'YORKIE_TREE') {
     // NOTE(hackerwins): The type comes from the snapshot, not the selection,

@@ -51,6 +51,7 @@ import {
   historyOpenHeight,
   historyPaneHeight,
   savedHistoryHeight,
+  type AppliedHeight,
   splitAxisForWidth,
 } from '../shell';
 
@@ -65,11 +66,13 @@ function useHistoryHeight(
 ) {
   const { historyOpen, historyHeight: saved } = usePanes();
   // NOTE(hackerwins): `applied` is the height this hook set on opening. A
-  // position that differs from it came from the user, so only that is saved.
+  // position that differs from it came from the user, so only after that is
+  // a position saved; from then on, returning to the opening height saves it
+  // too.
   // The library's `onResizeEnd` cannot tell: it reports a ref that
   // `setPosition` never updates, so a click without a drag would save a
   // stale height, and its Enter and double-click resets report nothing.
-  const applied = useRef<number | undefined>(undefined);
+  const applied = useRef<AppliedHeight | undefined>(undefined);
   const measured = bodyHeight > 0;
   const { isDragging, position, setPosition, separatorProps } = useResizable({
     axis: 'y',
@@ -84,11 +87,9 @@ function useHistoryHeight(
   // commit that opens History it still sees `applied` unset and saves nothing.
   useEffect(() => {
     if (!historyOpen) return;
-    saved.current = savedHistoryHeight(
-      saved.current,
-      position,
-      applied.current,
-    );
+    const next = savedHistoryHeight(saved.current, position, applied.current);
+    saved.current = next.saved;
+    applied.current = next.applied;
   }, [historyOpen, position, saved]);
 
   // NOTE(hackerwins): The open height is decided when History opens, not on
@@ -103,14 +104,14 @@ function useHistoryHeight(
     }
     if (!measured) return;
     const height = historyOpenHeight(bodyHeight, saved.current);
-    applied.current = height;
+    applied.current = { height, moved: false };
     setPosition(height);
   }, [historyOpen, measured, setPosition, saved]);
 
   const reset = () => {
     saved.current = undefined;
     const height = historyOpenHeight(bodyHeight);
-    applied.current = height;
+    applied.current = { height, moved: false };
     setPosition(height);
   };
 

@@ -33,6 +33,7 @@ import {
   toEventDetail,
   touchedPaths,
   containerPaths,
+  rebasePath,
 } from '../src/devtools/timeline';
 
 /**
@@ -208,6 +209,71 @@ describe('touchedPaths', () => {
     ).toBe('$.counter');
     expect(operationPath({ type: 'move', path: '$.list', index: 2 })).toBe(
       '$.list.2',
+    );
+  });
+});
+
+describe('final paths', () => {
+  it('rebases a written element through a later remove in the batch', () => {
+    const doc = new yorkie.Document<any, any>('rebase', {
+      enableDevtools: true,
+    });
+    doc.update((root) => {
+      root.todos = ['a', 'b'];
+    });
+    const batches: Array<DocEventsForReplay> = [];
+    doc.subscribe('all', (events) => {
+      const batch = events.filter(isDocEventForReplay) as DocEventsForReplay;
+      if (batch.length > 0) batches.push(batch);
+    });
+    doc.update((root) => {
+      root.todos.push('new');
+      delete root.todos[0];
+    });
+    expect(JSON.parse(doc.toJSON()).todos).toEqual(['b', 'new']);
+    const [batch] = batches;
+    expect(touchedPaths(batch)).toEqual(['$.todos.1']);
+    expect(containerPaths(batch)).toEqual(['$.todos']);
+    // The operations table keeps the paths as they were when each ran.
+    const ops = summarizeEvents(batch).events[0].operations!;
+    expect(ops.map(operationPath)).toEqual(['$.todos.2', '$.todos.0']);
+  });
+
+  it('drops an element a later operation removed', () => {
+    const batch = record([
+      (root) => {
+        root.todos = [];
+      },
+      (root) => {
+        root.todos.push('a');
+        delete root.todos[0];
+      },
+    ])[1];
+    expect(touchedPaths(batch)).toEqual([]);
+    expect(containerPaths(batch)).toEqual(['$.todos']);
+  });
+
+  it('rebases through add, remove, move and object removes', () => {
+    const add = { type: 'add', path: '$.l', index: 1 };
+    expect(rebasePath('$.l.0', add)).toBe('$.l.0');
+    expect(rebasePath('$.l.1.x', add)).toBe('$.l.2.x');
+    expect(rebasePath('$.l2.1', add)).toBe('$.l2.1');
+    const remove = { type: 'remove', path: '$.l', index: 1 };
+    expect(rebasePath('$.l.1.x', remove)).toBeUndefined();
+    expect(rebasePath('$.l.3', remove)).toBe('$.l.2');
+    const move = { type: 'move', path: '$.l', previousIndex: 0, index: 2 };
+    expect(rebasePath('$.l.0', move)).toBe('$.l.2');
+    expect(rebasePath('$.l.1', move)).toBe('$.l.0');
+    expect(rebasePath('$.l.3', move)).toBe('$.l.3');
+    const back = { type: 'move', path: '$.l', previousIndex: 2, index: 0 };
+    expect(rebasePath('$.l.0', back)).toBe('$.l.1');
+    expect(rebasePath('$.l.2', back)).toBe('$.l.0');
+    const key = { type: 'remove', path: '$', key: 'm' };
+    expect(rebasePath('$.m.a', key)).toBeUndefined();
+    expect(rebasePath('$.mm', key)).toBe('$.mm');
+    // A move without its previous index cannot be followed.
+    expect(rebasePath('$.l.0', { type: 'move', path: '$.l', index: 2 })).toBe(
+      '$.l.0',
     );
   });
 });

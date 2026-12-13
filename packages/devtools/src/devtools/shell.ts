@@ -153,19 +153,31 @@ export function historyPaneHeight(
 }
 
 /**
+ * `AppliedHeight` is the height the shell set itself on opening History, and
+ * whether the user has moved the resize position since.
+ */
+export type AppliedHeight = { height: number; moved: boolean };
+
+/**
  * `savedHistoryHeight` decides the height to reopen History at after the
- * resize position moved to `position`. `applied` is the height the shell set
- * itself on opening, or `undefined` before it has; only a position the user
- * moved to replaces the saved height, so a click on the separator without a
- * drag, or a panel still being measured, keeps it.
+ * resize position moved to `position`, and tracks whether the user moved it.
+ * `applied` is `undefined` before the shell has opened History at a measured
+ * height. A click on the separator without a drag, or a panel still being
+ * measured, keeps the saved height; once the user has moved the position,
+ * every position is saved, the opening height included.
  */
 export function savedHistoryHeight(
   saved: number | undefined,
   position: number,
-  applied: number | undefined,
-): number | undefined {
-  if (applied === undefined || position === applied) return saved;
-  return position;
+  applied: AppliedHeight | undefined,
+): { saved: number | undefined; applied: AppliedHeight | undefined } {
+  if (!applied) return { saved, applied };
+  const moved = applied.moved || position !== applied.height;
+  if (!moved) return { saved, applied };
+  return {
+    saved: position,
+    applied: applied.moved ? applied : { ...applied, moved },
+  };
 }
 
 /**

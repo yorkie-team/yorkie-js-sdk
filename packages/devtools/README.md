@@ -18,7 +18,7 @@ The panel shows only documents created with the `enableDevtools` option. Turn it
 const doc = new yorkie.Document('docKey', {
   // Devtools records changes and posts document data to the page.
   // Keep it off in production.
-  enableDevtools: import.meta.env.DEV, // or process.env.NODE_ENV !== 'production'
+  enableDevtools: import.meta.env.DEV, // or process.env.NODE_ENV === 'development'
 });
 ```
 
@@ -40,7 +40,7 @@ With `@yorkie-js/react`, pass the same option to `DocumentProvider`. `useYorkieD
 - It attaches the raw change, and the document snapshot where one applies, to the document events it emits, so the payloads your own subscribers receive grow too.
 - It keeps the recording on `window.docEventsForReplayByDocKey`, and while a panel is connected it posts the document contents and every change to the page with `window.postMessage`. Any script running on the page can read them, including third-party scripts and other extensions' content scripts.
 
-Gate the option on a build-time development flag, such as `import.meta.env.DEV` in Vite or `process.env.NODE_ENV !== 'production'` in webpack and Next.js, rather than on a value a user can change at runtime.
+Gate the option on a build-time development flag, such as `import.meta.env.DEV` in Vite or `process.env.NODE_ENV === 'development'` in webpack and Next.js, rather than on a value a user can change at runtime. Test for development rather than against production, so a build that leaves `NODE_ENV` unset keeps it off.
 
 ## A tour of the panel
 

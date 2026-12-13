@@ -139,7 +139,8 @@ export interface DocumentOptions {
    * `window.postMessage`, so any script on the page can read them.
    *
    * Keep it off in production, for example with `import.meta.env.DEV` or
-   * `process.env.NODE_ENV !== 'production'`.
+   * `process.env.NODE_ENV === 'development'`. Test for development rather
+   * than against production, so an unset `NODE_ENV` keeps it off.
    */
   enableDevtools?: boolean;
 
