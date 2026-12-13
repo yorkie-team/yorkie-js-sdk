@@ -32,19 +32,24 @@ own effect created.
 
 ## Checklist
 
-- [ ] SDK: `isRetryableError` + unit tests
-- [ ] SDK: `activate()` through `retryAfterTokenRefresh`; unit test;
+- [x] SDK: `isRetryableError` + unit tests
+- [x] SDK: `activate()` through `retryAfterTokenRefresh`; unit test;
       `webhook_test.ts` contract updated
-- [ ] React: `useYorkieClient` cleanup deactivates the client it created,
+- [x] React: `useYorkieClient` cleanup deactivates the client it created,
       including one whose activate finishes after unmount; gate mirrors the
       SDK default (`deactivateOnUnload ?? !store`)
-- [ ] React: `useYorkieClient` retries with backoff; `retry()` on context
-- [ ] React: `useYorkieDocument` retries attach; `retry()` in the store;
+- [x] React: `useYorkieClient` retries with backoff; `retry()` on context
+- [x] React: `useYorkieDocument` retries attach; `retry()` in the store;
       an attach in flight at cleanup is detached when it lands
-- [ ] React: `useYorkieDoc` exposes `retry()`
-- [ ] Docs: React package README / docs mention recovery and `retry()`
-- [ ] `pnpm verify:fast` green
+- [x] React: `useYorkieDoc` exposes `retry()`
+- [x] Docs: doc comments on `useYorkie`, `YorkieProvider`, `useDocument`
+      say what is retried, for how long, and how to stop it
+- [x] `pnpm verify:fast` green
 - [ ] Self review (max 3 rounds), logged in lessons
+
+- [x] Unmount: the provider defers a plain `deactivate()` one task so
+      children's detaches queue first (no keepalive while the page lives)
+- [x] Attaches and detaches serialized per client and key (K → K2 → K)
 
 ## Out of scope
 
