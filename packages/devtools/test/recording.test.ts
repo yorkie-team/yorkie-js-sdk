@@ -17,6 +17,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   MaxRecordingBytes,
+  MaxReplayBatches,
   RecordingError,
   RecordingFormat,
   createRecording,
@@ -131,6 +132,66 @@ describe('parseRecording', () => {
         events: [[{ type: 'x', value: { '$yorkie.bigint': '1e3' } }]],
       }),
       /malformed number/,
+    );
+  });
+
+  it('refuses more changes than the replay opens instead of cutting them', () => {
+    const batch = [{ type: 'local-change', source: 'local', value: {} }];
+    const at = (n: number) =>
+      withField({ events: Array.from({ length: n }, () => batch) });
+    expect(parseRecording(at(MaxReplayBatches)).events).toHaveLength(
+      MaxReplayBatches,
+    );
+    rejects(
+      at(MaxReplayBatches + 1),
+      /^This recording has 1,001 changes; Devtools opens up to 1,000\.$/,
+    );
+  });
+
+  it('keeps a __proto__ key as an own key both ways', () => {
+    const value = JSON.parse('{"__proto__":{"a":1},"b":2}');
+    const text = withField({
+      events: [[{ type: 'local-change', source: 'local', value }]],
+    });
+    expect(JSON.parse(text).events[0][0].value).toEqual(
+      JSON.parse('{"__proto__":{"a":1},"b":2}'),
+    );
+    const read = parseRecording(text).events[0][0].value as any;
+    expect(Object.getPrototypeOf(read)).toBe(Object.prototype);
+    expect(Object.keys(read)).toEqual(['__proto__', 'b']);
+    expect(Object.getOwnPropertyDescriptor(read, '__proto__')?.value).toEqual({
+      a: 1,
+    });
+    expect(read.b).toBe(2);
+  });
+
+  it('gives an imported event no inherited fields', () => {
+    const text = JSON.stringify({
+      ...JSON.parse(serializeRecording(make())),
+      events: [JSON.parse('[{"__proto__":{"type":"local-change"},"x":1}]')],
+    });
+    expect(text).toContain('"__proto__":{"type":"local-change"}');
+    rejects(text, /Change 1 .*malformed/);
+  });
+
+  it('rejects a literal tag that Export would not write', () => {
+    const withValue = (value: unknown) =>
+      JSON.stringify({
+        ...JSON.parse(serializeRecording(make())),
+        events: [[{ type: 'x', value }]],
+      });
+    rejects(withValue({ '$yorkie.literal': [1, 2] }), /malformed value/);
+    rejects(withValue({ '$yorkie.literal': 'a' }), /malformed value/);
+    rejects(withValue({ '$yorkie.literal': null }), /malformed value/);
+  });
+
+  it('refuses to export a document nested past the stack', () => {
+    let value: unknown = {};
+    for (let i = 0; i < 200_000; i++) value = { a: value };
+    expect(() =>
+      withField({ events: [[{ type: 'x', source: 'local', value }]] }),
+    ).toThrow(
+      new RecordingError('This document is nested too deeply to export.'),
     );
   });
 

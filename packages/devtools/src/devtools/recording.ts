@@ -37,8 +37,11 @@ export const RecordingVersion = 1;
  */
 export const MaxRecordingBytes = 20 * 1024 * 1024;
 
-/** `MaxRecordingChanges` bounds the number of changes in one recording. */
-export const MaxRecordingChanges = 100_000;
+/**
+ * `MaxReplayBatches` caps the changes (replay batches) a recording may hold.
+ * It matches the cap the SDK records per document (`DefaultMaxRecordedBatches`).
+ */
+export const MaxReplayBatches = 1000;
 
 /** `MaxRecordingEvents` bounds the number of Notifications events. */
 export const MaxRecordingEvents = 10_000;
@@ -113,6 +116,26 @@ export function createRecording(
 const BigIntTag = '$yorkie.bigint';
 const LiteralTag = '$yorkie.literal';
 
+/**
+ * `setOwn` puts the key on the object as an own data property.
+ *
+ * NOTE(hackerwins): A plain assignment of `__proto__` sets the prototype
+ * instead: Export would drop a document key of that name, and Import would
+ * let a file give an event inherited fields that pass the guards.
+ */
+const setOwn = (
+  target: Record<string, unknown>,
+  key: string,
+  value: unknown,
+): void => {
+  Object.defineProperty(target, key, {
+    value,
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  });
+};
+
 const isTagged = (value: Record<string, unknown>): boolean => {
   const keys = Object.keys(value);
   return keys.length === 1 && (keys[0] === BigIntTag || keys[0] === LiteralTag);
@@ -134,7 +157,7 @@ function encode(value: unknown): unknown {
   if (value !== null && typeof value === 'object') {
     const encoded: Record<string, unknown> = {};
     for (const [key, item] of Object.entries(value)) {
-      encoded[key] = encode(item);
+      setOwn(encoded, key, encode(item));
     }
     return isTagged(encoded) ? { [LiteralTag]: encoded } : encoded;
   }
@@ -156,19 +179,25 @@ function decode(value: unknown): unknown {
       }
       return BigInt(digits);
     }
+    // NOTE(hackerwins): Export only wraps an object of the tagged shape, so
+    // an array or a primitive here was not written by Export.
     const literal = object[LiteralTag];
-    if (literal === null || typeof literal !== 'object') {
+    if (
+      literal === null ||
+      typeof literal !== 'object' ||
+      Array.isArray(literal)
+    ) {
       throw new RecordingError('This recording holds a malformed value.');
     }
     const decoded: Record<string, unknown> = {};
     for (const [key, item] of Object.entries(literal)) {
-      decoded[key] = decode(item);
+      setOwn(decoded, key, decode(item));
     }
     return decoded;
   }
   const decoded: Record<string, unknown> = {};
   for (const [key, item] of Object.entries(object)) {
-    decoded[key] = decode(item);
+    setOwn(decoded, key, decode(item));
   }
   return decoded;
 }
@@ -177,8 +206,19 @@ function decode(value: unknown): unknown {
  * `serializeRecording` writes a recording as JSON text.
  */
 export function serializeRecording(recording: Recording): string {
-  return JSON.stringify(encode(recording));
+  try {
+    return JSON.stringify(encode(recording));
+  } catch (error) {
+    // NOTE(hackerwins): A value nested deeper than the stack allows reaches
+    // here as a RangeError, whose own text means nothing to the user.
+    if (error instanceof RangeError) {
+      throw new RecordingError('This document is nested too deeply to export.');
+    }
+    throw error;
+  }
 }
+
+const formatCount = (n: number): string => n.toLocaleString('en-US');
 
 const isShortString = (value: unknown): value is string =>
   typeof value === 'string' && value.length <= MaxShortString;
@@ -266,9 +306,12 @@ export function parseRecording(text: string): Recording {
   if (!Array.isArray(events)) {
     throw new RecordingError('This recording has no list of changes.');
   }
-  if (events.length > MaxRecordingChanges) {
+  // NOTE(hackerwins): The replay starts from an empty document, so a
+  // recording cut down to its first changes would show a document the page
+  // never had at the end. It is refused whole instead.
+  if (events.length > MaxReplayBatches) {
     throw new RecordingError(
-      `This recording has more than ${MaxRecordingChanges} changes, which is more than Devtools opens.`,
+      `This recording has ${formatCount(events.length)} changes; Devtools opens up to ${formatCount(MaxReplayBatches)}.`,
     );
   }
   events.forEach((entry, index) => {

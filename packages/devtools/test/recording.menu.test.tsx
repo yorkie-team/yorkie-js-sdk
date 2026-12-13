@@ -135,6 +135,22 @@ describe('RecordingMenu', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
+  it('shows why a document too deep to export cannot be saved', () => {
+    let value: unknown = {};
+    for (let i = 0; i < 200_000; i++) value = { a: value };
+    control.exportCurrent.mockReturnValueOnce({
+      docKey: 'doc',
+      events: [[{ type: 'initialized', source: 'local', value }]] as any,
+      notifications: [],
+      sdkVersion: '0.7.32',
+    });
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: 'Export' }));
+    expect(
+      screen.getByText(/This document is nested too deeply to export\./),
+    ).toBeTruthy();
+  });
+
   it('downloads the export through an object URL and revokes it', async () => {
     const create = vi.fn(() => 'blob:x');
     const revoke = vi.fn();

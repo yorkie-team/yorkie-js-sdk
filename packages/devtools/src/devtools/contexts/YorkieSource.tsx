@@ -38,6 +38,7 @@ import {
   type TimelineLists,
 } from '../timeline';
 import { isDocNotification, isReplayEventList } from '../guards';
+import { MaxReplayBatches } from '../recording';
 
 export { DocEventScope, getDocEventsScope } from '../timeline';
 // NOTE(hackerwins): The guards live in a module without the port, so code that
@@ -160,11 +161,9 @@ const keepLatestNotifications = (
     ? notifications.slice(-MaxNotifications)
     : notifications;
 
-/**
- * `MaxReplayBatches` caps the batches an imported recording may hold. It
- * matches the cap the SDK records per document (`DefaultMaxRecordedBatches`).
- */
-export const MaxReplayBatches = 1000;
+// NOTE(hackerwins): `MaxReplayBatches` lives with the file format, which
+// refuses a longer recording; it is re-exported for the provider's callers.
+export { MaxReplayBatches };
 
 /**
  * `Recording` is a recording as the panel exports it and imports it back.
@@ -491,9 +490,10 @@ export function YorkieSourceProvider({ children }: Props) {
         'The recording has no valid list of changes',
       );
     }
-    // NOTE(hackerwins): The replay starts from an empty document, so the
-    // cap keeps the first batches: dropping the oldest would replay the rest
-    // onto a root that never had them.
+    // NOTE(hackerwins): `parseRecording` already refuses a longer file. The
+    // slice guards other callers: the replay starts from an empty document,
+    // so it keeps the first batches, since dropping the oldest would replay
+    // the rest onto a root that never had them.
     const events = rec.events.slice(0, MaxReplayBatches);
     const notifications = Array.isArray(rec.notifications)
       ? keepLatestNotifications(rec.notifications.filter(isDocNotification))
