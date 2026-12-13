@@ -39,49 +39,93 @@ import { EmptyState } from '../components/EmptyState';
 import { PastBanner } from '../components/PastBanner';
 import { NotificationsRegionId, StatusBar } from '../components/StatusBar';
 import {
-  HistoryCollapsedHeight,
   HistoryMinOpenHeight,
   historyMaxHeight,
   historyOpenHeight,
+  historyPaneHeight,
+  savedHistoryHeight,
   splitAxisForWidth,
 } from '../shell';
 
 /**
  * `useHistoryHeight` sizes the History pane: its toolbar alone while closed,
- * and on opening the height the user dragged it to last, or 45% of the
- * panel below the status bar.
+ * and on opening the height the user chose last, or 45% of the panel below
+ * the status bar.
  */
 function useHistoryHeight(
   bodyRef: RefObject<HTMLDivElement>,
   bodyHeight: number,
 ) {
-  const { historyOpen } = usePanes();
-  const dragged = useRef<number | undefined>(undefined);
-  const max = historyMaxHeight(bodyHeight);
+  const { historyOpen, historyHeight: saved } = usePanes();
+  // NOTE(hackerwins): `applied` is the height this hook set on opening. A
+  // position that differs from it came from the user, so only that is saved.
+  // The library's `onResizeEnd` cannot tell: it reports a ref that
+  // `setPosition` never updates, so a click without a drag would save a
+  // stale height, and its Enter and double-click resets report nothing.
+  const applied = useRef<number | undefined>(undefined);
+  const measured = bodyHeight > 0;
   const { isDragging, position, setPosition, separatorProps } = useResizable({
     axis: 'y',
     containerRef: bodyRef,
     initial: historyOpenHeight(bodyHeight),
     min: HistoryMinOpenHeight,
-    max,
+    max: historyMaxHeight(bodyHeight),
     step: 20,
-    onResizeEnd: ({ position }) => {
-      dragged.current = position;
-    },
   });
 
-  // NOTE(hackerwins): The open height is decided when History opens, not on
-  // every render, so resizing the panel does not undo the user's drag.
+  // NOTE(hackerwins): This runs before the opening effect below, so in the
+  // commit that opens History it still sees `applied` unset and saves nothing.
   useEffect(() => {
-    if (historyOpen) {
-      setPosition(historyOpenHeight(bodyHeight, dragged.current));
-    }
-  }, [historyOpen, setPosition]);
+    if (!historyOpen) return;
+    saved.current = savedHistoryHeight(
+      saved.current,
+      position,
+      applied.current,
+    );
+  }, [historyOpen, position, saved]);
 
-  const height = historyOpen
-    ? Math.min(max, Math.max(HistoryMinOpenHeight, position))
-    : HistoryCollapsedHeight;
-  return { historyOpen, height, isDragging, separatorProps };
+  // NOTE(hackerwins): The open height is decided when History opens, not on
+  // every render, so resizing the panel does not undo the user's drag. It
+  // waits for the first measurement: a panel that remounts with History open
+  // has a body height of 0 until then. Only the measured flag is a dependency,
+  // not the height, so a later resize does not reopen it at 45%.
+  useEffect(() => {
+    if (!historyOpen) {
+      applied.current = undefined;
+      return;
+    }
+    if (!measured) return;
+    const height = historyOpenHeight(bodyHeight, saved.current);
+    applied.current = height;
+    setPosition(height);
+  }, [historyOpen, measured, setPosition, saved]);
+
+  const reset = () => {
+    saved.current = undefined;
+    const height = historyOpenHeight(bodyHeight);
+    applied.current = height;
+    setPosition(height);
+  };
+
+  const height = historyPaneHeight(historyOpen, position, bodyHeight);
+  return {
+    historyOpen,
+    height,
+    isDragging,
+    separatorProps: {
+      ...separatorProps,
+      'aria-valuenow': height,
+      onKeyDown: (event: Parameters<typeof separatorProps.onKeyDown>[0]) => {
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          reset();
+          return;
+        }
+        separatorProps.onKeyDown(event);
+      },
+      onDoubleClick: reset,
+    },
+  };
 }
 
 const Panel = () => {

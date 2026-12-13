@@ -14,8 +14,8 @@
  * limitations under the License.
  */
 
-import { createContext, useContext, useMemo, useState } from 'react';
-import type { ReactNode } from 'react';
+import { createContext, useContext, useMemo, useRef, useState } from 'react';
+import type { MutableRefObject, ReactNode } from 'react';
 
 /**
  * `Panes` is which collapsible panes are open. The shell sizes the History
@@ -27,22 +27,35 @@ export type Panes = {
   setHistoryOpen: (open: boolean) => void;
   notificationsOpen: boolean;
   setNotificationsOpen: (open: boolean) => void;
+  /** The History height the user last chose, or `undefined` for 45%. */
+  historyHeight: MutableRefObject<number | undefined>;
+  /** Keys of the errors that already opened Notifications once. */
+  seenErrors: MutableRefObject<Set<string>>;
 };
 
 const PanesContext = createContext<Panes | undefined>(undefined);
 
 /**
  * `PanesProvider` holds the open state of the History and Notifications panes.
+ *
+ * NOTE(hackerwins): The panes remount when the page reloads (the panel shows
+ * the empty state in between), but this provider does not. The History
+ * height and the errors already seen live here so a reload keeps them. They
+ * are refs: a drag writes the height on every move, and no render needs it.
  */
 export function PanesProvider({ children }: { children: ReactNode }) {
   const [historyOpen, setHistoryOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const historyHeight = useRef<number | undefined>(undefined);
+  const seenErrors = useRef(new Set<string>());
   const value = useMemo(
     () => ({
       historyOpen,
       setHistoryOpen,
       notificationsOpen,
       setNotificationsOpen,
+      historyHeight,
+      seenErrors,
     }),
     [historyOpen, notificationsOpen],
   );

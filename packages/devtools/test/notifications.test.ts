@@ -17,9 +17,11 @@
 import { describe, it, expect } from 'vitest';
 import type { Devtools } from '@yorkie-js/sdk';
 import {
+  countProblems,
   describeNotification,
   formatBytes,
-  groupNotifications,
+  listNotifications,
+  notificationKey,
   summarizeHealth,
   takeNewErrors,
 } from '../src/devtools/notifications';
@@ -222,10 +224,13 @@ describe('describeNotification', () => {
       summarizeHealth(all as Array<Devtools.DocNotification>),
     ).not.toThrow();
     expect(() =>
-      groupNotifications(all as Array<Devtools.DocNotification>, 'all'),
+      countProblems(all as Array<Devtools.DocNotification>),
     ).not.toThrow();
     expect(() =>
-      takeNewErrors(all as Array<Devtools.DocNotification>, new Set()),
+      listNotifications(all as Array<Devtools.DocNotification>, 'all'),
+    ).not.toThrow();
+    expect(() =>
+      takeNewErrors('doc', all as Array<Devtools.DocNotification>, new Set()),
     ).not.toThrow();
   });
 });
@@ -249,12 +254,13 @@ describe('summarizeHealth', () => {
     });
   });
 
-  it('keeps the latest connection and sync state and counts problems', () => {
+  it('keeps the latest state and counts only the problems that stand', () => {
     const health = summarizeHealth([
       n('connection-changed', 'disconnected'),
       n('write-rejected', { code: 'ErrChangeTooLarge' }),
       n('local-changes-dropped', { reason: 'epoch-reanchor', changes: [] }),
       n('sync-status-changed', 'sync-failed'),
+      n('auth-error', { method: 'PushPull' }),
       n('connection-changed', 'connected'),
       n('sync-status-changed', 'synced'),
     ]);
@@ -262,20 +268,63 @@ describe('summarizeHealth', () => {
       connection: 'connected',
       sync: 'synced',
       errors: 2,
-      warnings: 2,
+      warnings: 1,
     });
   });
 
-  it('forgets a synced state after a failed sync', () => {
-    const health = summarizeHealth([
-      n('sync-status-changed', 'synced'),
-      n('sync-status-changed', 'sync-failed'),
+  it('stops counting a disconnect once the stream reconnects', () => {
+    const blips = [
+      n('connection-changed', 'connected', 1),
+      n('connection-changed', 'disconnected', 2),
+      n('connection-changed', 'connected', 3),
+      n('connection-changed', 'disconnected', 4),
+      n('connection-changed', 'connected', 5),
+    ];
+    expect(summarizeHealth(blips)).toMatchObject({
+      connection: 'connected',
+      warnings: 0,
+    });
+    const down = [...blips, n('connection-changed', 'disconnected', 6)];
+    expect(summarizeHealth(down)).toMatchObject({
+      connection: 'disconnected',
+      warnings: 1,
+    });
+  });
+
+  it('reports a failed sync until the next synced', () => {
+    const failed = summarizeHealth([
+      n('sync-status-changed', 'synced', 1),
+      n('sync-status-changed', 'sync-failed', 2),
     ]);
-    expect(health.sync).toBe('unknown');
+    expect(failed).toMatchObject({ sync: 'failed', warnings: 1 });
+    const twice = summarizeHealth([
+      n('sync-status-changed', 'sync-failed', 1),
+      n('sync-status-changed', 'sync-failed', 2),
+    ]);
+    expect(twice).toMatchObject({ sync: 'failed', warnings: 2 });
+    const recovered = summarizeHealth([
+      n('sync-status-changed', 'sync-failed', 1),
+      n('sync-status-changed', 'synced', 2),
+    ]);
+    expect(recovered).toMatchObject({ sync: 'synced', warnings: 0 });
   });
 });
 
-describe('groupNotifications', () => {
+describe('countProblems', () => {
+  it('keeps resolved problems as history', () => {
+    expect(
+      countProblems([
+        n('connection-changed', 'disconnected', 1),
+        n('connection-changed', 'connected', 2),
+        n('sync-status-changed', 'sync-failed', 3),
+        n('sync-status-changed', 'synced', 4),
+        n('write-rejected', { code: 'ErrChangeTooLarge' }, 5),
+      ]),
+    ).toEqual({ errors: 1, warnings: 2 });
+  });
+});
+
+describe('listNotifications', () => {
   const list = [
     n('connection-changed', 'connected', 1),
     n('write-rejected', { code: 'ErrChangeTooLarge' }, 2),
@@ -283,16 +332,16 @@ describe('groupNotifications', () => {
     n('auth-error', { method: 'PushPull' }, 4),
   ];
 
-  it('lists problems newest first, and every row newest first', () => {
-    const { attention, all } = groupNotifications(list, 'all');
-    expect(attention.map((r) => r.index)).toEqual([3, 1]);
-    expect(all.map((r) => r.index)).toEqual([3, 2, 1, 0]);
+  it('lists every row once, newest first, under All', () => {
+    const rows = listNotifications(list, 'all');
+    expect(rows.map((r) => r.index)).toEqual([3, 2, 1, 0]);
+    expect(rows).toHaveLength(list.length);
   });
 
-  it('lists only problems with the problems filter', () => {
-    const { attention, all } = groupNotifications(list, 'problems');
-    expect(attention).toHaveLength(2);
-    expect(all).toHaveLength(0);
+  it('lists only errors and warnings under Problems', () => {
+    const rows = listNotifications(list, 'problems');
+    expect(rows.map((r) => r.index)).toEqual([3, 1]);
+    expect(rows.map((r) => r.info.severity)).toEqual(['warn', 'error']);
   });
 });
 
@@ -303,15 +352,41 @@ describe('takeNewErrors', () => {
       n('connection-changed', 'connected', 1),
       n('write-rejected', { code: 'ErrChangeTooLarge' }, 2),
     ];
-    expect(takeNewErrors(first, seen)).toHaveLength(1);
+    expect(takeNewErrors('doc', first, seen)).toHaveLength(1);
     // NOTE(hackerwins): A full sync resends the same records as new objects.
     const resent = first.map((x) => ({ ...x, event: { ...x.event } }));
-    expect(takeNewErrors(resent, seen)).toHaveLength(0);
+    expect(takeNewErrors('doc', resent, seen)).toHaveLength(0);
     const next = [
       ...resent,
       n('local-changes-dropped', { changes: [] }, 3),
       n('auth-error', { method: 'Watch' }, 4),
     ];
-    expect(takeNewErrors(next, seen)).toHaveLength(1);
+    expect(takeNewErrors('doc', next, seen)).toHaveLength(1);
+  });
+
+  it('keeps the errors of each document apart', () => {
+    const seen = new Set<string>();
+    const errors = [n('write-rejected', { code: 'ErrChangeTooLarge' }, 2)];
+    expect(takeNewErrors('doc-a', errors, seen)).toHaveLength(1);
+    expect(takeNewErrors('doc-b', errors, seen)).toHaveLength(1);
+    expect(takeNewErrors('doc-a', errors, seen)).toHaveLength(0);
+  });
+
+  it('tells untimed errors of one type apart by their index', () => {
+    const untimed = (code: string) =>
+      ({
+        event: { type: 'write-rejected', value: { code } },
+      }) as unknown as Devtools.DocNotification;
+    const seen = new Set<string>();
+    expect(takeNewErrors('doc', [untimed('A')], seen)).toHaveLength(1);
+    expect(
+      takeNewErrors('doc', [untimed('A'), untimed('B')], seen),
+    ).toHaveLength(1);
+    expect(notificationKey('doc', untimed('A'), 0)).toBe(
+      'doc|#0|write-rejected',
+    );
+    expect(notificationKey('doc', n('write-rejected', {}, 7), 0)).toBe(
+      'doc|7|write-rejected',
+    );
   });
 });

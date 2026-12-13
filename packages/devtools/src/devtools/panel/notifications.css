@@ -97,25 +97,6 @@
   color: var(--text-secondary);
 }
 
-.notification-group {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-  height: var(--row-h);
-  margin: 0;
-  padding: 0 var(--space-2);
-  border-bottom: 1px solid var(--divider);
-  background: var(--surface-toolbar);
-  color: var(--text-secondary);
-  font-size: var(--fs-small);
-  font-weight: var(--fw-strong);
-}
-
-.notification-group-count {
-  font-weight: normal;
-  font-variant-numeric: tabular-nums;
-}
-
 .notification-row {
   display: grid;
   grid-template-columns: auto var(--icon) minmax(0, 1fr) minmax(0, auto);

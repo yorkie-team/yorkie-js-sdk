@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   HTMLAttributes,
   KeyboardEvent,
@@ -103,30 +103,73 @@ export function useSplitRatio(
 ) {
   const [ratio, setRatio] = useState(SplitDefault);
   const [isDragging, setIsDragging] = useState(false);
+  // NOTE(hackerwins): The drag reads the axis through a ref, so a panel that
+  // stacks mid-drag moves the split along the new axis, not the one the drag
+  // started with.
+  const axisRef = useRef(axis);
+  axisRef.current = axis;
+  const stopDrag = useRef<(() => void) | undefined>(undefined);
+
+  // NOTE(hackerwins): The separator unmounts mid-drag when Presence is
+  // hidden; without this its listeners would outlive it.
+  useEffect(() => () => stopDrag.current?.(), []);
 
   const onPointerDown = useCallback(
     (event: ReactPointerEvent<HTMLElement>) => {
       const container = containerRef.current;
       if (!container || event.button !== 0) return;
       event.preventDefault();
+      stopDrag.current?.();
+      const target = event.currentTarget;
+      const { pointerId } = event;
+      // NOTE(hackerwins): Capture keeps the moves coming when the pointer
+      // leaves the panel; a cancelled or lost pointer ends the drag instead of
+      // leaving it stuck.
+      try {
+        target.setPointerCapture?.(pointerId);
+      } catch {
+        // The pointer may already be gone; the listeners below still work.
+      }
       setIsDragging(true);
+
       const onMove = (e: PointerEvent) => {
+        if (e.pointerId !== pointerId) return;
+        if (e.buttons === 0) {
+          stop();
+          return;
+        }
         const rect = container.getBoundingClientRect();
         setRatio(
-          axis === 'x'
+          axisRef.current === 'x'
             ? splitFromPointer(e.clientX - rect.left, rect.width)
             : splitFromPointer(e.clientY - rect.top, rect.height),
         );
       };
-      const onUp = () => {
+      const onEnd = (e: PointerEvent) => {
+        if (e.pointerId === pointerId) stop();
+      };
+      const stop = () => {
+        stopDrag.current = undefined;
         setIsDragging(false);
         document.removeEventListener('pointermove', onMove);
-        document.removeEventListener('pointerup', onUp);
+        document.removeEventListener('pointerup', onEnd);
+        document.removeEventListener('pointercancel', onEnd);
+        target.removeEventListener('lostpointercapture', onEnd);
+        try {
+          if (target.hasPointerCapture?.(pointerId)) {
+            target.releasePointerCapture(pointerId);
+          }
+        } catch {
+          // Already released.
+        }
       };
+      stopDrag.current = stop;
       document.addEventListener('pointermove', onMove);
-      document.addEventListener('pointerup', onUp);
+      document.addEventListener('pointerup', onEnd);
+      document.addEventListener('pointercancel', onEnd);
+      target.addEventListener('lostpointercapture', onEnd);
     },
-    [axis, containerRef],
+    [containerRef],
   );
 
   const onKeyDown = useCallback(

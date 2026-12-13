@@ -136,6 +136,39 @@ export function historyOpenHeight(
 }
 
 /**
+ * `historyPaneHeight` is the height the History pane renders at: the
+ * resize position kept within its bounds while open, or the toolbar alone.
+ * The separator reports the same value, so it never exceeds its maximum.
+ */
+export function historyPaneHeight(
+  open: boolean,
+  position: number,
+  bodyHeight: number,
+): number {
+  if (!open) return HistoryCollapsedHeight;
+  return Math.min(
+    historyMaxHeight(bodyHeight),
+    Math.max(HistoryMinOpenHeight, position),
+  );
+}
+
+/**
+ * `savedHistoryHeight` decides the height to reopen History at after the
+ * resize position moved to `position`. `applied` is the height the shell set
+ * itself on opening, or `undefined` before it has; only a position the user
+ * moved to replaces the saved height, so a click on the separator without a
+ * drag, or a panel still being measured, keeps it.
+ */
+export function savedHistoryHeight(
+  saved: number | undefined,
+  position: number,
+  applied: number | undefined,
+): number | undefined {
+  if (applied === undefined || position === applied) return saved;
+  return position;
+}
+
+/**
  * `StatusTone` colors the connection dot.
  */
 export type StatusTone = 'ok' | 'warn' | 'error' | 'unknown';
@@ -157,10 +190,12 @@ export function connectionStatus(health: Health): {
   if (connection === 'disconnected') parts.push('Disconnected');
   if (sync === 'synced') parts.push('Synced');
   if (sync === 'syncing') parts.push('Syncing');
+  if (sync === 'failed') parts.push('Sync failed');
 
   let tone: StatusTone = 'ok';
   if (connection === 'disconnected') tone = 'error';
-  else if (sync === 'syncing' || connection === 'unknown') tone = 'warn';
+  else if (sync === 'syncing' || sync === 'failed' || connection === 'unknown')
+    tone = 'warn';
   return { text: parts.join(' · '), tone };
 }
 

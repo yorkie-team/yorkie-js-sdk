@@ -34,6 +34,12 @@ import { ErrorIcon, WarningIcon } from '../icons';
 export const NotificationsRegionId = 'devtools-notifications';
 
 /**
+ * `NotificationsDisclosureId` is the id of the button that opens and closes
+ * the Notifications pane, which takes focus when the status bar opens it.
+ */
+export const NotificationsDisclosureId = 'devtools-notifications-disclosure';
+
+/**
  * `countPeers` counts the other clients on the replayed document.
  */
 function countPeers(doc: any): number {
@@ -65,11 +71,16 @@ export function StatusBar() {
   const openNotifications = () => {
     setNotificationsOpen(true);
     // NOTE(hackerwins): The pane renders its list only once it is open, so
-    // scrolling waits a frame for that render.
+    // scrolling waits a frame for that render. Focus moves to the pane's
+    // disclosure, which a screen reader announces as expanded, and from
+    // where Tab reaches the filter and the events.
     requestAnimationFrame(() => {
       const region = document.getElementById(NotificationsRegionId);
       const pane = region?.firstElementChild ?? region;
       pane?.scrollIntoView({ block: 'nearest' });
+      document
+        .getElementById(NotificationsDisclosureId)
+        ?.focus({ preventScroll: true });
     });
   };
 
@@ -102,6 +113,7 @@ export function StatusBar() {
           type="button"
           className={`status-problems status-problems--${problems.severity}`}
           title="Show the events in Notifications"
+          aria-controls={NotificationsRegionId}
           onClick={openNotifications}
         >
           {problems.severity === 'error' ? (

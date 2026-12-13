@@ -15,9 +15,13 @@
  */
 
 import classNames from 'classnames';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { usePanes } from '../contexts/Panes';
-import { useDocNotifications } from '../contexts/YorkieSource';
+import {
+  useCurrentDocKey,
+  useDocNotifications,
+} from '../contexts/YorkieSource';
+import { NotificationsDisclosureId } from '../components/StatusBar';
 import {
   ChevronDownIcon,
   ChevronRightIcon,
@@ -26,8 +30,8 @@ import {
   WarningIcon,
 } from '../icons';
 import {
-  groupNotifications,
-  summarizeHealth,
+  countProblems,
+  listNotifications,
   takeNewErrors,
 } from '../notifications';
 import type {
@@ -109,18 +113,19 @@ function Row({ row }: { row: NotificationRow }) {
 
 /**
  * Renders the events that cannot be replayed: connection and sync changes,
- * and the errors that mean a write did not land. Problems come first.
+ * and the errors that mean a write did not land, newest first.
  *
  * @returns A React element listing the notifications of the current document.
  */
 export function Notifications() {
   const notifications = useDocNotifications();
-  const { notificationsOpen, setNotificationsOpen } = usePanes();
+  const docKey = useCurrentDocKey() ?? '';
+  const { notificationsOpen, setNotificationsOpen, seenErrors } = usePanes();
   const [filter, setFilter] = useState<NotificationFilter>('all');
 
-  const health = useMemo(() => summarizeHealth(notifications), [notifications]);
-  const { attention, all } = useMemo(
-    () => groupNotifications(notifications, filter),
+  const counts = useMemo(() => countProblems(notifications), [notifications]);
+  const rows = useMemo(
+    () => listNotifications(notifications, filter),
     [notifications, filter],
   );
 
@@ -129,19 +134,20 @@ export function Notifications() {
   // an error arrives. That includes the errors in the first full sync after
   // the panel opens or switches documents: an error recorded before the panel
   // was looking has still not been seen. Each error opens the pane once, so
-  // collapsing it again sticks until another error arrives.
-  const seenErrors = useRef(new Set<string>());
+  // collapsing it again sticks until another error arrives. The seen keys
+  // are per document and live in Panes, so a page reload does not reopen it.
   useEffect(() => {
-    if (takeNewErrors(notifications, seenErrors.current).length > 0) {
+    if (takeNewErrors(docKey, notifications, seenErrors.current).length > 0) {
       setNotificationsOpen(true);
     }
-  }, [notifications, setNotificationsOpen]);
+  }, [docKey, notifications, seenErrors, setNotificationsOpen]);
 
   return (
     <div className="devtools-notifications" data-pane="notifications">
       <div className="toolbar">
         <button
           type="button"
+          id={NotificationsDisclosureId}
           className="notifications-disclosure"
           aria-expanded={notificationsOpen}
           aria-controls={ListID}
@@ -160,14 +166,14 @@ export function Notifications() {
               {notifications.length === 1 ? ' event' : ' events'}
             </span>
           </span>
-          {health.errors > 0 && (
+          {counts.errors > 0 && (
             <span className="badge badge--error">
-              {plural(health.errors, 'error')}
+              {plural(counts.errors, 'error')}
             </span>
           )}
-          {health.warnings > 0 && (
+          {counts.warnings > 0 && (
             <span className="badge badge--warn">
-              {plural(health.warnings, 'warning')}
+              {plural(counts.warnings, 'warning')}
             </span>
           )}
         </button>
@@ -201,44 +207,18 @@ export function Notifications() {
             </p>
           ) : (
             <>
-              {attention.length > 0 && (
-                <section aria-labelledby="notifications-attention">
-                  <h3
-                    className="notification-group"
-                    id="notifications-attention"
-                  >
-                    Needs attention
-                    <span className="notification-group-count">
-                      {attention.length}
-                    </span>
-                  </h3>
-                  <ul>
-                    {attention.map((row) => (
-                      <Row row={row} key={row.index} />
-                    ))}
-                  </ul>
-                </section>
-              )}
-              {filter === 'problems' && attention.length === 0 && (
+              {rows.length === 0 && (
                 <p className="notification-empty">
                   No errors or warnings. Choose All to see connection and sync
                   events.
                 </p>
               )}
-              {all.length > 0 && (
-                <section aria-labelledby="notifications-all">
-                  <h3 className="notification-group" id="notifications-all">
-                    All events
-                    <span className="notification-group-count">
-                      {all.length}
-                    </span>
-                  </h3>
-                  <ul>
-                    {all.map((row) => (
-                      <Row row={row} key={row.index} />
-                    ))}
-                  </ul>
-                </section>
+              {rows.length > 0 && (
+                <ul aria-label={filter === 'all' ? 'Events' : 'Problems'}>
+                  {rows.map((row) => (
+                    <Row row={row} key={row.index} />
+                  ))}
+                </ul>
               )}
             </>
           )}

@@ -37,11 +37,13 @@ export type NotificationInfo = {
 
 /**
  * `Health` is the state the status bar shows, derived from the latest
- * notifications of each kind.
+ * notifications of each kind. `errors` and `warnings` count the problems that
+ * still stand: a disconnect or a failed sync stops counting once a later
+ * event resolves it.
  */
 export type Health = {
   connection: 'connected' | 'disconnected' | 'unknown';
-  sync: 'synced' | 'syncing' | 'unknown';
+  sync: 'synced' | 'syncing' | 'failed' | 'unknown';
   errors: number;
   warnings: number;
 };
@@ -329,8 +331,11 @@ export function describeNotification(
  * `summarizeHealth` derives the status bar state from the notifications,
  * oldest first as the SDK sends them.
  *
- * NOTE(hackerwins): `sync-failed` sets `sync` back to `unknown`, since the
- * contract has no failed state; the failure is counted in `warnings`.
+ * NOTE(hackerwins): A disconnect and a failed sync are states, not lasting
+ * faults: the next `connected` or `synced` resolves them, so they count only
+ * until then. Every other error and warning stays counted, since nothing in
+ * the stream says it was fixed. The Notifications pane keeps them all as
+ * history; see `countProblems`.
  */
 export function summarizeHealth(
   notifications: ReadonlyArray<Devtools.DocNotification>,
@@ -342,19 +347,52 @@ export function summarizeHealth(
     warnings: 0,
   };
   if (!Array.isArray(notifications)) return health;
+  let openDisconnects = 0;
+  let openSyncFailures = 0;
   for (const notification of notifications) {
     const { type, value } = readEvent(notification);
     if (type === ConnectionChanged) {
       health.connection =
         value === 'connected' || value === 'disconnected' ? value : 'unknown';
-    } else if (type === SyncStatusChanged) {
-      health.sync = value === 'synced' ? 'synced' : 'unknown';
+      if (value === 'disconnected') openDisconnects++;
+      if (value === 'connected') openDisconnects = 0;
+      continue;
+    }
+    if (type === SyncStatusChanged) {
+      if (value === 'synced') {
+        health.sync = 'synced';
+        openSyncFailures = 0;
+      } else if (value === 'sync-failed') {
+        health.sync = 'failed';
+        openSyncFailures++;
+      } else {
+        health.sync = 'unknown';
+      }
+      continue;
     }
     const { severity } = describeNotification(notification);
     if (severity === 'error') health.errors++;
     if (severity === 'warn') health.warnings++;
   }
+  health.warnings += openDisconnects + openSyncFailures;
   return health;
+}
+
+/**
+ * `countProblems` counts every error and warning in the notifications,
+ * resolved or not, for the Notifications pane's badges.
+ */
+export function countProblems(
+  notifications: ReadonlyArray<Devtools.DocNotification>,
+): { errors: number; warnings: number } {
+  const counts = { errors: 0, warnings: 0 };
+  if (!Array.isArray(notifications)) return counts;
+  for (const notification of notifications) {
+    const { severity } = describeNotification(notification);
+    if (severity === 'error') counts.errors++;
+    if (severity === 'warn') counts.warnings++;
+  }
+  return counts;
 }
 
 /**
@@ -370,67 +408,73 @@ export type NotificationRow = {
 export type NotificationFilter = 'all' | 'problems';
 
 /**
- * `isProblem` tells whether a severity belongs in "Needs attention".
+ * `isProblem` tells whether a severity is an error or a warning, the rows the
+ * "Problems" filter keeps.
  */
 export const isProblem = (severity: Severity): boolean =>
   severity === 'error' || severity === 'warn';
 
 /**
- * `groupNotifications` returns the rows of the pane, newest first:
- * `attention` holds the errors and warnings, `all` every row, or none when
- * the filter shows problems only.
+ * `listNotifications` returns the rows of the pane in one list, newest
+ * first: every row under "All", the errors and warnings under "Problems".
+ *
+ * NOTE(hackerwins): Problems are not repeated in a group of their own above
+ * the list. Read twice, every error doubles for a screen reader and the rows
+ * stop matching the event count; the row styling and the "Problems" filter
+ * already set them apart, and one list keeps the order they happened in.
  */
-export function groupNotifications(
+export function listNotifications(
   notifications: ReadonlyArray<Devtools.DocNotification>,
   filter: NotificationFilter,
-): { attention: Array<NotificationRow>; all: Array<NotificationRow> } {
-  const all: Array<NotificationRow> = [];
-  if (Array.isArray(notifications)) {
-    for (let i = notifications.length - 1; i >= 0; i--) {
-      const notification = notifications[i];
-      all.push({
-        notification,
-        index: i,
-        info: describeNotification(notification),
-      });
-    }
+): Array<NotificationRow> {
+  const rows: Array<NotificationRow> = [];
+  if (!Array.isArray(notifications)) return rows;
+  for (let i = notifications.length - 1; i >= 0; i--) {
+    const notification = notifications[i];
+    const info = describeNotification(notification);
+    if (filter === 'problems' && !isProblem(info.severity)) continue;
+    rows.push({ notification, index: i, info });
   }
-  const attention = all.filter((row) => isProblem(row.info.severity));
-  return { attention, all: filter === 'problems' ? [] : all };
+  return rows;
 }
 
 /**
- * `notificationKey` identifies a notification across list replacements: a
- * full sync resends the same records as new objects, and the cap drops the
- * oldest, so neither identity nor index is stable.
+ * `notificationKey` identifies a notification of a document across list
+ * replacements: a full sync resends the same records as new objects, and the
+ * cap drops the oldest, so neither identity nor index is stable. A record
+ * without a timestamp falls back to its index, which is the best left.
  */
 export function notificationKey(
+  docKey: string,
   notification: Devtools.DocNotification,
+  index: number,
 ): string {
   const { type } = readEvent(notification);
   const timestamp = isObject(notification)
     ? finiteNumber(notification.timestamp)
     : undefined;
-  return `${timestamp ?? ''}|${type ?? ''}`;
+  const when = timestamp === undefined ? `#${index}` : String(timestamp);
+  return `${docKey}|${when}|${type ?? ''}`;
 }
 
 /**
- * `takeNewErrors` returns the keys of error-severity notifications not in
- * `seen`, and adds them to it. Two errors of one type stamped in the same
- * millisecond share a key; one of them is enough to open the pane.
+ * `takeNewErrors` returns the keys of error-severity notifications of the
+ * document not in `seen`, and adds them to it. Two errors of one type stamped
+ * in the same millisecond share a key; one of them is enough to open the pane.
  */
 export function takeNewErrors(
+  docKey: string,
   notifications: ReadonlyArray<Devtools.DocNotification>,
   seen: Set<string>,
 ): Array<string> {
   const fresh: Array<string> = [];
   if (!Array.isArray(notifications)) return fresh;
-  for (const notification of notifications) {
-    if (describeNotification(notification).severity !== 'error') continue;
-    const key = notificationKey(notification);
-    if (seen.has(key)) continue;
+  notifications.forEach((notification, index) => {
+    if (describeNotification(notification).severity !== 'error') return;
+    const key = notificationKey(docKey, notification, index);
+    if (seen.has(key)) return;
     seen.add(key);
     fresh.push(key);
-  }
+  });
   return fresh;
 }

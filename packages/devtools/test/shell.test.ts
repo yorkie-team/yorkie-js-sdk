@@ -22,8 +22,12 @@ import {
   StackBreakpoint,
   clampSplit,
   connectionStatus,
+  HistoryCollapsedHeight,
+  HistoryMinOpenHeight,
   historyMaxHeight,
   historyOpenHeight,
+  historyPaneHeight,
+  savedHistoryHeight,
   pastBannerText,
   plural,
   problemsStatus,
@@ -80,6 +84,34 @@ describe('History height', () => {
     expect(historyOpenHeight(800, 500)).toBe(500);
     expect(historyOpenHeight(800, 2000)).toBe(historyMaxHeight(800));
   });
+
+  it('saves only a position the user moved to', () => {
+    // Opened at 360: a click on the separator leaves the position there.
+    expect(savedHistoryHeight(undefined, 360, 360)).toBeUndefined();
+    expect(savedHistoryHeight(500, 500, 500)).toBe(500);
+    // A drag or an arrow key moves it.
+    expect(savedHistoryHeight(undefined, 420, 360)).toBe(420);
+    expect(savedHistoryHeight(500, 300, 500)).toBe(300);
+    // Before History opens at a measured height, nothing is saved; this is
+    // the 96px a remounted panel starts at with a body height of 0.
+    expect(savedHistoryHeight(500, 96, undefined)).toBe(500);
+  });
+
+  it('reopens after a remount at 45% once the body is measured', () => {
+    // The panel remounts with History open and body height 0, then measures.
+    expect(historyOpenHeight(0)).toBe(HistoryMinOpenHeight);
+    expect(historyOpenHeight(800, undefined)).toBe(360);
+    expect(historyOpenHeight(800, 500)).toBe(500);
+  });
+
+  it('renders and reports the clamped height', () => {
+    expect(historyPaneHeight(false, 500, 800)).toBe(HistoryCollapsedHeight);
+    expect(historyPaneHeight(true, 500, 800)).toBe(500);
+    // The panel shrank below a dragged height: the pane and its separator
+    // both use the maximum, never the stale position.
+    expect(historyPaneHeight(true, 500, 400)).toBe(historyMaxHeight(400));
+    expect(historyPaneHeight(true, 10, 800)).toBe(HistoryMinOpenHeight);
+  });
 });
 
 describe('status bar text', () => {
@@ -99,6 +131,16 @@ describe('status bar text', () => {
         sync: 'unknown',
       }),
     ).toEqual({ text: 'Disconnected', tone: 'error' });
+    expect(
+      connectionStatus({ ...health, connection: 'connected', sync: 'failed' }),
+    ).toEqual({ text: 'Connected · Sync failed', tone: 'warn' });
+    expect(
+      connectionStatus({
+        ...health,
+        connection: 'disconnected',
+        sync: 'failed',
+      }),
+    ).toEqual({ text: 'Disconnected · Sync failed', tone: 'error' });
     expect(
       connectionStatus({ ...health, connection: 'unknown', sync: 'unknown' }),
     ).toEqual({ text: 'No connection events yet', tone: 'unknown' });
