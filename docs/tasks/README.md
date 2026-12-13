@@ -1,5 +1,5 @@
 ---
-updated: 2026-12-12
+updated: 2026-12-13
 ---
 
 # Tasks Index
@@ -27,5 +27,5 @@ Track task-specific plan/review and lessons files using the active/archive layou
 
 ## Archive
 
-- Archived task count: 83
+- Archived task count: 84
 - Archive index: [archive/README.md](./archive/README.md)

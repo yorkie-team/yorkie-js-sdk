@@ -1,5 +1,5 @@
 ---
-updated: 2026-12-12
+updated: 2026-12-13
 ---
 
 # Tasks Archive
@@ -8,13 +8,14 @@ Completed task records, grouped by year/month.
 
 - Back to tasks index: [../README.md](../README.md)
 
-Total archived tasks: 83
+Total archived tasks: 84
 
-## 2026/12 (6 tasks)
+## 2026/12 (7 tasks)
 
 | Task | Todo | Lessons |
 |---|---|---|
 | Widgets: `<yorkie-presence>` (2026-12-13) | [20261213-widgets-presence-todo.md](./2026/12/20261213-widgets-presence-todo.md) | [20261213-widgets-presence-lessons.md](./2026/12/20261213-widgets-presence-lessons.md) |
+| Keep the devtools panel fast and honest on long sessions (2026-12-13) | [20261213-devtools-replay-robustness-todo.md](./2026/12/20261213-devtools-replay-robustness-todo.md) | [20261213-devtools-replay-robustness-lessons.md](./2026/12/20261213-devtools-replay-robustness-lessons.md) |
 | Widgets: `<yorkie-counter>` (2026-12-12) | [20261212-widgets-counter-todo.md](./2026/12/20261212-widgets-counter-todo.md) | [20261212-widgets-counter-lessons.md](./2026/12/20261212-widgets-counter-lessons.md) |
 | Revision anchors: `serverSeq` and `epoch` on `RevisionSummary` (2026-12-12) | [20261212-revision-anchors-todo.md](./2026/12/20261212-revision-anchors-todo.md) | [20261212-revision-anchors-lessons.md](./2026/12/20261212-revision-anchors-lessons.md) |
 | Dependabot Security Bump (2026-12) (2026-12-12) | [20261212-dependabot-security-bump-todo.md](./2026/12/20261212-dependabot-security-bump-todo.md) | [20261212-dependabot-security-bump-lessons.md](./2026/12/20261212-dependabot-security-bump-lessons.md) |

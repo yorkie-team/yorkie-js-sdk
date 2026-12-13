@@ -1,4 +1,5 @@
 **Created**: 2026-12-13
+Tracked as #1592; follow-ups in #1593
 
 # Keep the devtools panel fast and honest on long sessions
 
@@ -57,7 +58,7 @@ page runs, and that it hides its own failures:
 
 ## Out of scope
 
-Found by the same review, left for follow-up issues:
+Found by the same review, filed as #1593:
 
 - DevTools theme fit: body font, dark theme, the 8px detail JSON.
 - Docking layout: fixed 300px document pane, 42px rows, 80px History.
