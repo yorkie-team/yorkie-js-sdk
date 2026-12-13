@@ -18,12 +18,12 @@
 // the SDK reports a rejected write and the local changes it dropped, followed
 // by a `synced` that would otherwise sit on top of them.
 import yorkie, { DocEventType } from '@yorkie-js/sdk';
-import { buildRoadmap, onRelay, peers } from '../roadmap';
+import { buildRoadmap, onRelay, peers, roadmapChanges } from '../roadmap';
 
 const doc = buildRoadmap();
 const peer = new yorkie.Document<any, any>('docs/product-roadmap-2026');
 (peer as any).setActor(peers[0].clientID);
-(peer as any).applyChanges(doc.createChangePack().getChanges(), 'remote');
+(peer as any).applyChanges(roadmapChanges, 'remote');
 peer.update((root: any) => {
   root.todos.push('Review the timeline');
 }, 'add a todo');

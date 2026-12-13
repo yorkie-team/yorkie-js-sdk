@@ -85,9 +85,23 @@ window.__history = {
     new Promise((resolve) => {
       const sentAt: Array<number> = [];
       const doneAt: Array<number> = [];
+      // Nothing to append: return at once and leave the document as it is.
+      if (count <= 0) {
+        resolve({ sentAt, doneAt, endAt: performance.now(), timeout: false });
+        return;
+      }
       const base = seq;
+      let settled = false;
+      let nextTick: ReturnType<typeof setTimeout> | undefined;
+      // NOTE(hackerwins): A timeout settles the run before every append is
+      // sent, so finishing also stops the scheduled appends; otherwise the
+      // document would keep changing under the next measurement.
       const finish = (timeout: boolean) => {
+        if (settled) return;
+        settled = true;
         mo.disconnect();
+        clearTimeout(nextTick);
+        clearTimeout(deadline);
         resolve({ sentAt, doneAt, endAt: performance.now(), timeout });
       };
       const mo = new MutationObserver(() => {
@@ -107,12 +121,13 @@ window.__history = {
       });
       let k = 0;
       const tick = () => {
+        if (settled) return;
         sentAt[k] = performance.now();
         one(`append ${k + 1}`);
         k++;
-        if (k < count) setTimeout(tick, intervalMs);
+        if (k < count) nextTick = setTimeout(tick, intervalMs);
       };
+      const deadline = setTimeout(() => finish(true), 60000);
       tick();
-      setTimeout(() => finish(true), 60000);
     }),
 };

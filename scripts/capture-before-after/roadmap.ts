@@ -114,6 +114,14 @@ export function buildRoadmap() {
   });
   // NOTE(hackerwins): The capture never reaches a server, so the ack a push
   // would get is played here; without it every change reads as pending.
-  (doc as any).acknowledgePushedChanges(doc.createChangePack());
+  const pack = doc.createChangePack();
+  roadmapChanges = pack.getChanges();
+  (doc as any).acknowledgePushedChanges(pack);
   return doc;
 }
+
+/**
+ * `roadmapChanges` holds the changes `buildRoadmap` made, as a push would
+ * have sent them, so a scenario can hand them to a peer after the ack.
+ */
+export let roadmapChanges: Array<any> = [];
