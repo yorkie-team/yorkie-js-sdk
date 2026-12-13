@@ -1,158 +1,417 @@
 /*
- * History pane: toolbar controls, the change slider (rc-slider) and the
- * selected change's JSON.
+ * History pane: toolbar, filter row, timeline strip and the selected
+ * change. The shell sizes the pane; everything below the toolbar shares the
+ * height it gives, and the change detail scrolls inside it.
  */
 
 .devtools-history {
+  display: flex;
+  flex-direction: column;
   width: 100%;
-  flex-shrink: 0;
+  min-height: 0;
   overflow: hidden;
 }
 
-.devtools-history-buttons {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-half);
+.history-toolbar {
+  gap: var(--space-1);
 }
 
-.devtools-history-buttons .history-index {
-  margin-right: var(--space-1);
-  color: var(--text-secondary);
-  font-family: var(--font-mono);
-  font-size: var(--fs-mono);
-  font-variant-numeric: tabular-nums;
-}
-
-.devtools-history-buttons button {
+.history-disclosure {
   display: inline-flex;
+  flex-shrink: 0;
   align-items: center;
-  justify-content: center;
-  width: var(--hit);
   height: var(--hit);
-  padding: 0;
+  padding: 0 var(--space-1) 0 var(--space-half);
   border: 0;
   border-radius: var(--radius);
   background: transparent;
   color: var(--text-secondary);
 }
 
-.devtools-history-buttons button:hover {
+.history-disclosure:hover {
   background: var(--surface-hover);
   color: var(--text);
 }
 
-.devtools-history-buttons button svg {
+.history-disclosure svg {
   width: var(--icon);
   height: var(--icon);
 }
 
-.history-replay-failure {
+.history-disclosure .toolbar-title {
+  padding: 0 0 0 var(--space-half);
+}
+
+.history-nav {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+}
+
+.icon-btn[aria-disabled='true'],
+.icon-btn[aria-disabled='true']:hover {
+  background: transparent;
+  color: var(--text-disabled);
+  cursor: default;
+}
+
+.history-count,
+.history-position-text {
   min-width: 0;
-  height: var(--row-h);
-  margin: 0 var(--space-2) 0 auto;
-  padding: 0 var(--space-2);
   overflow: hidden;
-  border: 1px solid var(--warn-border);
-  border-radius: var(--radius);
-  background: var(--warn-bg);
-  color: var(--warn-text);
-  font-size: var(--fs-small);
-  font-weight: 400;
-  line-height: 18px;
-  white-space: nowrap;
+  font-size: var(--fs-ui);
+  font-variant-numeric: tabular-nums;
   text-overflow: ellipsis;
+}
+
+.history-position {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.history-position-text {
+  color: var(--text);
+}
+
+.history-failure {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.history-failure .badge {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   cursor: help;
 }
 
-.devtools-event-wrap {
+.history-body {
+  display: flex;
   flex: 1;
+  flex-direction: column;
   min-height: 0;
-  padding: var(--space-1) var(--space-2) var(--space-1) var(--space-6);
-  overflow-y: auto;
 }
 
-/* rc-slider */
-.rc-slider {
-  position: relative;
-  width: 100%;
-  padding: 14px;
-  margin: 0 14px;
-  touch-action: none;
-  box-sizing: border-box;
+.history-body[hidden] {
+  display: none;
 }
-.rc-slider * {
-  box-sizing: border-box;
-}
-.rc-slider-rail {
-  position: absolute;
-  left: 0;
-  width: 100%;
-  height: 1px;
-  background-color: var(--border);
-}
-.rc-slider-track {
-  position: absolute;
-  height: 1px;
-  background-color: var(--text-secondary);
-}
-.rc-slider-handle {
-  position: absolute;
-  width: 24px;
-  height: 24px;
-  top: 2px;
-  left: 0;
-  border-radius: var(--radius);
-  background-color: color-mix(in srgb, var(--accent) 22%, transparent);
-  box-shadow: inset 0 0 0 1px var(--accent);
-  cursor: grab;
-  touch-action: pan-x;
-}
-.rc-slider-handle:hover {
-  background-color: color-mix(in srgb, var(--accent) 32%, transparent);
-}
-.rc-slider-handle:active {
-  background-color: color-mix(in srgb, var(--accent) 32%, transparent);
-  cursor: grabbing;
-}
-.rc-slider-handle:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 1px;
-}
-.rc-slider-mark {
-  position: absolute;
-  top: 5px;
-  left: 0;
-  width: 100%;
-  font-size: var(--fs-small);
-}
-.rc-slider-mark-text {
-  position: absolute;
-  display: inline-block;
-  text-align: center;
-  vertical-align: middle;
-  cursor: pointer;
-}
-.rc-slider-mark-text .mark-history {
+
+/* Filter row */
+.history-filter {
   display: flex;
-  justify-content: center;
+  flex-shrink: 0;
   align-items: center;
-  width: 18px;
-  height: 18px;
+  gap: var(--space-1);
+  height: var(--toolbar-h);
+  padding: 0 var(--space-2);
+  border-bottom: 1px solid var(--divider);
+  white-space: nowrap;
+}
+
+.history-chip {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  height: var(--hit);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text-secondary);
+  font-size: var(--fs-ui);
+}
+
+.history-chip:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.history-chip[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--surface-selected);
+  color: var(--text);
+}
+
+.history-chip[aria-disabled='true'] {
+  cursor: default;
+}
+
+.history-search {
+  flex: 1;
+  min-width: 80px;
+  max-width: 320px;
+  height: var(--hit);
+  padding: 0 var(--space-2);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  background-color: var(--surface);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-ui);
+}
+
+.history-search::placeholder {
+  color: var(--text-secondary);
+}
+
+.history-search:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -1px;
+}
+
+.history-match-count {
+  flex-shrink: 0;
+  font-size: var(--fs-ui);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Timeline strip */
+.history-strip {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  border-bottom: 1px solid var(--divider);
+}
+
+.history-track {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+}
+
+.history-track-content {
+  position: relative;
+  height: 100%;
+}
+
+.history-track-content::before {
+  position: absolute;
+  top: 50%;
+  right: var(--space-1);
+  left: var(--space-1);
+  height: 1px;
+  background: var(--divider);
+  content: '';
+}
+
+.history-mark {
+  position: absolute;
+  top: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius);
   cursor: pointer;
 }
-.rc-slider-mark-text-active .mark-history {
-  border-color: var(--text-secondary);
+
+.history-mark:hover {
+  background: var(--surface-hover);
 }
-.rc-slider-mark-text .mark-local {
+
+.history-mark.is-selected {
+  background: var(--surface-selected);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.history-mark.is-match::after {
+  position: absolute;
+  right: 6px;
+  bottom: 1px;
+  left: 6px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--accent);
+  content: '';
+}
+
+.history-mark.is-dimmed .history-mark-shape {
+  opacity: 0.3;
+}
+
+.history-mark--local {
   color: var(--mark-local);
 }
-.rc-slider-mark-text .mark-remote {
+
+.history-mark--remote {
   color: var(--mark-remote);
 }
 
-.history-slider-wrap[data-length='1'] .rc-slider-rail {
+/* Document changes are filled dots; presence-only changes are rings. */
+.history-mark-shape,
+.history-legend-dot,
+.history-legend-shape {
+  display: block;
+  flex-shrink: 0;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.history-mark--presence .history-mark-shape,
+.history-legend-shape.history-mark--presence {
+  border: 2px solid currentColor;
+  background: var(--surface);
+}
+
+.history-legend-shape {
+  color: var(--text-secondary);
+}
+
+.history-legend {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 0 var(--space-2);
+  color: var(--text-secondary);
+  font-size: var(--fs-small);
+  white-space: nowrap;
+}
+
+.history-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.history-legend-item.history-mark--local,
+.history-legend-item.history-mark--remote {
+  color: var(--text-secondary);
+}
+
+.history-legend-item.history-mark--local .history-legend-dot {
+  color: var(--mark-local);
+}
+
+.history-legend-item.history-mark--remote .history-legend-dot {
+  color: var(--mark-remote);
+}
+
+/* The legend gives way to the marks in a narrow pane. */
+@media (max-width: 560px) {
+  .history-legend {
+    display: none;
+  }
+}
+
+/* Selected change */
+.history-detail {
+  flex: 1;
+  min-height: 0;
+  padding: var(--space-1) var(--space-2);
+  overflow: auto;
+}
+
+.history-detail-content {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.history-event {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.history-event-line {
+  color: var(--text);
+  font-size: var(--fs-ui);
+  line-height: var(--row-h);
+}
+
+.history-event-error {
+  color: var(--error-text);
+  font-size: var(--fs-ui);
+}
+
+.history-event-value {
+  overflow: hidden;
+  color: var(--text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.history-ops {
+  width: 100%;
+  max-width: 800px;
+  border-collapse: collapse;
+  font-size: var(--fs-ui);
+  table-layout: fixed;
+}
+
+.history-ops th {
+  height: var(--row-h);
+  padding: 0 var(--space-2);
+  border-bottom: 1px solid var(--divider);
+  color: var(--text-secondary);
+  font-weight: 400;
+  text-align: left;
+}
+
+.history-ops th:nth-child(1) {
+  width: 88px;
+}
+
+.history-ops th:nth-child(2) {
+  width: 40%;
+}
+
+.history-ops td {
+  height: var(--row-h);
+  padding: 0 var(--space-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.history-ops tbody tr:nth-child(even) {
+  background: var(--surface-toolbar);
+}
+
+.history-touched {
+  font-size: var(--fs-ui);
+  overflow-wrap: anywhere;
+}
+
+.history-raw summary {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-half);
+  list-style: none;
+  height: var(--hit);
+  padding: 0 var(--space-1);
+  border-radius: var(--radius);
+  color: var(--text-secondary);
+  font-size: var(--fs-ui);
+  cursor: pointer;
+}
+
+.history-raw summary::-webkit-details-marker {
   display: none;
+}
+
+.history-raw summary svg {
+  width: var(--icon);
+  height: var(--icon);
+}
+
+.history-raw summary:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.history-raw[open] summary {
+  margin-bottom: var(--space-1);
 }

@@ -130,8 +130,8 @@ export function appendToLists(
  * `null` while nothing is listed. `isLast` means the user follows the tail, so
  * an appended batch moves the selection with it.
  */
-// NOTE(hackerwins): `null` is what rc-slider takes for "no value", and the
-// panel has always kept the empty selection that way.
+// NOTE(hackerwins): `null`, not `undefined`, marks the empty selection so a
+// setter that spreads the previous selection cannot drop the field.
 // eslint-disable-next-line @typescript-eslint/no-restricted-types
 export type TimelineSelection = { index: number | null; isLast: boolean };
 
