@@ -639,14 +639,67 @@ describe('Devtools bridge with multiple documents', () => {
     await flush();
     expect(notificationsOf('doc::sync::full', key)).toEqual([]);
 
-    // The recording stays bounded and still replays to the live root.
+    // The recording stays bounded and still replays to the live root. The
+    // third and fifth updates restart it; the fourth follows the baseline.
     const recording = window.docEventsForReplayByDocKey.get(key)!;
-    expect(recording.length).toBeLessThanOrEqual(2);
+    expect(recording).toHaveLength(1);
+    expect(recording[0][0].type).toBe(DocEventType.Snapshot);
     const replayed = new yorkie.Document(key);
     for (const batch of recording) {
       replayed.applyDocEventsForReplay(batch);
     }
     expect(replayed.toSortedJSON()).toBe(doc.toSortedJSON());
+  });
+
+  it('keeps the actor and online peers across a restart', async () => {
+    const key = 'devtools-limit-presence-a';
+    const self = 'aaaaaaaaaaaaaaaaaaaaaaaa';
+    const peer = 'bbbbbbbbbbbbbbbbbbbbbbbb';
+    setRecordingLimits({ batches: 2 });
+    const doc = new yorkie.Document<{ n?: number }, { name: string }>(key, {
+      enableDevtools: true,
+    });
+    postFromPanel({ msg: 'devtools::connect' });
+    await flush();
+    postFromPanel({ msg: 'devtools::subscribe', docKey: key });
+    await flush();
+
+    // Attach the way `Client.attach` does, then let one peer come online
+    // with a presence the way the watch stream's init does.
+    doc.setActor(self);
+    doc.applyStatus(DocStatus.Attached);
+    doc.update((_, p) => p.set({ name: 'self' }));
+    (doc as any).presences.set(peer, { name: 'peer' });
+    doc.applyWatchInit([self, peer]);
+    expect(doc.getOthersForTest()).toEqual([
+      { clientID: peer, presence: { name: 'peer' } },
+    ]);
+
+    // Edit past the limit, so the recording no longer holds the attach.
+    captured.length = 0;
+    for (let i = 0; i < 3; i++) {
+      doc.update((root) => {
+        root.n = i;
+      });
+    }
+    await flush();
+    const full = notificationsOf('doc::sync::full', key);
+    expect(full.length).toBeGreaterThan(0);
+    const { events } = full[full.length - 1];
+    expect(events).toEqual(window.docEventsForReplayByDocKey.get(key));
+    expect(events[0][0].type).toBe(DocEventType.Snapshot);
+
+    const replayed = new yorkie.Document(key);
+    for (const batch of events) {
+      replayed.applyDocEventsForReplay(batch);
+    }
+    expect(replayed.toSortedJSON()).toBe(doc.toSortedJSON());
+    expect(replayed.getSelfForTest()).toEqual(doc.getSelfForTest());
+    expect(replayed.getSelfForTest()).toEqual({
+      clientID: self,
+      presence: { name: 'self' },
+    });
+    expect(replayed.getOthersForTest()).toEqual(doc.getOthersForTest());
   });
 
   it('keeps only the most recent notifications', async () => {

@@ -41,6 +41,12 @@ type DevtoolsStatus = 'connected' | 'disconnected' | 'synced';
  * through, and the panel replays 1000 batches without a visible stall. Past
  * the cap the recording restarts from a snapshot of the document, so what is
  * lost is the oldest history, never the current state.
+ *
+ * Every replayable batch counts toward the cap, presence-only ones included.
+ * A cursor-heavy page therefore re-serializes the whole document every 1000
+ * batches even with no panel open. That cost is accepted: exempting presence
+ * batches would let the recording grow without bound on exactly the pages
+ * that post most often.
  */
 const DefaultMaxRecordedBatches = 1000;
 
@@ -425,13 +431,16 @@ export function setupDevtools<T, P extends Indexable>(
       if (registration.events.length >= maxRecordedBatches) {
         // NOTE(hackerwins): The panel replays from an empty Document, so the
         // oldest batches cannot just be dropped: the rest would replay onto a
-        // root that never had them. The recording restarts from a snapshot
-        // instead. The callback runs after this batch has been applied, so the
-        // snapshot already contains it and the batch itself is not recorded.
-        // The array is the one `claimKey` handed to
-        // `docEventsForReplayByDocKey`, so it is emptied in place.
+        // root that never had them. The recording restarts from a baseline
+        // batch instead: a snapshot of the root and presences, plus the actor
+        // and online clients an attached document would otherwise lose with
+        // the dropped `StatusChanged` and `Initialized` events. The callback
+        // runs after this batch has been applied, so the baseline already
+        // contains it and the batch itself is not recorded. The array is the
+        // one `claimKey` handed to `docEventsForReplayByDocKey`, so it is
+        // emptied in place.
         registration.events.length = 0;
-        registration.events.push([doc.toReplayBaseline()]);
+        registration.events.push(doc.toReplayBaselineBatch());
         if (isOwner()) {
           sendFullSync(doc.getKey());
         }
@@ -657,9 +666,9 @@ export function setupDevtools<T, P extends Indexable>(
  * history missing its beginning: the events recorded after the reset would be
  * replayed onto a root that never had the ones before it, which diverges or
  * throws on an operation whose target the replay never created. The caller
- * therefore hands over a `baseline` -- a snapshot event carrying the document
- * as it stands -- which becomes the recording's first entry so that what the
- * panel holds is a complete history again.
+ * therefore hands over a `baseline` -- the batch `toReplayBaselineBatch`
+ * builds from the document as it stands -- which becomes the recording's
+ * first entry so that what the panel holds is a complete history again.
  */
 export function resetDevtoolsRecording<T, P extends Indexable>(
   doc: Document<T, P>,
