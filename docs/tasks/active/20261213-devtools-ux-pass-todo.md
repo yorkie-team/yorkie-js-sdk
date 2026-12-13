@@ -36,12 +36,15 @@ performance, copy and information architecture, comparable tools) found:
 - [x] Docs: README, design doc, `enableDevtools` JSDoc on production use
 - [x] Before/after captures
 - [x] Review rounds (2), verify:fast
-- [ ] PR
+- [x] PR (#1597)
+
+## Also done
+
+- [x] Per-change sync state: optional `doc::checkpoint` from the SDK
+- [x] Export and import of a recording
+- [x] Detail follows the selected element, not its path
 
 ## Out of scope
 
-- Detail follows the selected path, not the element, so a remote removal
-  before it shifts what Detail shows (on `main` already).
-- The yorkie.dev devtools page describes the old layout and copy.
-- Per-change sync state (pending/acked) and export/import need a new SDK
-  message and a protocol version; they stay in #1593.
+- The yorkie.dev devtools page describes the old layout and copy; it lives
+  in the homepage repo and changes after the release.

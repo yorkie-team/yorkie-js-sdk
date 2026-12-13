@@ -45,7 +45,7 @@ Gate the option on a build-time development flag, such as `import.meta.env.DEV` 
 ## A tour of the panel
 
 - **Status bar**: connection, sync status (`Sync failed` when the last sync did not go through), the number of peers and changes, and a badge when Notifications holds a problem. Click the badge to open Notifications.
-- **History**: the recorded changes on a strip, with Document and Presence filter chips and a text filter by path, actor or message. Selecting a change shows a summary of its operations, with the raw event under a disclosure, and replays the document to that point.
+- **History**: the recorded changes on a strip, with Document and Presence filter chips and a text filter by path, actor or message. Selecting a change shows a summary of its operations, with the raw event under a disclosure, and replays the document to that point. A local change says whether the server has it: `Pushed (as of server seq N)` or `Pending`, and pending changes get a dashed ring on the strip. With an SDK older than this release the state reads as unknown.
 - **Viewing the past**: while a past change is selected, a banner says which one; `Back to live` returns to the latest change.
 - **Document**: the document tree with each element's CRDT type. Search the tree, copy a path or value, and open an element to see its details. Paths touched by the selected change are highlighted, and large containers start collapsed.
 - **Presence**: the clients on the document, with each client's name, color and short ID; your own client is marked `(you)`.
@@ -70,6 +70,15 @@ When the page has more than one document with Devtools enabled, pick one from th
 | Document tree               | `Enter`                 | Open the details of the focused row                                                              |
 | Document details            | `Esc`                   | Close the details                                                                                |
 | Anywhere                    | `Tab` / `Shift` + `Tab` | Move between controls                                                                            |
+
+## Recordings
+
+Save what the panel shows to a file, and open it later or attach it to a bug report.
+
+- **Export** in the top row downloads `yorkie-<document key>-<yyyymmdd-hhmmss>.json`: every recorded change, the Notifications events, the document's checkpoint, and the SDK and Devtools versions.
+- **Import…** opens such a file, up to 20 MB. A banner says which file is shown and when it was exported; History, Document, Presence and Notifications work on it as on a live page. `Return to live page` goes back to the inspected page.
+
+A recording contains the document contents and presence of every client in it, in plain text. Treat it like the data itself: remove secrets and personal data before you attach it to a public issue. Import only reads the file as JSON and checks every change and event before showing it, and refuses a file saved by a newer Devtools.
 
 ## Troubleshooting
 

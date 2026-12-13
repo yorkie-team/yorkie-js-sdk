@@ -123,6 +123,25 @@ describe('history markInfo', () => {
       'Change 3 of 4, remote document change by …0b0b',
     );
   });
+
+  it('adds the sync state of a local change to its title and value text', () => {
+    expect(markTitle(0, markInfo(entries[0]), 'pending')).toBe(
+      '#1 · Local · Document · add a todo · Pending',
+    );
+    expect(markTitle(0, markInfo(entries[0]), 'pushed')).toBe(
+      '#1 · Local · Document · add a todo · Pushed',
+    );
+    // Only a known local state is named on the strip.
+    expect(markTitle(1, markInfo(entries[1]), 'remote')).toBe(
+      '#2 · Remote · Presence · Presence changed',
+    );
+    expect(markTitle(0, markInfo(entries[0]), 'unknown')).toBe(
+      '#1 · Local · Document · add a todo',
+    );
+    expect(markValueText(0, 4, markInfo(entries[0]), 'pending')).toMatch(
+      /, pending$/,
+    );
+  });
 });
 
 describe('history filter', () => {

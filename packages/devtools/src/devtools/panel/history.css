@@ -415,3 +415,10 @@
 .history-raw[open] summary {
   margin-bottom: var(--space-1);
 }
+
+/* A local change the server has not acknowledged yet. */
+.history-mark.is-pending .history-mark-shape,
+.history-legend-shape--pending {
+  outline: 1px dashed currentColor;
+  outline-offset: 2px;
+}

@@ -16,7 +16,7 @@
 
 import { memo, useLayoutEffect, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
-import type { TimelineEntry } from '../../timeline';
+import type { SyncStates, TimelineEntry } from '../../timeline';
 import { markInfo, markTitle, markValueText } from './changes';
 import {
   MarkWidth,
@@ -37,9 +37,14 @@ type MarkProps = {
   match: boolean;
   /** Whether a filter is set and this change does not pass it. */
   dimmed: boolean;
+  /** Whether this is a local change the server has not acknowledged yet. */
+  pending: boolean;
   onSelect: (index: number) => void;
 };
 
+// NOTE(hackerwins): A pending change keeps its shape and color and gains a
+// dashed halo, so it stays distinct from a presence ring at a glance and in
+// forced colors. `currentColor` follows the origin color in either theme.
 /**
  * `Mark` is one change on the strip. It is a pointer target only: the strip
  * itself is the slider that keyboard and assistive tech use.
@@ -52,6 +57,7 @@ const Mark = memo(function Mark({
   selected,
   match,
   dimmed,
+  pending,
   onSelect,
 }: MarkProps) {
   const classes = [
@@ -62,6 +68,7 @@ const Mark = memo(function Mark({
   if (selected) classes.push('is-selected');
   if (match) classes.push('is-match');
   if (dimmed) classes.push('is-dimmed');
+  if (pending) classes.push('is-pending');
   return (
     <span
       className={classes.join(' ')}
@@ -88,18 +95,21 @@ const Mark = memo(function Mark({
  * @param props.events - The listed changes.
  * @param props.selectedIndex - The listed position shown.
  * @param props.matches - The listed indices that pass the filter, if one is set.
+ * @param props.syncStates - Whether the server has each change.
  * @param props.onSelect - Selects the change at an index.
  */
 export function TimelineStrip({
   events,
   selectedIndex,
   matches,
+  syncStates,
   onSelect,
 }: {
   events: ReadonlyArray<TimelineEntry>;
   // eslint-disable-next-line @typescript-eslint/no-restricted-types
   selectedIndex: number | null;
   matches: ReadonlySet<number> | undefined;
+  syncStates?: SyncStates;
   onSelect: (index: number) => void;
 }) {
   const trackRef = useRef<HTMLDivElement>(null);
@@ -151,16 +161,18 @@ export function TimelineStrip({
   const marks = [];
   for (let i = start; i < end; i++) {
     const info = markInfo(events[i]);
+    const state = syncStates?.byEvent.get(events[i].event);
     marks.push(
       <Mark
         key={i}
         index={i}
         origin={info.origin}
         kind={info.kind}
-        title={markTitle(i, info)}
+        title={markTitle(i, info, state)}
         selected={i === selectedIndex}
         match={!!matches?.has(i)}
         dimmed={!!matches && !matches.has(i)}
+        pending={state === 'pending'}
         onSelect={onSelect}
       />,
     );
@@ -184,7 +196,12 @@ export function TimelineStrip({
         aria-valuenow={selectedIndex === null ? 0 : selectedIndex + 1}
         aria-valuetext={
           selectedInfo
-            ? markValueText(selectedIndex, total, selectedInfo)
+            ? markValueText(
+                selectedIndex,
+                total,
+                selectedInfo,
+                syncStates?.byEvent.get(events[selectedIndex].event),
+              )
             : 'No changes'
         }
         onKeyDown={onKeyDown}
@@ -215,6 +232,12 @@ export function TimelineStrip({
           <span className="history-legend-shape history-mark--presence" />
           Presence
         </span>
+        {!!syncStates?.pending && (
+          <span className="history-legend-item">
+            <span className="history-legend-shape history-legend-shape--pending" />
+            Pending
+          </span>
+        )}
       </div>
     </div>
   );

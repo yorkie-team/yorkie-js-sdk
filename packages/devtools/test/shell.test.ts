@@ -34,6 +34,7 @@ import {
   splitAxisForWidth,
   splitFromPointer,
   stepSplit,
+  pendingStatus,
 } from '../src/devtools/shell';
 
 describe('splitAxisForWidth', () => {
@@ -167,5 +168,13 @@ describe('status bar text', () => {
     );
     expect(pastBannerText(213, 214, true)).toBeUndefined();
     expect(pastBannerText(undefined, 214, false)).toBeUndefined();
+  });
+});
+
+describe('pendingStatus', () => {
+  it('counts the pending changes and stays quiet without any', () => {
+    expect(pendingStatus(3)).toBe('3 pending');
+    expect(pendingStatus(1)).toBe('1 pending');
+    expect(pendingStatus(0)).toBeUndefined();
   });
 });

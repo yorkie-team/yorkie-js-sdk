@@ -19,12 +19,18 @@ import classNames from 'classnames';
 import {
   useCurrentDocKey,
   useDocNotifications,
+  useRecordingControl,
   useYorkieDoc,
 } from '../contexts/YorkieSource';
 import { useTimeline } from '../contexts/Timeline';
 import { usePanes } from '../contexts/Panes';
 import { summarizeHealth } from '../notifications';
-import { connectionStatus, plural, problemsStatus } from '../shell';
+import {
+  connectionStatus,
+  pendingStatus,
+  plural,
+  problemsStatus,
+} from '../shell';
 import { ErrorIcon, WarningIcon } from '../icons';
 
 /**
@@ -60,7 +66,15 @@ export function StatusBar() {
   const docKey = useCurrentDocKey();
   const notifications = useDocNotifications();
   const [doc] = useYorkieDoc();
-  const { total } = useTimeline();
+  const { total, syncStates } = useTimeline();
+  const { isImported } = useRecordingControl();
+  // NOTE(hackerwins): An imported recording is not connected to anything, so
+  // the bar says so instead of a connection state, and leaves out the pending
+  // count: it would read as changes still waiting on a live server. Each
+  // change still shows its own sync state when the file carries a checkpoint.
+  const pending = isImported
+    ? undefined
+    : pendingStatus(syncStates?.pending ?? 0);
   const { setNotificationsOpen } = usePanes();
 
   const health = useMemo(() => summarizeHealth(notifications), [notifications]);
@@ -90,23 +104,48 @@ export function StatusBar() {
         {docKey}
       </span>
       <span className="status-divider" aria-hidden="true" />
-      <span
-        role="status"
-        className={classNames(
-          'status-connection',
-          status.tone === 'unknown' && 'muted',
-        )}
-      >
+      {isImported ? (
+        <span role="status" className="status-connection">
+          Imported recording
+        </span>
+      ) : (
         <span
-          className={`status-dot status-dot--${status.tone}`}
-          aria-hidden="true"
-        />
-        {status.text}
+          role="status"
+          className={classNames(
+            'status-connection',
+            status.tone === 'unknown' && 'muted',
+          )}
+        >
+          <span
+            className={`status-dot status-dot--${status.tone}`}
+            aria-hidden="true"
+          />
+          {status.text}
+        </span>
+      )}
+      {/* NOTE(hackerwins): Each segment carries its divider, so a narrow bar
+          drops the segment whole: peers first, then the change count. */}
+      {!isImported && (
+        <span className="status-segment status-segment--peers">
+          <span className="status-divider" aria-hidden="true" />
+          <span className="status-item">{plural(peers, 'peer')}</span>
+        </span>
+      )}
+      <span className="status-segment status-segment--changes">
+        <span className="status-divider" aria-hidden="true" />
+        <span className="status-item">{plural(total, 'change')}</span>
       </span>
-      <span className="status-divider" aria-hidden="true" />
-      <span className="status-item">{plural(peers, 'peer')}</span>
-      <span className="status-divider" aria-hidden="true" />
-      <span className="status-item">{plural(total, 'change')}</span>
+      {pending && (
+        <span className="status-segment">
+          <span className="status-divider" aria-hidden="true" />
+          <span
+            className="status-item"
+            title="Local changes the server has not acknowledged yet"
+          >
+            {pending}
+          </span>
+        </span>
+      )}
       <span className="toolbar-spacer" />
       {problems && (
         <button

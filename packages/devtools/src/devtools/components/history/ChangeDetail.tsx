@@ -17,18 +17,29 @@
 import { useMemo, useState } from 'react';
 import { JSONView } from '../JsonView';
 import { ChevronDownIcon, ChevronRightIcon } from '../../icons';
+import { DocEventType } from '@yorkie-js/sdk';
 import {
   operationPath,
+  syncStateLabel,
   toEventDetail,
   type ChangeSummary,
+  type Checkpoint,
   type DocEventSummary,
+  type SyncState,
 } from '../../timeline';
 import { eventLine, valuePreview } from './changes';
 
 /**
  * `EventSummary` shows one event of the selected change.
  */
-function EventSummary({ event }: { event: DocEventSummary }) {
+function EventSummary({
+  event,
+  sync,
+}: {
+  event: DocEventSummary;
+  /** Whether the server has this change, for a local change. */
+  sync?: string;
+}) {
   const isChange = event.operations !== undefined;
   // NOTE(hackerwins): A presence event's value repeats the client ID that
   // the summary line already shows, so only the presence itself is previewed.
@@ -38,7 +49,9 @@ function EventSummary({ event }: { event: DocEventSummary }) {
     valuePreview({ type: '', path: '', value: shown }, max);
   return (
     <section className="history-event">
-      <p className="history-event-line">{eventLine(event).join(' · ')}</p>
+      <p className="history-event-line">
+        {(sync ? [...eventLine(event), sync] : eventLine(event)).join(' · ')}
+      </p>
       {event.error && <p className="history-event-error">{event.error}</p>}
       {isChange && event.operations.length > 0 && (
         <table className="history-ops">
@@ -80,8 +93,18 @@ function EventSummary({ event }: { event: DocEventSummary }) {
  * disclosure.
  *
  * @param props.info - The selected change, read once for every pane.
+ * @param props.syncState - Whether the server has the change.
+ * @param props.checkpoint - The checkpoint the sync state was read against.
  */
-export function ChangeDetail({ info }: { info: ChangeSummary | undefined }) {
+export function ChangeDetail({
+  info,
+  syncState,
+  checkpoint,
+}: {
+  info: ChangeSummary | undefined;
+  syncState?: SyncState;
+  checkpoint?: Checkpoint;
+}) {
   const [rawOpen, setRawOpen] = useState(false);
   const raw = useMemo(
     () => (rawOpen && info ? toEventDetail(info) : []),
@@ -93,7 +116,17 @@ export function ChangeDetail({ info }: { info: ChangeSummary | undefined }) {
   return (
     <div className="history-detail-content">
       {info.events.map((event, i) => (
-        <EventSummary key={i} event={event} />
+        <EventSummary
+          key={i}
+          event={event}
+          sync={
+            // NOTE(hackerwins): A remote change says where it came from in
+            // its own label, so only local changes add their sync state.
+            syncState && event.type === DocEventType.LocalChange
+              ? syncStateLabel(syncState, checkpoint)
+              : undefined
+          }
+        />
       ))}
       {info.touchedPaths.length > 0 && (
         <p className="history-touched">

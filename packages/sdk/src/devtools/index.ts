@@ -113,6 +113,15 @@ const recordingResetByDoc = new WeakMap<
 >();
 
 /**
+ * `checkpointNotifierByDoc` holds, per Document, what tells the panel that its
+ * checkpoint moved. A Document without devtools has no entry.
+ */
+const checkpointNotifierByDoc = new WeakMap<
+  object,
+  (rewound: boolean) => void
+>();
+
+/**
  * `Registration` is one `setupDevtools` call. Each keeps its own recording, so
  * handing a key from one Document to another hands over a complete history
  * instead of whatever the previous holder had collected.
@@ -122,6 +131,15 @@ type Registration = {
   events: Array<DocEventsForReplay>;
   notifications: Array<DocNotification>;
   attached: boolean;
+  /**
+   * `checkpoint` reads the Document's checkpoint as the panel receives it.
+   */
+  checkpoint: () => { clientSeq: number; serverSeq: string };
+  /**
+   * `since` is the index of the first recorded batch whose local changes
+   * count from the current `clientSeq` counter. See `doc::checkpoint`.
+   */
+  since: number;
 };
 
 /**
@@ -164,6 +182,28 @@ function sendFullSync(docKey: string): void {
     msg: 'doc::notification::full',
     docKey,
     notifications: docNotificationsByDocKey.get(docKey) || [],
+  });
+  // NOTE(hackerwins): The checkpoint goes after the lists: `since` indexes
+  // the recording the panel has just replaced, and the panel drops the
+  // checkpoint it held whenever the list is replaced.
+  sendCheckpoint(docKey);
+}
+
+/**
+ * `sendCheckpoint` sends the checkpoint of the Document that speaks for the
+ * key, if the panel is watching it.
+ */
+function sendCheckpoint(docKey: string): void {
+  const owner = ownerOf(docKey);
+  if (!owner || getDevtoolsStatus(docKey) !== 'synced') {
+    return;
+  }
+
+  sendToPanel({
+    msg: 'doc::checkpoint',
+    docKey,
+    ...owner.checkpoint(),
+    since: owner.since,
   });
 }
 
@@ -369,6 +409,16 @@ export function setupDevtools<T, P extends Indexable>(
     events: [],
     notifications: [],
     attached: false,
+    checkpoint: () => {
+      const checkpoint = doc.getCheckpoint();
+      // NOTE(hackerwins): `serverSeq` is a bigint, which `postMessage` would
+      // carry but the relay's JSON port would not, so it travels as a string.
+      return {
+        clientSeq: checkpoint.getClientSeq(),
+        serverSeq: checkpoint.getServerSeq().toString(),
+      };
+    },
+    since: 0,
   };
   const registrations = registrationsByDocKey.get(doc.getKey()) || [];
   registrations.push(registration);
@@ -417,6 +467,9 @@ export function setupDevtools<T, P extends Indexable>(
    */
   const restartRecording = (baseline?: DocEventsForReplay) => {
     registration.events.length = 0;
+    // NOTE(hackerwins): The baseline is a snapshot, not a change, so a new
+    // recording holds no local change of an earlier counter.
+    registration.since = 0;
     if (baseline?.length) {
       registration.events.push(baseline);
     }
@@ -611,10 +664,19 @@ export function setupDevtools<T, P extends Indexable>(
   // subscription and a recording that grows with every event behind on each
   // remount. `teardownDevtools` is how the holder of the Document says so.
   recordingResetByDoc.set(doc, restartRecording);
+  checkpointNotifierByDoc.set(doc, (rewound) => {
+    if (rewound) {
+      registration.since = registration.events.length;
+    }
+    if (isOwner()) {
+      sendCheckpoint(doc.getKey());
+    }
+  });
 
   teardownByDoc.set(doc, () => {
     teardownByDoc.delete(doc);
     recordingResetByDoc.delete(doc);
+    checkpointNotifierByDoc.delete(doc);
     unsub();
     window.removeEventListener('message', handleMessage);
 
@@ -680,6 +742,20 @@ export function resetDevtoolsRecording<T, P extends Indexable>(
   baseline?: DocEventsForReplay,
 ): void {
   recordingResetByDoc.get(doc)?.(baseline);
+}
+
+/**
+ * `notifyDevtoolsCheckpoint` tells a watching panel that the given Document's
+ * checkpoint has moved. `rewound` says the `clientSeq` counter went back (a
+ * re-anchor, or a restore from the persisted state), so the local changes
+ * recorded so far can no longer be compared with the new checkpoint. It is a
+ * no-op for a Document with no devtools registration.
+ */
+export function notifyDevtoolsCheckpoint<T, P extends Indexable>(
+  doc: Document<T, P>,
+  rewound = false,
+): void {
+  checkpointNotifierByDoc.get(doc)?.(rewound);
 }
 
 /**

@@ -95,6 +95,7 @@ import {
 import { Rule } from '@yorkie-js/schema';
 import { validateYorkieRuleset } from '@yorkie-js/sdk/src/document/schema/ruleset_validator';
 import {
+  notifyDevtoolsCheckpoint,
   resetDevtoolsRecording,
   setupDevtools,
 } from '@yorkie-js/sdk/src/devtools';
@@ -1681,6 +1682,7 @@ export class Document<
 
     // 02. Update the checkpoint.
     this.checkpoint = this.checkpoint.forward(pack.getCheckpoint());
+    notifyDevtoolsCheckpoint(this);
 
     // 02-1. Learn the document's current compaction epoch from the server so a
     // subsequent attach/sync (and any persisted envelope) presents it back.
@@ -2104,6 +2106,7 @@ export class Document<
     this.presences = restored.presences;
     this.checkpoint = restored.checkpoint;
     this.changeID = restored.changeID;
+    notifyDevtoolsCheckpoint(this, true);
     this.localChanges = restored.localChanges;
     this.epoch = restored.epoch;
     this.docID = restored.docID;
@@ -2351,6 +2354,7 @@ export class Document<
     if (changeIDBytes) {
       this.changeID = converter.bytesToChangeID(changeIDBytes);
     }
+    notifyDevtoolsCheckpoint(this, true);
     // Trailing blobs stay optional, the same rule the `toBytes` envelope
     // follows, so meta written before these fields existed still decodes.
     if (epochBytes) {
@@ -2467,6 +2471,9 @@ export class Document<
     this.mintingSuspended = false;
     this.changeID = InitialChangeID;
     this.checkpoint = InitialCheckpoint;
+    // The counter starts over, so a devtools panel must not compare the
+    // changes recorded before this with the checkpoint that follows.
+    notifyDevtoolsCheckpoint(this, true);
     this.localChanges = [];
     this.absorbedRemote = false;
     this.epoch = 0n;
@@ -3642,6 +3649,7 @@ export class Document<
     this.checkpoint = this.checkpoint.forward(
       Checkpoint.of(this.checkpoint.getServerSeq(), clientSeq),
     );
+    notifyDevtoolsCheckpoint(this);
 
     // Dropping the epoch would leave the client presenting a superseded one on
     // the next request, which the server answers with `ErrEpochMismatch` — a

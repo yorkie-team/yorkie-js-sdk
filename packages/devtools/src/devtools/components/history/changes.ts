@@ -20,6 +20,7 @@ import {
   touchedPaths,
   type DocEventSummary,
   type OperationSummary,
+  type SyncState,
   type TimelineEntry,
 } from '../../timeline';
 
@@ -125,18 +126,35 @@ export function eventTypeLabel(type: string): string {
 const capitalize = (s: string) => s[0].toUpperCase() + s.slice(1);
 
 /**
- * `markTitle` returns the tooltip of the change at `index`, like
- * `#12 · Local · Document · add a todo`.
+ * `shortSyncState` returns the word the strip adds for a local change whose
+ * sync state is known, like `Pending`, or `undefined` for any other change.
  */
-export function markTitle(index: number, info: MarkInfo): string {
+export function shortSyncState(state?: SyncState): string | undefined {
+  if (state === 'pushed') return 'Pushed';
+  if (state === 'pending') return 'Pending';
+  return undefined;
+}
+
+/**
+ * `markTitle` returns the tooltip of the change at `index`, like
+ * `#12 · Local · Document · add a todo · Pending`.
+ */
+export function markTitle(
+  index: number,
+  info: MarkInfo,
+  state?: SyncState,
+): string {
   const subject =
     info.message ?? info.paths[0] ?? eventTypeLabel(info.eventType);
-  return [
+  const parts = [
     `#${index + 1}`,
     capitalize(info.origin),
     capitalize(info.kind),
     subject,
-  ].join(' · ');
+  ];
+  const sync = shortSyncState(state);
+  if (sync) parts.push(sync);
+  return parts.join(' · ');
 }
 
 /**
@@ -147,9 +165,14 @@ export function markValueText(
   index: number,
   total: number,
   info: MarkInfo,
+  state?: SyncState,
 ): string {
   const by = info.actor ? ` by ${shortActor(info.actor)}` : '';
-  return `Change ${index + 1} of ${total}, ${info.origin} ${info.kind} change${by}`;
+  const sync = shortSyncState(state);
+  return (
+    `Change ${index + 1} of ${total}, ${info.origin} ${info.kind} change${by}` +
+    (sync ? `, ${sync.toLowerCase()}` : '')
+  );
 }
 
 /**

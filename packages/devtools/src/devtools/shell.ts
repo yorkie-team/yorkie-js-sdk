@@ -207,6 +207,14 @@ export function plural(count: number, noun: string): string {
 }
 
 /**
+ * `pendingStatus` words how many local changes the server has not
+ * acknowledged, like "3 pending", or returns `undefined` when none are.
+ */
+export function pendingStatus(count: number): string | undefined {
+  return count > 0 ? `${count} pending` : undefined;
+}
+
+/**
  * `problemsStatus` words the error and warning count, or returns `undefined`
  * when there is nothing to report. Errors outrank warnings for the color.
  */

@@ -443,3 +443,158 @@ export function toEventDetail(summary: ChangeSummary): Array<unknown> {
     return { type: e.type, value: e.value };
   });
 }
+
+/**
+ * `Checkpoint` is the document's checkpoint as the SDK reports it on
+ * `doc::checkpoint`: the last `clientSeq` of this client the server has
+ * acknowledged, the last `serverSeq` this client has received, and the index
+ * of the first recorded batch whose local changes count from the same
+ * `clientSeq` counter.
+ */
+export type Checkpoint = {
+  clientSeq: number;
+  serverSeq: string;
+  since?: number;
+};
+
+const isCount = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+
+/**
+ * `isCheckpoint` checks that a value posted as a checkpoint has the shape the
+ * sync state is derived from.
+ */
+export function isCheckpoint(value: unknown): value is Checkpoint {
+  if (!isObject(value)) return false;
+  const { clientSeq, serverSeq, since } = value;
+  return (
+    isCount(clientSeq) &&
+    typeof serverSeq === 'string' &&
+    /^\d+$/.test(serverSeq) &&
+    (since === undefined || isCount(since))
+  );
+}
+
+/**
+ * `toCheckpoint` returns the checkpoint fields of a posted value, without the
+ * rest of the message, or `undefined` when it is not a checkpoint.
+ */
+export function toCheckpoint(value: unknown): Checkpoint | undefined {
+  if (!isCheckpoint(value)) return undefined;
+  const checkpoint: Checkpoint = {
+    clientSeq: value.clientSeq,
+    serverSeq: value.serverSeq,
+  };
+  if (value.since !== undefined) checkpoint.since = value.since;
+  return checkpoint;
+}
+
+/**
+ * `SyncState` is whether the server has a recorded change: `pushed` and
+ * `pending` for this client's own changes, `remote` for a change that came
+ * from the server, `unknown` when the SDK reports no checkpoint, and
+ * `reanchored` for a local change recorded before the `clientSeq` counter
+ * started over.
+ */
+export type SyncState =
+  | 'pushed'
+  | 'pending'
+  | 'remote'
+  | 'unknown'
+  | 'reanchored';
+
+/**
+ * `localClientSeq` returns the highest `clientSeq` of the local changes in a
+ * batch, or `undefined` when the batch has no local change that carries one
+ * (presence only, status, snapshot).
+ */
+export function localClientSeq(
+  events: Devtools.DocEventsForReplay,
+): number | undefined {
+  let seq: number | undefined;
+  for (const event of events) {
+    if (event.type !== DocEventType.LocalChange) continue;
+    const value = event.value as unknown;
+    if (!isObject(value) || !isCount(value.clientSeq)) continue;
+    seq = seq === undefined ? value.clientSeq : Math.max(seq, value.clientSeq);
+  }
+  return seq;
+}
+
+/**
+ * `syncStateOf` returns the sync state of the batch recorded at `index`, or
+ * `undefined` for a batch that is neither a local change nor came from the
+ * server.
+ *
+ * NOTE(hackerwins): Every local change of one recording comes from one
+ * Document, so they share one `clientSeq` counter and the actor is not
+ * compared: an attach re-issues the pre-attach changes to the client's actor
+ * and restarts the recording. The counter only goes back on a re-anchor or a
+ * restore, and the SDK reports that as `since`. A change recorded before it
+ * shows `reanchored` rather than a `pushed` its `clientSeq` would wrongly
+ * claim.
+ */
+export function syncStateOf(
+  events: Devtools.DocEventsForReplay,
+  index: number,
+  checkpoint: Checkpoint | undefined,
+): SyncState | undefined {
+  if (events[0]?.source === 'remote') return 'remote';
+  const seq = localClientSeq(events);
+  if (seq === undefined) return undefined;
+  if (!checkpoint) return 'unknown';
+  if (index < (checkpoint.since ?? 0)) return 'reanchored';
+  return seq <= checkpoint.clientSeq ? 'pushed' : 'pending';
+}
+
+/**
+ * `SyncStates` is the sync state of every recorded batch that has one, and how
+ * many of them are pending.
+ */
+export type SyncStates = {
+  byEvent: ReadonlyMap<Devtools.DocEventsForReplay, SyncState>;
+  pending: number;
+};
+
+/**
+ * `deriveSyncStates` reads the sync state of every recorded batch. It takes
+ * the full recording, not the listed one, because `since` indexes the
+ * recording; the result is keyed by batch so a filtered list can look its
+ * entries up.
+ */
+export function deriveSyncStates(
+  entries: ReadonlyArray<TimelineEntry>,
+  checkpoint: Checkpoint | undefined,
+): SyncStates {
+  const byEvent = new Map<Devtools.DocEventsForReplay, SyncState>();
+  let pending = 0;
+  for (let i = 0; i < entries.length; i++) {
+    const state = syncStateOf(entries[i].event, i, checkpoint);
+    if (state === undefined) continue;
+    byEvent.set(entries[i].event, state);
+    if (state === 'pending') pending++;
+  }
+  return { byEvent, pending };
+}
+
+/**
+ * `syncStateLabel` returns how the change detail names a sync state, like
+ * `Pushed (as of server seq 12)`.
+ */
+export function syncStateLabel(
+  state: SyncState,
+  checkpoint: Checkpoint | undefined,
+): string {
+  switch (state) {
+    case 'pushed':
+      return `Pushed (as of server seq ${checkpoint?.serverSeq ?? '?'})`;
+    case 'pending':
+      return 'Pending';
+    case 'remote':
+      return 'From the server';
+    case 'unknown':
+      return 'Sync state unknown (SDK too old)';
+    case 'reanchored':
+      return 'Sync state unknown (recorded before a re-anchor)';
+  }
+}

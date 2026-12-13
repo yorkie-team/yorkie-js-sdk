@@ -17,23 +17,31 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { act, cleanup, render, screen } from '@testing-library/react';
 
-const { handlers } = vi.hoisted(() => ({
+const { handlers, sent } = vi.hoisted(() => ({
   handlers: [] as Array<(message: unknown) => void>,
+  sent: [] as Array<unknown>,
 }));
 vi.mock('../src/port', () => ({
   connectPort: (onMessage: (message: unknown) => void) => {
     handlers.push(onMessage);
   },
-  sendToSDK: () => undefined,
+  sendToSDK: (message: unknown) => {
+    sent.push(message);
+  },
 }));
 
 import {
   MaxNotifications,
+  MaxReplayBatches,
   YorkieSourceProvider,
   isDocNotification,
   isReplayEventList,
+  useCheckpoint,
+  useCurrentDocKey,
   useDocEventsForReplay,
   useDocNotifications,
+  useRecordingControl,
+  type RecordingControl,
 } from '../src/devtools/contexts/YorkieSource';
 import {
   VersionNotice,
@@ -304,5 +312,198 @@ describe('YorkieSourceProvider', () => {
     expect(getExtensionVersion()).toBeUndefined();
     vi.stubGlobal('chrome', undefined);
     expect(getExtensionVersion()).toBeUndefined();
+  });
+});
+
+/**
+ * `SyncProbe` shows the checkpoint and the recording the panel holds, and
+ * hands out the recording control.
+ */
+let control: RecordingControl;
+const SyncProbe = () => {
+  const checkpoint = useCheckpoint();
+  const docKey = useCurrentDocKey();
+  const { originalEvents } = useDocEventsForReplay();
+  const notifications = useDocNotifications();
+  control = useRecordingControl();
+  return (
+    <div>
+      <span data-testid="checkpoint">
+        {checkpoint
+          ? `${checkpoint.clientSeq}/${checkpoint.serverSeq}/${checkpoint.since}`
+          : 'none'}
+      </span>
+      <span data-testid="key">{docKey}</span>
+      <span data-testid="events">{originalEvents.length}</span>
+      <span data-testid="notifications">{notifications.length}</span>
+      <span data-testid="imported">
+        {control.isImported ? `yes:${control.importedFrom}` : 'no'}
+      </span>
+    </div>
+  );
+};
+
+const batch = (type = 'local-change') => [{ type, source: 'local' }];
+const text = (id: string) => screen.getByTestId(id).textContent;
+
+describe('YorkieSourceProvider checkpoint', () => {
+  beforeEach(() => {
+    handlers.length = 0;
+    sent.length = 0;
+    stubChrome('0.7.32');
+    render(
+      <YorkieSourceProvider>
+        <SyncProbe />
+      </YorkieSourceProvider>,
+    );
+    send({ msg: 'doc::available', docKey: 'doc-1' });
+    send({ msg: 'doc::sync::full', docKey: 'doc-1', events: [batch()] });
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  it('keeps the checkpoint of the current document only', () => {
+    expect(text('checkpoint')).toBe('none');
+    send({
+      msg: 'doc::checkpoint',
+      docKey: 'doc-1',
+      clientSeq: 3,
+      serverSeq: '12',
+      since: 0,
+    });
+    expect(text('checkpoint')).toBe('3/12/0');
+
+    // Another document, a malformed checkpoint and an unknown message.
+    send({
+      msg: 'doc::checkpoint',
+      docKey: 'doc-2',
+      clientSeq: 9,
+      serverSeq: '1',
+    });
+    send({
+      msg: 'doc::checkpoint',
+      docKey: 'doc-1',
+      clientSeq: 9,
+      serverSeq: 1,
+    });
+    send({ msg: 'doc::from-the-future', docKey: 'doc-1' });
+    expect(text('checkpoint')).toBe('3/12/0');
+  });
+
+  it('drops the checkpoint when the list is replaced or the document goes', () => {
+    const checkpoint = { msg: 'doc::checkpoint', docKey: 'doc-1' };
+    send({ ...checkpoint, clientSeq: 1, serverSeq: '2', since: 0 });
+    send({ msg: 'doc::sync::full', docKey: 'doc-1', events: [batch()] });
+    expect(text('checkpoint')).toBe('none');
+
+    send({ ...checkpoint, clientSeq: 1, serverSeq: '2', since: 0 });
+    send({ msg: 'doc::available', docKey: 'doc-2' });
+    send({ msg: 'doc::unavailable', docKey: 'doc-1' });
+    expect(text('key')).toBe('doc-2');
+    expect(text('checkpoint')).toBe('none');
+  });
+});
+
+describe('YorkieSourceProvider recording control', () => {
+  beforeEach(() => {
+    handlers.length = 0;
+    sent.length = 0;
+    stubChrome('0.7.32');
+    render(
+      <YorkieSourceProvider>
+        <SyncProbe />
+      </YorkieSourceProvider>,
+    );
+    send({ msg: 'doc::available', docKey: 'live' });
+    send({ msg: 'doc::sync::full', docKey: 'live', events: [batch()] });
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  const recording = {
+    docKey: 'saved',
+    events: [batch(), batch(), batch()],
+    notifications: [{ event: { type: 'x' }, timestamp: 0 }, { bad: true }],
+    checkpoint: { clientSeq: 2, serverSeq: '5', since: 0 },
+    source: 'saved.json',
+  };
+
+  it('shows an imported recording and ignores the live stream meanwhile', () => {
+    act(() => control.importRecording(recording as never));
+    expect(text('imported')).toBe('yes:saved.json');
+    expect(text('key')).toBe('saved');
+    expect(text('events')).toBe('3');
+    expect(text('notifications')).toBe('1');
+    expect(text('checkpoint')).toBe('2/5/0');
+
+    send({ msg: 'doc::sync::partial', docKey: 'live', event: batch() });
+    send({ msg: 'doc::sync::full', docKey: 'saved', events: [batch()] });
+    send({
+      msg: 'doc::notification::partial',
+      docKey: 'saved',
+      notification: { event: { type: 'y' }, timestamp: 1 },
+    });
+    send({
+      msg: 'doc::checkpoint',
+      docKey: 'saved',
+      clientSeq: 0,
+      serverSeq: '0',
+    });
+    expect(text('events')).toBe('3');
+    expect(text('notifications')).toBe('1');
+    expect(text('checkpoint')).toBe('2/5/0');
+
+    const exported = control.exportCurrent();
+    expect(exported.docKey).toBe('saved');
+    expect(exported.events).toHaveLength(3);
+    expect(exported.checkpoint).toEqual({
+      clientSeq: 2,
+      serverSeq: '5',
+      since: 0,
+    });
+  });
+
+  it('goes back to the live document with a fresh subscribe', () => {
+    act(() => control.importRecording(recording as never));
+    // A document that announces itself while imported is not subscribed to.
+    sent.length = 0;
+    send({ msg: 'doc::available', docKey: 'other' });
+    expect(sent).toEqual([]);
+
+    act(() => control.leaveImport());
+    expect(text('imported')).toBe('no');
+    expect(text('key')).toBe('live');
+    expect(text('events')).toBe('0');
+    expect(sent).toEqual([{ msg: 'devtools::subscribe', docKey: 'live' }]);
+    send({
+      msg: 'doc::sync::full',
+      docKey: 'live',
+      events: [batch(), batch()],
+    });
+    expect(text('events')).toBe('2');
+  });
+
+  it('refuses a recording with a malformed change and caps a long one', () => {
+    expect(() =>
+      control.importRecording({ ...recording, events: [batch(), []] } as never),
+    ).toThrow(/no valid list of changes/);
+    expect(text('imported')).toBe('no');
+    expect(text('events')).toBe('1');
+
+    act(() =>
+      control.importRecording({
+        ...recording,
+        events: Array.from({ length: MaxReplayBatches + 5 }, () => batch()),
+        checkpoint: { clientSeq: 'x' },
+      } as never),
+    );
+    expect(text('events')).toBe(String(MaxReplayBatches));
+    expect(text('checkpoint')).toBe('none');
   });
 });

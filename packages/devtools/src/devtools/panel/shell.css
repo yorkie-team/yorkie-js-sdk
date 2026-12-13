@@ -69,10 +69,12 @@
   font-size: var(--fs-small);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  container-type: inline-size;
 }
 
 .devtools-status-bar .status-key {
-  min-width: 0;
+  flex-shrink: 1;
+  min-width: 8ch;
   max-width: 40%;
   overflow: hidden;
   font-weight: var(--fw-strong);
@@ -92,6 +94,26 @@
   flex-shrink: 0;
   align-items: center;
   gap: var(--space-1);
+}
+
+.devtools-status-bar .status-segment {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* A narrow bar drops its least useful segments first: peers, then changes. */
+@container (max-width: 480px) {
+  .devtools-status-bar .status-segment--peers {
+    display: none;
+  }
+}
+
+@container (max-width: 380px) {
+  .devtools-status-bar .status-segment--changes {
+    display: none;
+  }
 }
 
 .status-dot {
@@ -403,4 +425,61 @@
   line-height: var(--lh-ui);
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+/* Recording */
+/* The status bar shares its row with the Export and Import buttons. */
+.devtools-top-row {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  min-width: 0;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-toolbar);
+}
+
+.devtools-top-row > .devtools-status-bar {
+  flex: 1;
+  min-width: 0;
+  border-bottom: 0;
+}
+
+.devtools-recording-menu {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--space-half);
+  padding: 0 var(--space-1);
+  border-left: 1px solid var(--border);
+}
+
+/* Toolbar text buttons: no frame until hovered, like Chrome's own. */
+.devtools-recording-menu .text-btn {
+  border-color: transparent;
+  background: transparent;
+  color: var(--text);
+  font-size: var(--fs-small);
+}
+
+.devtools-recording-menu .text-btn:hover {
+  background: var(--surface-hover);
+}
+
+.devtools-recording-menu .text-btn svg {
+  width: var(--icon);
+  height: var(--icon);
+  color: var(--text-secondary);
+}
+
+/* A narrow panel keeps the status bar readable: icons only, named by
+   aria-label and title. */
+@media (max-width: 559px) {
+  .devtools-recording-menu .recording-label {
+    display: none;
+  }
+
+  .devtools-recording-menu .text-btn {
+    min-width: var(--hit);
+    padding: 0 var(--space-1);
+  }
 }

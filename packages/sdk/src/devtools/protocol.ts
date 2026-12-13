@@ -111,6 +111,30 @@ export type SDKToPanelMessage =
       notifications: Array<DocNotification>;
     }
   /**
+   * Sent whenever the document's checkpoint moves, and after every full sync,
+   * so the panel can tell which recorded local changes the server has taken.
+   *
+   * NOTE(hackerwins): This message is optional on both sides, so it needs no
+   * protocol version. A panel that predates it ignores a message it does not
+   * know, and an SDK that predates it never sends one, which the panel shows
+   * as "sync state unknown".
+   */
+  | {
+      msg: 'doc::checkpoint';
+      docKey: string;
+      /** The last `clientSeq` of this client the server has acknowledged. */
+      clientSeq: number;
+      /** The last `serverSeq` this client has received, as a decimal string. */
+      serverSeq: string;
+      /**
+       * The index of the first recorded batch whose local changes count from
+       * the same `clientSeq` counter as this checkpoint. Batches before it
+       * were recorded before the counter was rewound (a re-anchor or a
+       * restore), so their `clientSeq` cannot be compared with this one.
+       */
+      since: number;
+    }
+  /**
    * Sent whenever an event that cannot be replayed occurs in the document.
    */
   | {

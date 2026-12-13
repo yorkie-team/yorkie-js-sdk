@@ -112,5 +112,8 @@ export function buildRoadmap() {
     );
     return { ...m, events };
   });
+  // NOTE(hackerwins): The capture never reaches a server, so the ack a push
+  // would get is played here; without it every change reads as pending.
+  (doc as any).acknowledgePushedChanges(doc.createChangePack());
   return doc;
 }

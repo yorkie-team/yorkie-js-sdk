@@ -27,8 +27,10 @@ import {
 import yorkie, { type Devtools } from '@yorkie-js/sdk';
 import { Code, YorkieError } from '@yorkie-js/sdk/src/util/error';
 import {
+  useCheckpoint,
   useCurrentDocKey,
   useDocEventsForReplay,
+  useRecordingControl,
   useYorkieDoc,
 } from './YorkieSource';
 import {
@@ -41,9 +43,13 @@ import {
   LiveSelection,
   followList,
   selectAt,
+  deriveSyncStates,
   stepSelection,
   summarizeEvents,
   type ChangeSummary,
+  type Checkpoint,
+  type SyncState,
+  type SyncStates,
   type TimelineEntry,
   type TimelineSelection,
 } from '../timeline';
@@ -79,6 +85,15 @@ export type Timeline = {
   hidePresenceEvents: boolean;
   /** Toggles the presence filter and goes back to live. */
   setHidePresenceEvents: (next: SetStateAction<boolean>) => void;
+  /**
+   * The checkpoint the sync states are read against, or `undefined` when the
+   * SDK reports none.
+   */
+  checkpoint?: Checkpoint;
+  /** The sync state of every recorded batch that has one. */
+  syncStates?: SyncStates;
+  /** The sync state of the selected change, if it has one. */
+  selectedSyncState?: SyncState;
 };
 
 const TimelineContext = createContext<Timeline>(null);
@@ -102,6 +117,8 @@ export function TimelineProvider({ children }: { children?: ReactNode }) {
     setHidePresenceEvents: setHidePresence,
   } = useDocEventsForReplay();
   const [, setDoc] = useYorkieDoc();
+  const checkpoint = useCheckpoint();
+  const { generation: recordingGeneration } = useRecordingControl();
   const [selectedEventIndexInfo, setSelectedEventIndexInfo] =
     useState<TimelineSelection>(LiveSelection);
   const [selectedEvent, setSelectedEvent] =
@@ -187,6 +204,25 @@ export function TimelineProvider({ children }: { children?: ReactNode }) {
   // change in it (`Change.fromStruct`, `toTestString` per operation) on each
   // of its renders, which while following the tail is every partial sync. It
   // is read here once per selected batch and shared by every pane.
+  // NOTE(hackerwins): An imported recording, or the live one it gave way to,
+  // is another history, so the position held in the previous one means
+  // nothing there. It opens on its latest change, as a document switch does.
+  const recordingGenerationRef = useRef(recordingGeneration);
+  useEffect(() => {
+    if (recordingGenerationRef.current === recordingGeneration) return;
+    recordingGenerationRef.current = recordingGeneration;
+    setSelectedEventIndexInfo(followList(LiveSelection, events.length));
+  }, [recordingGeneration, events]);
+
+  const syncStates = useMemo(
+    () => deriveSyncStates(originalEvents, checkpoint),
+    [originalEvents, checkpoint],
+  );
+  const selectedSyncState =
+    selectedEvent.length === 0
+      ? undefined
+      : syncStates.byEvent.get(selectedEvent);
+
   const selectedChangeInfo = useMemo(
     () =>
       selectedEvent.length === 0 ? undefined : summarizeEvents(selectedEvent),
@@ -247,8 +283,14 @@ export function TimelineProvider({ children }: { children?: ReactNode }) {
       goLive,
       hidePresenceEvents,
       setHidePresenceEvents,
+      checkpoint,
+      syncStates,
+      selectedSyncState,
     }),
     [
+      checkpoint,
+      syncStates,
+      selectedSyncState,
       events,
       total,
       selectedEventIndexInfo,

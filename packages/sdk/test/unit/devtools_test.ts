@@ -627,6 +627,125 @@ describe('Devtools bridge with multiple documents', () => {
     expect(doc.toSortedJSON()).toBe('{"items":[1,2,3],"n":2}');
   });
 
+  it('sends the checkpoint after a full sync and when it moves', async () => {
+    const key = 'devtools-checkpoint-a';
+    const doc = newDoc(key);
+    postFromPanel({ msg: 'devtools::connect' });
+    await flush();
+
+    captured.length = 0;
+    postFromPanel({ msg: 'devtools::subscribe', docKey: key });
+    await flush();
+    // The checkpoint follows the lists it indexes.
+    const order = captured
+      .filter((m) => 'docKey' in m && m.docKey === key)
+      .map((m) => m.msg);
+    expect(order).toEqual([
+      'doc::sync::full',
+      'doc::notification::full',
+      'doc::checkpoint',
+    ]);
+    expect(notificationsOf('doc::checkpoint', key)[0]).toMatchObject({
+      clientSeq: 0,
+      serverSeq: '0',
+      since: 0,
+    });
+
+    doc.update((root) => {
+      root.key = 'a1';
+    });
+    doc.update((root) => {
+      root.key = 'a2';
+    });
+    captured.length = 0;
+    doc.acknowledgePushedChanges(doc.createChangePack());
+    await flush();
+    const [checkpoint] = notificationsOf('doc::checkpoint', key);
+    expect(checkpoint).toMatchObject({ clientSeq: 2, serverSeq: '0' });
+    // A bigint would not survive the relay's JSON port.
+    expect(typeof checkpoint.serverSeq).toBe('string');
+    expect(JSON.parse(JSON.stringify(checkpoint))).toEqual(checkpoint);
+  });
+
+  it('marks the recording before a re-anchor as not comparable', async () => {
+    const key = 'devtools-checkpoint-reanchor';
+    const doc = newDoc(key);
+    postFromPanel({ msg: 'devtools::connect' });
+    await flush();
+    postFromPanel({ msg: 'devtools::subscribe', docKey: key });
+    await flush();
+
+    doc.update((root) => {
+      root.key = 'a1';
+    });
+    doc.update((root) => {
+      root.key = 'a2';
+    });
+    await flush();
+    const recorded = window.docEventsForReplayByDocKey.get(key)!.length;
+    expect(recorded).toBe(2);
+
+    captured.length = 0;
+    doc.resetForReanchor();
+    await flush();
+    expect(notificationsOf('doc::checkpoint', key)).toEqual([
+      expect.objectContaining({ clientSeq: 0, since: recorded }),
+    ]);
+
+    // A re-subscribe hands over the same recording, so `since` stays.
+    captured.length = 0;
+    postFromPanel({ msg: 'devtools::subscribe', docKey: key });
+    await flush();
+    expect(notificationsOf('doc::checkpoint', key)).toEqual([
+      expect.objectContaining({ since: recorded }),
+    ]);
+  });
+
+  it('resets the comparable range when the recording restarts', async () => {
+    const key = 'devtools-checkpoint-restart';
+    setRecordingLimits({ batches: 2 });
+    const doc = new yorkie.Document<{ n?: number }>(key, {
+      enableDevtools: true,
+    });
+    postFromPanel({ msg: 'devtools::connect' });
+    await flush();
+    postFromPanel({ msg: 'devtools::subscribe', docKey: key });
+    await flush();
+    doc.update((root) => {
+      root.n = 1;
+    });
+    doc.resetForReanchor();
+    await flush();
+    expect(notificationsOf('doc::checkpoint', key).at(-1)?.since).toBe(1);
+
+    captured.length = 0;
+    doc.update((root) => {
+      root.n = 2;
+    });
+    doc.update((root) => {
+      root.n = 3;
+    });
+    await flush();
+    expect(notificationsOf('doc::sync::full', key)).toHaveLength(1);
+    expect(notificationsOf('doc::checkpoint', key).at(-1)?.since).toBe(0);
+  });
+
+  it('sends no checkpoint for a document without devtools', async () => {
+    const key = 'devtools-checkpoint-off';
+    const doc = new yorkie.Document<TestDoc>(key);
+    postFromPanel({ msg: 'devtools::connect' });
+    await flush();
+    postFromPanel({ msg: 'devtools::subscribe', docKey: key });
+    await flush();
+    doc.update((root) => {
+      root.key = 'a1';
+    });
+    doc.acknowledgePushedChanges(doc.createChangePack());
+    doc.resetForReanchor();
+    await flush();
+    expect(keysOf('doc::checkpoint', [key])).toEqual([]);
+  });
+
   it('restarts the recording quietly while no panel is synced', async () => {
     const key = 'devtools-limit-quiet-a';
     setRecordingLimits({ batches: 2 });

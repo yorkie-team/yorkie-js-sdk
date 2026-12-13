@@ -25,6 +25,7 @@ import { SelectedPresenceProvider } from '../contexts/SelectedPresence';
 import {
   YorkieSourceProvider,
   useCurrentDocKey,
+  useRecordingControl,
 } from '../contexts/YorkieSource';
 import { TimelineProvider } from '../contexts/Timeline';
 import { PanesProvider, usePanes } from '../contexts/Panes';
@@ -38,6 +39,12 @@ import { VersionNotice } from '../components/VersionNotice';
 import { EmptyState } from '../components/EmptyState';
 import { PastBanner } from '../components/PastBanner';
 import { NotificationsRegionId, StatusBar } from '../components/StatusBar';
+import {
+  RecordingErrorBanner,
+  RecordingMenu,
+} from '../components/RecordingMenu';
+import { ImportBanner } from '../components/ImportBanner';
+import type { ImportedRecordingInfo } from '../recording';
 import {
   HistoryMinOpenHeight,
   historyMaxHeight,
@@ -138,11 +145,27 @@ const Panel = () => {
   const axis = splitAxisForWidth(bodyWidth);
   const split = useSplitRatio(axis, dataRef);
   const [hidePresenceTab, setHidePresenceTab] = useState(false);
+  const [recordingError, setRecordingError] = useState<string>();
+  const [importedInfo, setImportedInfo] = useState<ImportedRecordingInfo>();
 
   return (
     <div className="yorkie-devtools">
       <h1 className="sr-only">Yorkie Devtools</h1>
-      <StatusBar />
+      <div className="devtools-top-row">
+        <StatusBar />
+        <RecordingMenu
+          onError={setRecordingError}
+          onImported={setImportedInfo}
+          hasError={recordingError !== undefined}
+        />
+      </div>
+      {recordingError && (
+        <RecordingErrorBanner
+          message={recordingError}
+          onDismiss={() => setRecordingError(undefined)}
+        />
+      )}
+      <ImportBanner info={importedInfo} />
       <VersionNotice />
       <div className="devtools-body" ref={bodyRef}>
         <section className="devtools-region" aria-label="History">
@@ -213,7 +236,9 @@ const Panel = () => {
  */
 const PanelOrEmpty = () => {
   const currentDocKey = useCurrentDocKey();
-  if (!currentDocKey) return <EmptyState />;
+  const { isImported } = useRecordingControl();
+  // NOTE(hackerwins): An imported recording shows without a page to inspect.
+  if (!currentDocKey && !isImported) return <EmptyState />;
   return <Panel />;
 };
 

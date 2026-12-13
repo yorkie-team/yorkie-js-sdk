@@ -66,6 +66,9 @@ export function History({ style }: { style?: CSSProperties }) {
     goLive,
     hidePresenceEvents,
     setHidePresenceEvents,
+    checkpoint,
+    syncStates,
+    selectedSyncState,
   } = useTimeline();
   const { historyOpen, setHistoryOpen } = usePanes();
   const [query, setQuery] = useState('');
@@ -289,6 +292,7 @@ export function History({ style }: { style?: CSSProperties }) {
               events={events}
               selectedIndex={selectedIndex}
               matches={matchSet}
+              syncStates={syncStates}
               onSelect={select}
             />
             <div
@@ -296,7 +300,11 @@ export function History({ style }: { style?: CSSProperties }) {
               tabIndex={0}
               aria-label="Selected change"
             >
-              <ChangeDetail info={selectedChangeInfo} />
+              <ChangeDetail
+                info={selectedChangeInfo}
+                syncState={selectedSyncState}
+                checkpoint={checkpoint}
+              />
             </div>
           </>
         )}
