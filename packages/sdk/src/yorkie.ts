@@ -47,6 +47,7 @@ import {
   ChangeApplyError,
 } from '@yorkie-js/sdk/src/util/error';
 import { converter } from '@yorkie-js/sdk/src/api/converter';
+import { isRetryableError } from '@yorkie-js/sdk/src/client/retryable';
 import * as Devtools from '@yorkie-js/sdk/src/devtools/types';
 import {
   EventSourceDevPanel,
@@ -187,6 +188,7 @@ export {
   ChangeApplyError,
 } from '@yorkie-js/sdk/src/util/error';
 export { converter } from '@yorkie-js/sdk/src/api/converter';
+export { isRetryableError } from '@yorkie-js/sdk/src/client/retryable';
 
 import { LogLevel, setLogLevel } from '@yorkie-js/sdk/src/util/logger';
 export { LogLevel, setLogLevel } from '@yorkie-js/sdk/src/util/logger';
@@ -247,6 +249,7 @@ export default {
   YorkieError,
   ChangeApplyError,
   converter,
+  isRetryableError,
   LogLevel,
   setLogLevel,
   EventSourceDevPanel,
