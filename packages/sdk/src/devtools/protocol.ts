@@ -69,6 +69,11 @@ export type SDKToPanelMessage =
   | {
       msg: 'doc::available';
       docKey: string;
+      /**
+       * The version of the SDK on the page. It is optional so that a panel
+       * can tell an SDK that predates it from one that sends it.
+       */
+      sdkVersion?: string;
     }
   /**
    * Sent when a document the panel may be watching leaves the page: it

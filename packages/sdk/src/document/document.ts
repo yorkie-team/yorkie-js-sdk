@@ -2631,8 +2631,10 @@ export class Document<
    * current root and presences, as the devtools replay consumes it
    * (`applyDocEventsForReplay`). It is how a recording that no longer starts
    * at the initial root is given one to start from.
+   *
+   * @internal
    */
-  private toReplayBaseline(): Devtools.DocEventForReplay<P> {
+  public toReplayBaseline(): Devtools.DocEventForReplay<P> {
     return {
       type: DocEventType.Snapshot,
       source: OpSource.Remote,

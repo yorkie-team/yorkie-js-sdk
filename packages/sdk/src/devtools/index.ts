@@ -26,8 +26,58 @@ import {
   isDocNotificationEvent,
 } from './types';
 import { DocEventType, DocStatus } from '@yorkie-js/sdk/src/document/document';
+import pkg from '../../package.json';
 
 type DevtoolsStatus = 'connected' | 'disconnected' | 'synced';
+
+/**
+ * `DefaultMaxRecordedBatches` caps the replay batches one registration keeps.
+ *
+ * NOTE(hackerwins): A registration records whether or not a panel is open, so
+ * a long-lived page would otherwise hold every transaction it ever ran, and a
+ * full sync would post all of them in one message. A batch is usually one
+ * transaction of a few hundred bytes to a few KB, so 1000 keeps the recording
+ * to a few MB at worst while leaving a long stretch of history to scrub
+ * through, and the panel replays 1000 batches without a visible stall. Past
+ * the cap the recording restarts from a snapshot of the document, so what is
+ * lost is the oldest history, never the current state.
+ */
+const DefaultMaxRecordedBatches = 1000;
+
+/**
+ * `DefaultMaxRecordedNotifications` caps the notifications one registration
+ * keeps. They are not replayed, so the oldest are simply dropped. Repeats are
+ * already collapsed by `isStatusRepeat`, so 500 are distinct records.
+ */
+const DefaultMaxRecordedNotifications = 500;
+
+let maxRecordedBatches = DefaultMaxRecordedBatches;
+let maxRecordedNotifications = DefaultMaxRecordedNotifications;
+
+/**
+ * `setRecordingLimits` overrides the recording caps, so tests can reach them
+ * without recording thousands of events. Omitted fields go back to the
+ * defaults. It is not exported from the package entry.
+ *
+ * @internal
+ */
+export function setRecordingLimits(limits?: {
+  batches?: number;
+  notifications?: number;
+}): void {
+  maxRecordedBatches = limits?.batches ?? DefaultMaxRecordedBatches;
+  maxRecordedNotifications =
+    limits?.notifications ?? DefaultMaxRecordedNotifications;
+}
+
+/**
+ * `availableMessage` builds the `doc::available` announcement of the given
+ * key. Every announcement carries the SDK version, so the panel can tell when
+ * it comes from a different release than the page.
+ */
+function availableMessage(docKey: string): DevTools.SDKToPanelMessage {
+  return { msg: 'doc::available', docKey, sdkVersion: pkg.version };
+}
 
 /**
  * `devtoolsStatusByDocKey` stores the panel connection status of each document.
@@ -372,18 +422,40 @@ export function setupDevtools<T, P extends Indexable>(
     // refers to it. The two lists are rendered separately anyway, so the
     // interleaving within one transaction is not observable.
     if (eventsForReplay.length > 0) {
-      registration.events.push(eventsForReplay);
-      if (isOwner() && getDevtoolsStatus(doc.getKey()) === 'synced') {
-        sendToPanel({
-          msg: 'doc::sync::partial',
-          docKey: doc.getKey(),
-          event: eventsForReplay,
-        });
+      if (registration.events.length >= maxRecordedBatches) {
+        // NOTE(hackerwins): The panel replays from an empty Document, so the
+        // oldest batches cannot just be dropped: the rest would replay onto a
+        // root that never had them. The recording restarts from a snapshot
+        // instead. The callback runs after this batch has been applied, so the
+        // snapshot already contains it and the batch itself is not recorded.
+        // The array is the one `claimKey` handed to
+        // `docEventsForReplayByDocKey`, so it is emptied in place.
+        registration.events.length = 0;
+        registration.events.push([doc.toReplayBaseline()]);
+        if (isOwner()) {
+          sendFullSync(doc.getKey());
+        }
+      } else {
+        registration.events.push(eventsForReplay);
+        if (isOwner() && getDevtoolsStatus(doc.getKey()) === 'synced') {
+          sendToPanel({
+            msg: 'doc::sync::partial',
+            docKey: doc.getKey(),
+            event: eventsForReplay,
+          });
+        }
       }
     }
 
     for (const notification of notifications) {
       registration.notifications.push(notification);
+      // NOTE(hackerwins): Spliced in place for the same reason as the events:
+      // `docNotificationsByDocKey` holds this very array.
+      const excess =
+        registration.notifications.length - maxRecordedNotifications;
+      if (excess > 0) {
+        registration.notifications.splice(0, excess);
+      }
       if (isOwner() && getDevtoolsStatus(doc.getKey()) === 'synced') {
         sendToPanel({
           msg: 'doc::notification::partial',
@@ -416,7 +488,7 @@ export function setupDevtools<T, P extends Indexable>(
         }
 
         claimKey(doc.getKey(), registration);
-        sendToPanel({ msg: 'doc::available', docKey: doc.getKey() });
+        sendToPanel(availableMessage(doc.getKey()));
         // NOTE(chacha912): The panel may have subscribed to this key while
         // the document was still attaching, and answered with the empty log it
         // had at that moment. It cannot tell that the log it holds is the wrong
@@ -431,10 +503,11 @@ export function setupDevtools<T, P extends Indexable>(
       // user a list of documents that will never move again, so a key that has
       // no attached Document behind it goes quiet until one attaches.
       const successor = releaseKey(doc.getKey(), registration);
-      sendToPanel({
-        msg: successor ? 'doc::available' : 'doc::unavailable',
-        docKey: doc.getKey(),
-      });
+      sendToPanel(
+        successor
+          ? availableMessage(doc.getKey())
+          : { msg: 'doc::unavailable', docKey: doc.getKey() },
+      );
       if (successor) {
         sendFullSync(doc.getKey());
       }
@@ -446,13 +519,7 @@ export function setupDevtools<T, P extends Indexable>(
   // this page, announcing this document is enough. Asking for a refresh would
   // throw away the view the user is currently looking at.
   if (isPanelConnected()) {
-    sendToPanel(
-      {
-        msg: 'doc::available',
-        docKey: doc.getKey(),
-      },
-      { force: true },
-    );
+    sendToPanel(availableMessage(doc.getKey()), { force: true });
   } else {
     sendToPanel(
       {
@@ -482,10 +549,7 @@ export function setupDevtools<T, P extends Indexable>(
         if (!isOwner()) {
           break;
         }
-        sendToPanel({
-          msg: 'doc::available',
-          docKey: doc.getKey(),
-        });
+        sendToPanel(availableMessage(doc.getKey()));
         logger.info(`[YD] Devtools connected. Doc: ${doc.getKey()}`);
         break;
       case 'devtools::disconnect':
@@ -554,10 +618,11 @@ export function setupDevtools<T, P extends Indexable>(
       // key if there is one, and otherwise goes quiet: the panel must not be
       // left offering a document that nothing on the page can reach any more.
       const successor = releaseKey(doc.getKey(), registration);
-      sendToPanel({
-        msg: successor ? 'doc::available' : 'doc::unavailable',
-        docKey: doc.getKey(),
-      });
+      sendToPanel(
+        successor
+          ? availableMessage(doc.getKey())
+          : { msg: 'doc::unavailable', docKey: doc.getKey() },
+      );
       if (successor) {
         sendFullSync(doc.getKey());
       }
