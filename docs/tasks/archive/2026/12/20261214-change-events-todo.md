@@ -27,9 +27,9 @@ the webhook delivery; this repo owns sections 2, 3, 4 and 6).
 - [x] Integration test behind `TEST_CHANGE_EVENTS=true`
       (`test/integration/change_events_test.ts`)
 - [x] CHANGELOG
-- [ ] Run the integration test against a server built from the yorkie
+- [x] Run the integration test against a server built from the yorkie
       `change-events` branch
-- [ ] Self review, PR
+- [x] Self review, PR (#1599)
 
 ## Decided
 

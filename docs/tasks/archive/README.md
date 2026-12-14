@@ -8,12 +8,13 @@ Completed task records, grouped by year/month.
 
 - Back to tasks index: [../README.md](../README.md)
 
-Total archived tasks: 86
+Total archived tasks: 87
 
-## 2026/12 (9 tasks)
+## 2026/12 (10 tasks)
 
 | Task | Todo | Lessons |
 |---|---|---|
+| Change events on `Document.update` (2026-12-14) | [20261214-change-events-todo.md](./2026/12/20261214-change-events-todo.md) | [20261214-change-events-lessons.md](./2026/12/20261214-change-events-lessons.md) |
 | Widgets: `<yorkie-presence>` (2026-12-13) | [20261213-widgets-presence-todo.md](./2026/12/20261213-widgets-presence-todo.md) | [20261213-widgets-presence-lessons.md](./2026/12/20261213-widgets-presence-lessons.md) |
 | Recover React providers from a transient activate or attach failure (2026-12-13) | [20261213-transient-recovery-todo.md](./2026/12/20261213-transient-recovery-todo.md) | [20261213-transient-recovery-lessons.md](./2026/12/20261213-transient-recovery-lessons.md) |
 | Make the devtools panel read like a DevTools panel (2026-12-13) | [20261213-devtools-ux-pass-todo.md](./2026/12/20261213-devtools-ux-pass-todo.md) | [20261213-devtools-ux-pass-lessons.md](./2026/12/20261213-devtools-ux-pass-lessons.md) |
