@@ -7,9 +7,18 @@ and Yorkie JS SDK adheres to [Semantic Versioning](https://semver.org/spec/v2.0.
 
 ## [Unreleased]
 
+## [v0.7.33] - 2026-12-14
+
 ### Added
 
-- Attach app-defined events to a change with `doc.update(updater, { message, events })` by @hackerwins. A server that advertises the `change-events` capability delivers each event through the project's `DocumentChangeEvent` event webhook once it stores the change, and never stores or returns it; `doc.supportsChangeEvents()` tells whether the attached server does. Events are checked before the updater runs: at most 10 per change, a type of 1-64 characters matching `^[a-z0-9][a-z0-9._-]*$`, and a JSON payload of at most 4096 bytes (`ErrInvalidArgument`); a document that is not attached throws `ErrNotAttached`, and a server without the capability `ErrUnimplemented`. Undo and redo never re-send events, and a pending change keeps its events across offline persistence. Delivery is best effort: the capability is checked when the change is made, so if the server loses it before the push (a downgrade or a mixed cluster), the queued events are dropped silently. A string second argument is still the message. The server half is in yorkie-team/yorkie.
+- Attach app-defined events to a change with `doc.update(updater, { message, events })` by @hackerwins in https://github.com/yorkie-team/yorkie-js-sdk/pull/1599. A server that advertises the `change-events` capability delivers each event through the project's `DocumentChangeEvent` event webhook once it stores the change, and never stores or returns it; `doc.supportsChangeEvents()` tells whether the attached server does. Events are checked before the updater runs: at most 10 per change, a type of 1-64 characters matching `^[a-z0-9][a-z0-9._-]*$`, and a JSON payload of at most 4096 bytes (`ErrInvalidArgument`); a document that is not attached throws `ErrNotAttached`, and a server without the capability `ErrUnimplemented`. Undo and redo never re-send events, and a pending change keeps its events across offline persistence. Delivery is best effort: the capability is checked when the change is made, so if the server loses it before the push (a downgrade or a mixed cluster), the queued events are dropped silently. A string second argument is still the message. The server half is in yorkie-team/yorkie.
+- Recover `@yorkie-js/react` providers from a transient activate or attach failure by @hackerwins in https://github.com/yorkie-team/yorkie-js-sdk/pull/1595. `YorkieProvider` and `DocumentProvider` retry a retryable failure with backoff from 1 s to 30 s, cut short when the browser comes back online or the page becomes visible, and `retry()` is on `useYorkie()`, `useDocument()` and `useYorkieDoc()`. The SDK exports `isRetryableError(err)`, and `Client.activate()` retries once after refreshing the token on `ErrUnauthenticated`, as `attach` does. The provider now deactivates the client it created on unmount or an option change, after its children detach.
+
+### Changed
+
+- Keep the devtools panel fast on long sessions by @hackerwins in https://github.com/yorkie-team/yorkie-js-sdk/pull/1592. The SDK bounds the replay recording at 1,000 batches by restarting from a baseline and keeps the latest 500 notifications; the panel applies only appended events while following the tail, reports a replay that stops, and notices when the page's SDK is newer than the extension.
+- Make the devtools panel read like a DevTools panel by @hackerwins in https://github.com/yorkie-team/yorkie-js-sdk/pull/1597: a readable History detail, labeled notifications with error badges and a status bar, a banner while viewing past state, an empty state that explains `enableDevtools`, and DevTools fonts and themes.
+- Redraw the `<yorkie-presence>` Quiet icon and rim the remote cursor arrow by @hackerwins in https://github.com/yorkie-team/yorkie-js-sdk/pull/1591, so both read at their real size on light and dark pages.
 
 ## [v0.7.32] - 2026-12-13
 
