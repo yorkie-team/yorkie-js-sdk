@@ -66,6 +66,7 @@ import {
 import {
   Change as PbChange,
   ChangeSchema as PbChangeSchema,
+  ChangeEventSchema as PbChangeEventSchema,
   ChangeID as PbChangeID,
   ChangeIDSchema as PbChangeIDSchema,
   ChangePack as PbChangePack,
@@ -700,6 +701,13 @@ function toChange(change: Change<Indexable>): PbChange {
   }
   if (change.hasPresenceChange()) {
     pbChange.presenceChange = toPresenceChange(change.getPresenceChange()!);
+  }
+  if (change.getEvents().length) {
+    pbChange.events = change
+      .getEvents()
+      .map(({ type, payload }) =>
+        create(PbChangeEventSchema, { type, payload }),
+      );
   }
   return pbChange;
 }
@@ -1823,6 +1831,9 @@ function fromChanges<P extends Indexable>(
           ? fromPresenceChange(pbChange.presenceChange!)
           : undefined,
         message: pbChange.message,
+        // `events` are left out on purpose: they belong to the actor that
+        // pushed them, and a server never returns them. Decoding them would
+        // hand another actor's events to devtools through `rawChange`.
       }),
     );
   }

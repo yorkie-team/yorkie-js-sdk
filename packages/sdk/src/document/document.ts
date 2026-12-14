@@ -48,6 +48,12 @@ import {
   InitialChangeID,
 } from '@yorkie-js/sdk/src/document/change/change_id';
 import { ChangeContext } from '@yorkie-js/sdk/src/document/change/context';
+import {
+  ChangeEvent,
+  ChangeEventsCapability,
+  toChangeEvents,
+  UpdateOptions,
+} from '@yorkie-js/sdk/src/document/change/change_event';
 import { ChangePack } from '@yorkie-js/sdk/src/document/change/change_pack';
 import {
   Checkpoint,
@@ -857,6 +863,12 @@ export class Document<
   // false. See `canPatchPresence`.
   private presencePatchable: boolean;
 
+  // `changeEventsSupported` is whether the last pack the server returned
+  // advertised the `change-events` capability. A server without it drops
+  // `Change.events` silently, so `update` refuses events unless it is set.
+  // See `supportsChangeEvents`.
+  private changeEventsSupported: boolean;
+
   // `presenceBaseSent` is whether the server has a base to fold a patch into:
   // a full put has been recorded since the last thing that left it without
   // one. Attach, a `clear`, and a restore from offline persistence all clear
@@ -947,6 +959,7 @@ export class Document<
     this.mintedOperations = false;
     this.epoch = 0n;
     this.presencePatchable = false;
+    this.changeEventsSupported = false;
     this.presenceBaseSent = false;
     this.presencePatchSent = false;
     this.docID = '';
@@ -998,15 +1011,29 @@ export class Document<
 
   /**
    * `update` executes the given updater to update this document.
+   *
+   * The second argument is either the change's message or an options object
+   * with a `message` and `events`. Events are app-defined notices that a
+   * server with the `change-events` capability delivers through the project's
+   * event webhook once it stores the change; check `supportsChangeEvents`
+   * first. Events are validated, and the capability checked, before the
+   * updater runs, so a refused call leaves the document untouched.
+   *
+   * Delivery is best effort. The capability is checked when the change is
+   * made, not when it is pushed: if the server loses it in between (a
+   * downgrade, or a mixed cluster during a rollout), the queued events are
+   * dropped silently.
    */
   public update(
     updater: (root: JSONObject<R>, presence: Channel<P>) => void,
-    message?: string,
+    messageOrOptions?: string | UpdateOptions,
   ): void {
     if (this.getStatus() === DocStatus.Removed) {
       throw new YorkieError(Code.ErrDocumentRemoved, `${this.key} is removed`);
     }
     this.ensureMintable('Update');
+
+    const { message, events } = this.toUpdateOptions(messageOrOptions);
 
     // 01. Update the clone object and create a change.
     this.ensureClone();
@@ -1016,6 +1043,7 @@ export class Document<
       this.clone!.root,
       this.clone!.presences.get(actorID) || ({} as P),
       message,
+      events,
     );
 
     try {
@@ -1094,6 +1122,17 @@ export class Document<
       throw new YorkieError(
         Code.ErrDocumentSizeExceedsLimit,
         `document size exceeded: ${size} > ${this.maxSizeLimit}`,
+      );
+    }
+
+    // Events ride on the change that carries them. An updater that recorded
+    // nothing would leave them with no change to go out on, and dropping them
+    // silently would let the app believe they were sent.
+    if (events && !ctx.hasChange()) {
+      this.clone = undefined;
+      throw new YorkieError(
+        Code.ErrInvalidArgument,
+        'change events need a change: the updater recorded nothing',
       );
     }
 
@@ -1232,6 +1271,65 @@ export class Document<
         logger.trivial(`after update a local change: ${this.toJSON()}`);
       }
     }
+  }
+
+  /**
+   * `toUpdateOptions` reads the second argument of `update` and checks its
+   * events before anything is applied: their limits, and that the server
+   * this document is attached to delivers them. `events` is undefined when
+   * there are none, so a change without them is built exactly as before.
+   */
+  private toUpdateOptions(messageOrOptions?: string | UpdateOptions): {
+    message?: string;
+    events?: Array<ChangeEvent>;
+  } {
+    // `== null` also takes `null`, which plain JavaScript callers can pass.
+    if (messageOrOptions == null) {
+      return {};
+    }
+    if (typeof messageOrOptions === 'string') {
+      return { message: messageOrOptions };
+    }
+
+    const { message, events: inputs } = messageOrOptions;
+    if (inputs === undefined) {
+      return { message };
+    }
+
+    const events = toChangeEvents(inputs);
+    if (!events.length) {
+      return { message };
+    }
+
+    if (this.status !== DocStatus.Attached) {
+      throw new YorkieError(
+        Code.ErrNotAttached,
+        `${this.key} is not attached: change events need a server that ` +
+          `advertises the "${ChangeEventsCapability}" capability`,
+      );
+    }
+    if (!this.changeEventsSupported) {
+      throw new YorkieError(
+        Code.ErrUnimplemented,
+        `the server does not advertise the "${ChangeEventsCapability}" ` +
+          `capability, so it would drop change events`,
+      );
+    }
+
+    return { message, events };
+  }
+
+  /**
+   * `supportsChangeEvents` returns whether `update` can attach events to a
+   * change: the document is attached and the server it is attached to
+   * advertises the `change-events` capability.
+   *
+   * It describes the last pack the server returned, so it does not promise
+   * delivery: events queued before the server loses the capability are
+   * dropped silently when they are pushed.
+   */
+  public supportsChangeEvents(): boolean {
+    return this.status === DocStatus.Attached && this.changeEventsSupported;
   }
 
   /**
@@ -1692,6 +1790,7 @@ export class Document<
     // 02-2. Learn whether this server takes presence patches, and remember
     // whether that leaves a presence to heal.
     const needsHeal = this.learnPresenceCapability(pack);
+    this.changeEventsSupported = pack.hasCapability(ChangeEventsCapability);
 
     // 03. Do Garbage collection.
     if (!pack.hasSnapshot()) {
@@ -1837,6 +1936,9 @@ export class Document<
    */
   private resetPresenceStateForRestore(): void {
     this.presencePatchable = false;
+    // Not presence state, but unknown again for the same reason: no pack has
+    // landed in this session.
+    this.changeEventsSupported = false;
     this.presenceBaseSent = false;
     this.presencePatchSent = this.hasPendingPresencePatch();
   }
@@ -2116,6 +2218,7 @@ export class Document<
     // base, a patch outstanding if the queue holds one), and the fields are
     // copied one by one here, so it has to be carried across explicitly.
     this.presencePatchable = restored.presencePatchable;
+    this.changeEventsSupported = restored.changeEventsSupported;
     this.presenceBaseSent = restored.presenceBaseSent;
     this.presencePatchSent = restored.presencePatchSent;
     this.absorbedRemote = true;
@@ -2479,6 +2582,7 @@ export class Document<
     this.absorbedRemote = false;
     this.epoch = 0n;
     this.presencePatchable = false;
+    this.changeEventsSupported = false;
     this.presenceBaseSent = false;
     this.presencePatchSent = false;
     this.docID = '';
@@ -2595,6 +2699,7 @@ export class Document<
         presenceChange: change.getPresenceChange(),
         message: change.getMessage(),
         undoRedo: change.isUndoRedo(),
+        events: change.getEvents(),
       });
     });
 
@@ -3645,6 +3750,7 @@ export class Document<
     // the heal here would leave a document in PushOnly/SyncOff patching into
     // the void for as long as it stays there.
     const needsHeal = this.learnPresenceCapability(pack);
+    this.changeEventsSupported = pack.hasCapability(ChangeEventsCapability);
 
     this.removePushedLocalChanges(clientSeq);
     this.checkpoint = this.checkpoint.forward(
