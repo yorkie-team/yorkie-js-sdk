@@ -34,7 +34,13 @@ import {
 //
 //   TEST_CHANGE_EVENTS=true TEST_RPC_ADDR=http://127.0.0.1:<port> \
 //     pnpm sdk exec vitest run test/integration/change_events_test.ts
+//
+// The webhook host defaults to the shared helper's guess, which assumes the
+// repo's docker-compose server whenever that container is up. Set
+// TEST_WEBHOOK_HOST when TEST_RPC_ADDR points at a server running elsewhere,
+// e.g. TEST_WEBHOOK_HOST=127.0.0.1 for a server started on this host.
 const enabled = process.env.TEST_CHANGE_EVENTS === 'true';
+const webhookHost = process.env.TEST_WEBHOOK_HOST || webhookAddr;
 
 const webhookPort = 3006;
 
@@ -83,7 +89,7 @@ describe.runIf(enabled)('Change events', () => {
       {
         id: created.data.project.id,
         fields: {
-          event_webhook_url: `http://${webhookAddr}:${webhookPort}/event-webhook`,
+          event_webhook_url: `http://${webhookHost}:${webhookPort}/event-webhook`,
           event_webhook_events: { events: ['DocumentChangeEvent'] },
           event_webhook_max_retries: 0,
         },
@@ -135,7 +141,9 @@ describe.runIf(enabled)('Change events', () => {
       await new Promise((r) => setTimeout(r, 100));
     }
 
-    const actor = client.getID()!;
+    // The actor stamped on the change, which is not necessarily the client
+    // ID: a client attaching with a stable key pushes under a derived actor.
+    const actor = doc.getChangeID().getActorID();
     assert.deepEqual(
       mine.map((b) => ({
         id: b.attributes.id,
