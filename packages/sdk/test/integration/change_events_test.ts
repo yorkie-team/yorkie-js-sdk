@@ -186,5 +186,7 @@ describe.runIf(enabled)('Change events', () => {
 
     await client.detach(doc);
     await client.deactivate();
-  });
+    // Covers activation, sync, up to 10 s of polling for the deliveries, the
+    // 1 s undo check, and cleanup; CI's default is 5 s.
+  }, 30_000);
 });

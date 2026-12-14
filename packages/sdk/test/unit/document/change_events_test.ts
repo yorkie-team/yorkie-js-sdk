@@ -329,6 +329,37 @@ describe('Change events', function () {
       assert.isFalse(doc.supportsChangeEvents());
     });
 
+    it("shows a pack's capability to subscribers notified while applying it", function () {
+      const doc = attachedDoc([]);
+      const peer = new Document<Root>('change-events-test');
+      peer.setActor('0123456789abcdef01234567');
+      peer.update((root) => {
+        root.k = 'v';
+      });
+      const remote = peer.createChangePack().getChanges();
+
+      let seen: boolean | undefined;
+      const unsubscribe = doc.subscribe((event) => {
+        if (event.type === 'remote-change') {
+          seen = doc.supportsChangeEvents();
+        }
+      });
+      doc.applyChangePack(
+        ChangePack.create(
+          doc.getKey(),
+          Checkpoint.of(1n, 0),
+          false,
+          remote,
+          InitialVersionVector,
+          undefined,
+          0n,
+          [ChangeEventsCapability],
+        ),
+      );
+      unsubscribe();
+      assert.isTrue(seen);
+    });
+
     it('learns the capability from an acknowledged push too', function () {
       const doc = attachedDoc([]);
       assert.isFalse(doc.supportsChangeEvents());

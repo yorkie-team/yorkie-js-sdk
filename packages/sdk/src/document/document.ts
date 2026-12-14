@@ -1758,6 +1758,13 @@ export class Document<
     // the checkpoint, and an error that names the change and the operation by
     // type and ticket only. No operation payload — i.e. no document content —
     // may be carried into it.
+    //
+    // The change-events capability is learned before applying: applying
+    // notifies subscribers synchronously, and one of them may call `update`
+    // with events, so it must see this pack's answer rather than the last
+    // one. A pack that fails to apply leaves the previous answer in place.
+    const prevChangeEventsSupported = this.changeEventsSupported;
+    this.changeEventsSupported = pack.hasCapability(ChangeEventsCapability);
     try {
       if (pack.hasSnapshot()) {
         this.applySnapshot(
@@ -1771,6 +1778,7 @@ export class Document<
         this.removePushedLocalChanges(pack.getCheckpoint().getClientSeq());
       }
     } catch (err) {
+      this.changeEventsSupported = prevChangeEventsSupported;
       logger.error(
         `[Document] "${this.key}" cannot apply the pack at checkpoint ` +
           `${this.checkpoint.toTestString()}; the server will redeliver it ` +
@@ -1788,9 +1796,9 @@ export class Document<
     this.epoch = pack.getEpoch();
 
     // 02-2. Learn whether this server takes presence patches, and remember
-    // whether that leaves a presence to heal.
+    // whether that leaves a presence to heal. The change-events capability
+    // was learned before applying (step 01).
     const needsHeal = this.learnPresenceCapability(pack);
-    this.changeEventsSupported = pack.hasCapability(ChangeEventsCapability);
 
     // 03. Do Garbage collection.
     if (!pack.hasSnapshot()) {
