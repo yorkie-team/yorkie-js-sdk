@@ -31,6 +31,7 @@ import {
 } from '@yorkie-js/sdk/src/document/presence/change';
 import { deepcopy } from '@yorkie-js/sdk/src/util/object';
 import { ChangeApplyError } from '@yorkie-js/sdk/src/util/error';
+import { ChangeEvent } from '@yorkie-js/sdk/src/document/change/change_event';
 
 /**
  * `ChangeStruct` represents the structure of Change.
@@ -53,6 +54,9 @@ export type ChangeStruct<P extends Indexable> = {
   // layer writes it and replays it after a reload -- and a replay has to reuse
   // the source the change originally ran under. See `Change.isUndoRedo`.
   undoRedo?: boolean;
+  // `events` are serialized so a queued change keeps them across a reload
+  // and still hands them to the server when it is finally pushed.
+  events?: Array<ChangeEvent>;
 };
 
 /**
@@ -79,24 +83,32 @@ export class Change<P extends Indexable> {
   // runs an operation that never ran.
   private undoRedo: boolean;
 
+  // `events` are app-defined notices the server delivers through the event
+  // webhook once it stores this change. Only `Document.update` sets them: a
+  // change an undo or a redo produces never carries any.
+  private events: Array<ChangeEvent>;
+
   constructor({
     id,
     operations,
     presenceChange,
     message,
     undoRedo,
+    events,
   }: {
     id: ChangeID;
     operations?: Array<Operation>;
     presenceChange?: PresenceChange<P>;
     message?: string;
     undoRedo?: boolean;
+    events?: Array<ChangeEvent>;
   }) {
     this.id = id;
     this.operations = operations || [];
     this.presenceChange = presenceChange;
     this.message = message;
     this.undoRedo = undoRedo || false;
+    this.events = events || [];
   }
 
   /**
@@ -108,14 +120,23 @@ export class Change<P extends Indexable> {
     presenceChange,
     message,
     undoRedo,
+    events,
   }: {
     id: ChangeID;
     operations?: Array<Operation>;
     presenceChange?: PresenceChange<P>;
     message?: string;
     undoRedo?: boolean;
+    events?: Array<ChangeEvent>;
   }): Change<P> {
-    return new Change({ id, operations, presenceChange, message, undoRedo });
+    return new Change({
+      id,
+      operations,
+      presenceChange,
+      message,
+      undoRedo,
+      events,
+    });
   }
 
   /**
@@ -130,6 +151,13 @@ export class Change<P extends Indexable> {
    */
   public getMessage(): string | undefined {
     return this.message;
+  }
+
+  /**
+   * `getEvents` returns the app-defined events attached to this change.
+   */
+  public getEvents(): Array<ChangeEvent> {
+    return this.events;
   }
 
   /**
@@ -317,6 +345,8 @@ export class Change<P extends Indexable> {
       // Written only when set, so a change no undo produced serializes exactly
       // as it did before this field existed.
       undoRedo: this.undoRedo || undefined,
+      // Written only when present, like `undoRedo`.
+      events: this.events.length ? this.events : undefined,
     };
   }
 
@@ -326,7 +356,8 @@ export class Change<P extends Indexable> {
   public static fromStruct<P extends Indexable>(
     struct: ChangeStruct<P>,
   ): Change<P> {
-    const { changeID, operations, presenceChange, message, undoRedo } = struct;
+    const { changeID, operations, presenceChange, message, undoRedo, events } =
+      struct;
     return Change.create<P>({
       id: converter.bytesToChangeID(converter.hexToBytes(changeID)),
       operations: operations?.map((op) => {
@@ -335,6 +366,7 @@ export class Change<P extends Indexable> {
       presenceChange: presenceChange as any,
       message,
       undoRedo,
+      events,
     });
   }
 }

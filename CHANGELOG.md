@@ -7,6 +7,10 @@ and Yorkie JS SDK adheres to [Semantic Versioning](https://semver.org/spec/v2.0.
 
 ## [Unreleased]
 
+### Added
+
+- Attach app-defined events to a change with `doc.update(updater, { message, events })` by @hackerwins. A server that advertises the `change-events` capability delivers each event through the project's `DocumentChangeEvent` event webhook once it stores the change, and never stores or returns it; `doc.supportsChangeEvents()` tells whether the attached server does. Events are checked before the updater runs: at most 10 per change, a type of 1-64 characters matching `^[a-z0-9][a-z0-9._-]*$`, and a JSON payload of at most 4096 bytes (`ErrInvalidArgument`); a document that is not attached throws `ErrNotAttached`, and a server without the capability `ErrUnimplemented`. Undo and redo never re-send events, and a pending change keeps its events across offline persistence. Delivery is best effort: the capability is checked when the change is made, so if the server loses it before the push (a downgrade or a mixed cluster), the queued events are dropped silently. A string second argument is still the message. The server half is in yorkie-team/yorkie.
+
 ## [v0.7.32] - 2026-12-13
 
 ### Added

@@ -112,6 +112,11 @@ export {
   Document,
   type ChangeInfo,
 } from '@yorkie-js/sdk/src/document/document';
+export {
+  type UpdateOptions,
+  type ChangeEventInput,
+  type ChangeEvent,
+} from '@yorkie-js/sdk/src/document/change/change_event';
 export { Channel as Presence } from '@yorkie-js/sdk/src/document/presence/presence';
 export {
   type Observer,

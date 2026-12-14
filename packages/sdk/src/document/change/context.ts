@@ -31,6 +31,7 @@ import { Indexable } from '@yorkie-js/sdk/src/document/document';
 import { deepcopy } from '@yorkie-js/sdk/src/util/object';
 import { GCPair } from '@yorkie-js/sdk/src/document/crdt/gc';
 import { DataSize } from '@yorkie-js/sdk/src/util/resource';
+import { ChangeEvent } from '@yorkie-js/sdk/src/document/change/change_event';
 
 /**
  * `ChangeContext` is used to record the context of modification when editing
@@ -42,6 +43,7 @@ export class ChangeContext<P extends Indexable = Indexable> {
   private nextID: ChangeID;
   private delimiter: number;
   private message?: string;
+  private events?: Array<ChangeEvent>;
 
   private root: CRDTRoot;
   private operations: Array<Operation>;
@@ -59,7 +61,13 @@ export class ChangeContext<P extends Indexable = Indexable> {
    */
   private reversePresenceKeys: Set<string>;
 
-  constructor(prevID: ChangeID, root: CRDTRoot, presence: P, message?: string) {
+  constructor(
+    prevID: ChangeID,
+    root: CRDTRoot,
+    presence: P,
+    message?: string,
+    events?: Array<ChangeEvent>,
+  ) {
     this.prevID = prevID;
     this.nextID = prevID.next();
     this.delimiter = InitialDelimiter;
@@ -70,6 +78,7 @@ export class ChangeContext<P extends Indexable = Indexable> {
     this.presenceChange = undefined;
     this.reversePresenceKeys = new Set();
     this.message = message;
+    this.events = events;
   }
 
   /**
@@ -80,8 +89,9 @@ export class ChangeContext<P extends Indexable = Indexable> {
     root: CRDTRoot,
     presence: P,
     message?: string,
+    events?: Array<ChangeEvent>,
   ): ChangeContext<P> {
-    return new ChangeContext(prevID, root, presence, message);
+    return new ChangeContext(prevID, root, presence, message, events);
   }
 
   /**
@@ -144,6 +154,7 @@ export class ChangeContext<P extends Indexable = Indexable> {
       operations: this.operations,
       presenceChange: this.presenceChange,
       message: this.message,
+      events: this.events,
     });
   }
 
