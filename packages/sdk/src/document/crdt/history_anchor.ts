@@ -111,6 +111,17 @@ export class HistoryContext {
    */
   public passed: Array<TimeTicket> = [];
 
+  /**
+   * `runFronts` maps every slot a resolution in this context walked back over
+   * to the front slot of the run of unnameable slots it stands in, so each is
+   * walked once however many operations are anchored in the run. The entries
+   * stay valid for the whole undo or redo: it places slots only behind one
+   * that may be named, so never inside a run, and it neither revives nor
+   * purges a slot, nor makes one unnameable, since its own removals carry
+   * tickets no sent vector covers.
+   */
+  public readonly runFronts: Map<RGATreeListNode, RGATreeListNode> = new Map();
+
   constructor(
     forward: SlotForwarding,
     isCovered?: (removedAt: TimeTicket) => boolean,

@@ -1126,15 +1126,26 @@ export class RGATreeList implements GCParent {
       }
     }
 
-    ctx.passed = [];
-    while (
-      node !== this.dummyHead &&
-      node.isRemoved() &&
-      ctx.slotCovered(node)
-    ) {
-      ctx.passed.push(node.getPositionCreatedAt());
-      node = node.getPrev()!;
+    // A slot an earlier operation of this undo or redo walked over leads
+    // straight to the front of its run. The slots this jumps over are left out
+    // of `passed`: that operation recorded a placement for each of them.
+    const walked: Array<RGATreeListNode> = [];
+    let front: RGATreeListNode | undefined;
+    while (node !== this.dummyHead) {
+      const known = ctx.runFronts.get(node);
+      if (!known) {
+        if (!node.isRemoved() || !ctx.slotCovered(node)) {
+          break;
+        }
+        walked.push(node);
+      }
+      front = known ?? node;
+      node = front.getPrev()!;
     }
+    for (const slot of walked) {
+      ctx.runFronts.set(slot, front!);
+    }
+    ctx.passed = walked.map((slot) => slot.getPositionCreatedAt());
     return node.getPositionCreatedAt();
   }
 
