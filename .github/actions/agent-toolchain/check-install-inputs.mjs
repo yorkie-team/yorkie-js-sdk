@@ -25,11 +25,13 @@
 // of exactly the shape this repository's own files have:
 //
 //   - every locked package is a registry package: its `resolution` is
-//     `{integrity: sha512-…}` and nothing else (one exception, below);
+//     `{integrity: sha512-…}` and nothing else;
 //   - every dependency specifier, in the lockfile and in the manifests, is a
 //     registry range or `workspace:`; a `link:` leads to a project of this
 //     workspace;
-//   - no file uses a key this repository's files do not use.
+//   - no file uses a key this repository's files do not use;
+//   - the pnpm the lockfile and the root manifest pin is exactly the one the
+//     action fetched, so the install never switches to another.
 //
 // AN ALLOW-LIST, AND A STRICT READER. The lockfile and the workspace file are
 // YAML, and YAML can spell one document many ways. This does not try to
@@ -41,7 +43,7 @@
 // fully understood is refused.
 //
 // Usage. Inside the container, by `entry.sh`:
-//   node check-install-inputs.mjs before    <workspace root>
+//   node check-install-inputs.mjs before    <workspace root> <pnpm version>
 //   node check-install-inputs.mjs installed <workspace root>
 // On the runner, around the container, with a scrubbed environment:
 //   node check-install-inputs.mjs snapshot <workspace root> <file> <runner temp> <exclude> <home>
@@ -276,21 +278,18 @@ export function readStrictYaml(text, file) {
 const NAME =
   /^(@[A-Za-z0-9][A-Za-z0-9._~-]*\/)?[A-Za-z0-9_~-][A-Za-z0-9._~-]*$/;
 const VERSION = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$/;
+// A version as the lockfile locks one: no `+…` build metadata, which pnpm 12
+// reads as a registry revision (`+rN`) — another tarball under the same
+// version, chosen by the branch.
+const LOCKED = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
+// The pnpm the action pins, as entry.sh passes it in.
+const PNPM_VERSION = /^\d+\.\d+\.\d+$/;
 // A version as a lockfile refers to one: with the peers it was resolved
 // against in parentheses, or as `name@version` for an aliased package.
-const PEERS = /^(\([A-Za-z0-9@._~/()+-]+\))*$/;
+const PEERS = /^(\([A-Za-z0-9@._~/()-]+\))*$/;
 // A semver range, as a registry dependency is written.
 const RANGE = /^[A-Za-z0-9 .<>=^~|*+-]+$/;
 const INTEGRITY = /^sha512-[A-Za-z0-9+/]{86}==$/;
-
-// THE ONE RESOLUTION THAT IS NOT AN INTEGRITY HASH. The `@buf` scope is
-// served by buf.build's registry (the trusted `.npmrc` names it), which
-// builds its packages on request and publishes no integrity hash for them,
-// so pnpm records the tarball's address instead. Allowed for that scope, on
-// that registry, at that path, and nowhere else.
-const BUF_REGISTRY = 'https://buf.build/gen/npm/v1/';
-const BUF_NAME = /^@buf\/[A-Za-z0-9_-][A-Za-z0-9._-]*$/;
-const BUF_FILE = /^[A-Za-z0-9_-][A-Za-z0-9._-]*\.tgz$/;
 
 const isMap = (v) => v instanceof Map;
 const isString = (v) => typeof v === 'string';
@@ -310,10 +309,10 @@ const workspaceSpecifier = (spec) =>
 function lockedVersion(value) {
   const m = /^([^()]+)(.*)$/.exec(value);
   if (!m || !PEERS.test(m[2])) return false;
-  if (VERSION.test(m[1])) return true;
+  if (LOCKED.test(m[1])) return true;
   const at = m[1].lastIndexOf('@');
   return (
-    at > 0 && NAME.test(m[1].slice(0, at)) && VERSION.test(m[1].slice(at + 1))
+    at > 0 && NAME.test(m[1].slice(0, at)) && LOCKED.test(m[1].slice(at + 1))
   );
 }
 
@@ -336,6 +335,118 @@ function projectPath(p) {
 // --- the lockfile -------------------------------------------------------------------
 
 const DEP_FIELDS = ['dependencies', 'devDependencies', 'optionalDependencies'];
+
+/**
+ * The `packages` and `snapshots` of one lockfile document: registry
+ * packages by integrity hash, and snapshots of those packages only.
+ */
+function checkPackages(lock, F) {
+  const packages = lock.get('packages') ?? new Map();
+  if (!isMap(packages)) refuse(`${F}: packages is not a mapping`);
+  for (const [id, pkg] of packages) {
+    const where = `${F} package ${id}`;
+    const at = id.lastIndexOf('@');
+    const name = id.slice(0, at);
+    if (at <= 0 || !NAME.test(name) || !LOCKED.test(id.slice(at + 1))) {
+      refuse(`${where}: not a registry package \`name@version\``);
+    }
+    only(
+      pkg,
+      [
+        'resolution',
+        'engines',
+        'cpu',
+        'os',
+        'libc',
+        'hasBin',
+        'deprecated',
+        'peerDependencies',
+        'peerDependenciesMeta',
+        'bundledDependencies',
+      ],
+      where,
+    );
+    // THE RESOLUTION, EXACTLY. One key. Anything else — a `type`, a `repo`,
+    // a `commit`, a `directory`, a `path`, a `tarball` —
+    // selects a fetcher other than the registry's.
+    const resolution = pkg.get('resolution');
+    if (!isMap(resolution) || resolution.size !== 1) {
+      refuse(
+        `${where}: its resolution is not exactly one of the allowed shapes`,
+      );
+    }
+    const [[kind, value]] = [...resolution];
+    if (kind !== 'integrity' || !INTEGRITY.test(value)) {
+      refuse(
+        `${where}: its resolution is not exactly one of the allowed shapes`,
+      );
+    }
+    for (const field of ['engines', 'peerDependencies']) {
+      const m = pkg.get(field) ?? new Map();
+      if (!isMap(m)) refuse(`${where}: ${field} is not a mapping`);
+      for (const v of m.values()) {
+        if (
+          !isString(v) ||
+          !/^[A-Za-z0-9 .<>=^~|*+:-]+$/.test(v) ||
+          v.includes('//')
+        ) {
+          refuse(`${where}: ${field} holds something that is not a range`);
+        }
+      }
+    }
+    const meta = pkg.get('peerDependenciesMeta') ?? new Map();
+    if (!isMap(meta)) refuse(`${where}: peerDependenciesMeta is not a mapping`);
+    for (const m of meta.values()) {
+      only(m, ['optional'], where);
+    }
+    for (const field of ['cpu', 'os', 'libc', 'bundledDependencies']) {
+      const list = pkg.get(field) ?? [];
+      if (!Array.isArray(list)) refuse(`${where}: ${field} is not a list`);
+    }
+    if (!['true', 'false', undefined].includes(pkg.get('hasBin'))) {
+      refuse(`${where}: hasBin is not a boolean`);
+    }
+    // `deprecated` is the registry's free text; nothing reads it as a path.
+    if (pkg.has('deprecated') && !isString(pkg.get('deprecated'))) {
+      refuse(`${where}: deprecated is not text`);
+    }
+  }
+
+  const snapshots = lock.get('snapshots') ?? new Map();
+  if (!isMap(snapshots)) refuse(`${F}: snapshots is not a mapping`);
+  for (const [id, snap] of snapshots) {
+    const where = `${F} snapshot ${id}`;
+    const m = /^([^()]+)(.*)$/.exec(id);
+    if (!m || !PEERS.test(m[2]) || !packages.has(m[1])) {
+      refuse(`${where}: not a snapshot of a package this lockfile locks`);
+    }
+    only(
+      snap,
+      [
+        'dependencies',
+        'optionalDependencies',
+        'transitivePeerDependencies',
+        'optional',
+      ],
+      where,
+    );
+    for (const field of ['dependencies', 'optionalDependencies']) {
+      const deps = snap.get(field) ?? new Map();
+      if (!isMap(deps)) refuse(`${where}: ${field} is not a mapping`);
+      for (const [name, version] of deps) {
+        if (!NAME.test(name) || !isString(version) || !lockedVersion(version)) {
+          refuse(`${where}: ${name} is not a registry version`);
+        }
+      }
+    }
+    const peers = snap.get('transitivePeerDependencies') ?? [];
+    if (!Array.isArray(peers))
+      refuse(`${where}: transitivePeerDependencies is not a list`);
+    if (!['true', 'false', undefined].includes(snap.get('optional'))) {
+      refuse(`${where}: optional is not a boolean`);
+    }
+  }
+}
 
 /**
  * Check a parsed `pnpm-lock.yaml`. Returns the project paths it installs for.
@@ -428,131 +539,110 @@ export function checkLockfile(lock) {
     }
   }
 
-  const packages = lock.get('packages') ?? new Map();
-  if (!isMap(packages)) refuse(`${F}: packages is not a mapping`);
-  for (const [id, pkg] of packages) {
-    const where = `${F} package ${id}`;
-    const at = id.lastIndexOf('@');
-    const name = id.slice(0, at);
-    if (at <= 0 || !NAME.test(name) || !VERSION.test(id.slice(at + 1))) {
-      refuse(`${where}: not a registry package \`name@version\``);
-    }
-    only(
-      pkg,
-      [
-        'resolution',
-        'engines',
-        'cpu',
-        'os',
-        'libc',
-        'hasBin',
-        'deprecated',
-        'peerDependencies',
-        'peerDependenciesMeta',
-        'bundledDependencies',
-      ],
-      where,
-    );
-    // THE RESOLUTION, EXACTLY. One key. Anything else — a `type`, a `repo`,
-    // a `commit`, a `directory`, a `path`, a `tarball` of any other kind —
-    // selects a fetcher other than the registry's.
-    const resolution = pkg.get('resolution');
-    if (!isMap(resolution) || resolution.size !== 1) {
-      refuse(
-        `${where}: its resolution is not exactly one of the allowed shapes`,
-      );
-    }
-    const [[kind, value]] = [...resolution];
-    const integrity = kind === 'integrity' && INTEGRITY.test(value);
-    // The address is the registry, the package's own name, `/-/` and one
-    // file name: nothing in it is free but that file name.
-    const own = `${BUF_REGISTRY}${name}/-/`;
-    const buf =
-      kind === 'tarball' &&
-      BUF_NAME.test(name) &&
-      value.startsWith(own) &&
-      BUF_FILE.test(value.slice(own.length));
-    if (!integrity && !buf) {
-      refuse(
-        `${where}: its resolution is not exactly one of the allowed shapes`,
-      );
-    }
-    for (const field of ['engines', 'peerDependencies']) {
-      const m = pkg.get(field) ?? new Map();
-      if (!isMap(m)) refuse(`${where}: ${field} is not a mapping`);
-      for (const v of m.values()) {
-        if (
-          !isString(v) ||
-          !/^[A-Za-z0-9 .<>=^~|*+:-]+$/.test(v) ||
-          v.includes('//')
-        ) {
-          refuse(`${where}: ${field} holds something that is not a range`);
-        }
-      }
-    }
-    const meta = pkg.get('peerDependenciesMeta') ?? new Map();
-    if (!isMap(meta)) refuse(`${where}: peerDependenciesMeta is not a mapping`);
-    for (const m of meta.values()) {
-      only(m, ['optional'], where);
-    }
-    for (const field of ['cpu', 'os', 'libc', 'bundledDependencies']) {
-      const list = pkg.get(field) ?? [];
-      if (!Array.isArray(list)) refuse(`${where}: ${field} is not a list`);
-    }
-    if (!['true', 'false', undefined].includes(pkg.get('hasBin'))) {
-      refuse(`${where}: hasBin is not a boolean`);
-    }
-    // `deprecated` is the registry's free text; nothing reads it as a path.
-    if (pkg.has('deprecated') && !isString(pkg.get('deprecated'))) {
-      refuse(`${where}: deprecated is not text`);
-    }
-  }
-
-  const snapshots = lock.get('snapshots') ?? new Map();
-  if (!isMap(snapshots)) refuse(`${F}: snapshots is not a mapping`);
-  for (const [id, snap] of snapshots) {
-    const where = `${F} snapshot ${id}`;
-    const m = /^([^()]+)(.*)$/.exec(id);
-    if (!m || !PEERS.test(m[2]) || !packages.has(m[1])) {
-      refuse(`${where}: not a snapshot of a package this lockfile locks`);
-    }
-    only(
-      snap,
-      [
-        'dependencies',
-        'optionalDependencies',
-        'transitivePeerDependencies',
-        'optional',
-      ],
-      where,
-    );
-    for (const field of ['dependencies', 'optionalDependencies']) {
-      const deps = snap.get(field) ?? new Map();
-      if (!isMap(deps)) refuse(`${where}: ${field} is not a mapping`);
-      for (const [name, version] of deps) {
-        if (!NAME.test(name) || !isString(version) || !lockedVersion(version)) {
-          refuse(`${where}: ${name} is not a registry version`);
-        }
-      }
-    }
-    const peers = snap.get('transitivePeerDependencies') ?? [];
-    if (!Array.isArray(peers))
-      refuse(`${where}: transitivePeerDependencies is not a list`);
-    if (!['true', 'false', undefined].includes(snap.get('optional'))) {
-      refuse(`${where}: optional is not a boolean`);
-    }
-  }
+  checkPackages(lock, F);
   return [...importers.keys()];
+}
+
+/**
+ * Read `pnpm-lock.yaml` as pnpm 12 writes it for a project that pins pnpm:
+ * two documents, each opened by a `---` line. The first locks pnpm itself,
+ * the second the workspace's dependencies. Anything else is refused.
+ */
+export function readLockfile(text) {
+  const F = 'pnpm-lock.yaml';
+  if (!text.startsWith('---\n')) {
+    refuse(`${F}: does not start with the document that pins pnpm`);
+  }
+  const docs = text.slice('---\n'.length).split('\n---\n');
+  if (docs.length !== 2) refuse(`${F}: is not exactly two documents`);
+  return {
+    pin: readStrictYaml(docs[0], `${F} (pnpm)`),
+    deps: readStrictYaml(docs[1], `${F} (dependencies)`),
+  };
+}
+
+// The platform builds of pnpm 12: `@pnpm/exe.linux-x64` and the like.
+const PNPM_EXE = /^@pnpm\/exe\.[a-z0-9]+(-[a-z0-9]+)*$/;
+
+/**
+ * Check the document that locks pnpm: exactly `version`, as the action
+ * fetched it, and no configuration dependency. pnpm runs what this document
+ * locks, so a branch that names another pnpm here is refused rather than
+ * left to a flag.
+ */
+export function checkPnpmLock(lock, version) {
+  const F = 'pnpm-lock.yaml (pnpm)';
+  if (!PNPM_VERSION.test(version ?? '')) {
+    refuse(`no pnpm version to check the lockfile against`);
+  }
+  only(lock, ['lockfileVersion', 'importers', 'packages', 'snapshots'], F);
+  if (lock.get('lockfileVersion') !== '9.0') {
+    refuse(`${F}: lockfileVersion is not '9.0'`);
+  }
+  const importers = lock.get('importers');
+  if (!isMap(importers) || importers.size !== 1 || !importers.has('.')) {
+    refuse(`${F}: importers is not the workspace root alone`);
+  }
+  const root = importers.get('.');
+  only(root, ['configDependencies', 'packageManagerDependencies'], F);
+  // A configuration dependency is fetched and read for settings before
+  // anything else. None, ever.
+  const config = root.get('configDependencies') ?? new Map();
+  if (!isMap(config) || config.size !== 0) {
+    refuse(`${F}: a configuration dependency`);
+  }
+  const pm = root.get('packageManagerDependencies');
+  if (!isMap(pm) || pm.size !== 1 || !pm.has('pnpm')) {
+    refuse(`${F}: packageManagerDependencies is not pnpm alone`);
+  }
+  const pin = pm.get('pnpm');
+  only(pin, ['specifier', 'version'], F);
+  if (pin.get('specifier') !== version || pin.get('version') !== version) {
+    refuse(`${F}: pins a pnpm other than ${version}`);
+  }
+  // Only pnpm and its platform builds, at that version.
+  for (const field of ['packages', 'snapshots']) {
+    const m = lock.get(field);
+    if (!isMap(m)) refuse(`${F}: ${field} is not a mapping`);
+    for (const id of m.keys()) {
+      const at = id.lastIndexOf('@');
+      const name = id.slice(0, at);
+      if (
+        id.slice(at + 1) !== version ||
+        (name !== 'pnpm' && !PNPM_EXE.test(name))
+      ) {
+        refuse(`${F}: ${field} holds ${id}, which is not pnpm ${version}`);
+      }
+    }
+  }
+  checkPackages(lock, F);
 }
 
 // --- the workspace file ---------------------------------------------------------------
 
 export function checkWorkspaceFile(ws) {
   const F = 'pnpm-workspace.yaml';
-  // `packages` is the only key this major reads; `publicHoistPattern` is the
-  // other one this repository's file has. A later major reads settings here,
-  // which is why any other key is refused rather than ignored.
-  only(ws, ['packages', 'publicHoistPattern'], F);
+  // pnpm 12 reads nearly every setting from this file — where to store and
+  // link packages, which registry, configuration dependencies, files to
+  // `include` settings from, runtimes to download, and `python` / `cargo`,
+  // which turn on installing interpreters and toolchains. So only the keys this
+  // repository's file has are allowed, and each is checked below; any other
+  // key is refused rather than ignored.
+  only(
+    ws,
+    [
+      'packages',
+      'publicHoistPattern',
+      'engineStrict',
+      'overrides',
+      'allowBuilds',
+    ],
+    F,
+  );
+  // Stricter is the only direction it may go.
+  if (ws.has('engineStrict') && ws.get('engineStrict') !== 'true') {
+    refuse(`${F}: engineStrict is not true`);
+  }
   const globs = ws.get('packages');
   if (!Array.isArray(globs) || globs.length === 0) {
     refuse(`${F}: lists no packages`);
@@ -575,6 +665,27 @@ export function checkWorkspaceFile(ws) {
       refuse(
         `${F}: publicHoistPattern holds something that is not a name pattern`,
       );
+    }
+  }
+  // Overrides, flat: a selector and a registry range. pnpm also takes a
+  // grouped form (`rules`, `unused`) and other specifiers; neither is used.
+  const overrides = ws.get('overrides') ?? new Map();
+  if (!isMap(overrides)) refuse(`${F}: overrides is not a mapping`);
+  for (const [k, v] of overrides) {
+    if (!isString(v) || !registrySpecifier(v)) {
+      refuse(
+        `${F} overrides: \`${k}\` is not overridden with a registry range`,
+      );
+    }
+  }
+  // Which dependencies may run build scripts. The install runs none
+  // (`--ignore-scripts`); this is read by the builds CI runs. A plain name
+  // and a boolean.
+  const builds = ws.get('allowBuilds') ?? new Map();
+  if (!isMap(builds)) refuse(`${F}: allowBuilds is not a mapping`);
+  for (const [k, v] of builds) {
+    if (!NAME.test(k) || (v !== 'true' && v !== 'false')) {
+      refuse(`${F} allowBuilds: \`${k}\` is not a package name and a boolean`);
     }
   }
 }
@@ -625,7 +736,7 @@ const CHECKED_KEYS = [
   'engines',
   'bin',
   'publishConfig',
-  'pnpm',
+  'packageManager',
   ...MANIFEST_DEP_FIELDS,
 ];
 const PUBLISH_CONFIG_KEYS = [
@@ -651,8 +762,15 @@ const inPackagePath = (p) =>
   /^(\.\/)?[A-Za-z0-9@_-][A-Za-z0-9@_./-]*$/.test(p) &&
   !p.split('/').some((s) => s === '..' || s === '');
 
-/** Check one project's parsed `package.json`. `isRoot`: the workspace root's. */
-export function checkManifest(manifest, file, isRoot) {
+// What `engines` may name. pnpm 12 also reads `engines.runtime`, and
+// downloads the runtime it names.
+const ENGINE_KEYS = ['node', 'npm', 'pnpm'];
+
+/**
+ * Check one project's parsed `package.json`. `isRoot`: the workspace root's.
+ * `pnpm`: the version the action fetched, which the root must pin.
+ */
+export function checkManifest(manifest, file, isRoot, pnpm = null) {
   if (!isObject(manifest)) refuse(`${file}: not a JSON object`);
   const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
   for (const k of Object.keys(manifest)) {
@@ -681,6 +799,19 @@ export function checkManifest(manifest, file, isRoot) {
     ) {
       refuse(`${file}: ${field} is not an object of strings`);
     }
+  }
+  for (const k of Object.keys(manifest.engines ?? {})) {
+    if (!ENGINE_KEYS.includes(k))
+      refuse(`${file}: engines.${k} is not allowed`);
+  }
+  // THE PIN. pnpm 12 switches to the version `packageManager` names, so the
+  // root names exactly the one the action fetched, and no other manifest
+  // names one.
+  if (own(manifest, 'packageManager')) {
+    if (!isRoot) refuse(`${file}: packageManager outside the root manifest`);
+  }
+  if (isRoot && manifest.packageManager !== `pnpm@${pnpm}`) {
+    refuse(`${file}: packageManager is not pnpm@${pnpm}`);
   }
   // A `bin` ENTRY BECOMES A FILE, named after its key, wherever the package
   // is linked. The key is one plain path segment — no scope, no separator —
@@ -728,25 +859,6 @@ export function checkManifest(manifest, file, isRoot) {
     for (const k of Object.keys(pc)) {
       if (!PUBLISH_CONFIG_KEYS.includes(k)) {
         refuse(`${file}: publishConfig.${k} is not allowed`);
-      }
-    }
-  }
-  if (own(manifest, 'pnpm')) {
-    // Only the root's is read for an install, and only `overrides` is used
-    // here. Every other key (patches, extensions, build lists, a runtime to
-    // download) is refused.
-    if (!isRoot) refuse(`${file}: a \`pnpm\` field outside the root manifest`);
-    const cfg = manifest.pnpm;
-    if (!isObject(cfg)) refuse(`${file}: pnpm is not an object`);
-    for (const k of Object.keys(cfg)) {
-      if (k !== 'overrides') refuse(`${file}: pnpm.${k} is not allowed`);
-    }
-    const overrides = cfg.overrides ?? {};
-    if (!isObject(overrides))
-      refuse(`${file}: pnpm.overrides is not an object`);
-    for (const [k, v] of Object.entries(overrides)) {
-      if (!registrySpecifier(v)) {
-        refuse(`${file}: pnpm.overrides \`${k}\` is not a registry range`);
       }
     }
   }
@@ -995,18 +1107,21 @@ export function checkTree(root) {
 }
 
 /** Before the install: the shape of the tree, and everything it is told. */
-export function checkBefore(root) {
+export function checkBefore(root, pnpm) {
   checkTree(root);
-  return checkInputs(root);
+  return checkInputs(root, pnpm);
 }
 
-/** Read and check everything the install reads from the tree at `root`. */
-export function checkInputs(root) {
-  const lock = readStrictYaml(
+/**
+ * Read and check everything the install reads from the tree at `root`.
+ * `pnpm`: the version the action fetched.
+ */
+export function checkInputs(root, pnpm) {
+  const { pin, deps } = readLockfile(
     regularFile(path.join(root, 'pnpm-lock.yaml'), 'pnpm-lock.yaml'),
-    'pnpm-lock.yaml',
   );
-  const importers = checkLockfile(lock);
+  checkPnpmLock(pin, pnpm);
+  const importers = checkLockfile(deps);
   const ws = readStrictYaml(
     regularFile(path.join(root, 'pnpm-workspace.yaml'), 'pnpm-workspace.yaml'),
     'pnpm-workspace.yaml',
@@ -1050,7 +1165,7 @@ export function checkInputs(root) {
       if (err instanceof Refusal) throw err;
       refuse(`${file}: not JSON`);
     }
-    checkManifest(manifest, file, p === '.');
+    checkManifest(manifest, file, p === '.', pnpm);
   }
   return importers;
 }
@@ -1062,11 +1177,10 @@ export function checkInputs(root) {
 export function checkInstalled(root) {
   const real = physical(root);
   const inside = (p) => p === real || p.startsWith(`${real}${path.sep}`);
-  const lock = readStrictYaml(
+  const { deps } = readLockfile(
     regularFile(path.join(root, 'pnpm-lock.yaml'), 'pnpm-lock.yaml'),
-    'pnpm-lock.yaml',
   );
-  for (const p of checkLockfile(lock)) {
+  for (const p of checkLockfile(deps)) {
     const dir = path.join(root, p);
     for (const d of [dir, path.join(dir, 'node_modules')]) {
       if (!existsSync(d)) continue;
@@ -1325,7 +1439,7 @@ export function checkLinks(root, { runnerTemp = '' } = {}) {
 const TRUSTED_CHECKOUT_GIT = /^\.trusted-[^/]+\/\.git$/;
 
 const USAGE =
-  'usage: check-install-inputs.mjs before|installed <root> | snapshot|after <root> <file> [<runner temp> <exclude> <home>]';
+  'usage: check-install-inputs.mjs before <root> <pnpm version> | installed <root> | snapshot|after <root> <file> [<runner temp> <exclude> <home>]';
 
 // "Was this file run, or imported?" The default `realpathSync` on purpose:
 // the question is which file the loader loaded, and that is how the loader
@@ -1342,7 +1456,8 @@ if (
       throw new Refusal(USAGE);
     }
     if (mode === 'before') {
-      checkBefore(root);
+      if (!file) throw new Refusal(USAGE);
+      checkBefore(root, file);
     } else if (mode === 'installed') {
       checkInstalled(root);
     } else {

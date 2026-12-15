@@ -7,6 +7,10 @@ and Yorkie JS SDK adheres to [Semantic Versioning](https://semver.org/spec/v2.0.
 
 ## [Unreleased]
 
+### Changed
+
+- The offline persistence guard has applied across the whole process on Node.js 24.5 and later since it shipped: Node 24.5 added the Web Locks API that `WebLocksSessionLock` uses. A second `Client` with the same API key and `key` and a `store` that attaches a document the first still holds fails with `ErrDocumentOpenElsewhere`, as a second browser tab does; earlier Node versions have no Web Locks and skip the guard. Detach or deactivate the first client, or pass a `sessionLock` of your own (for example a no-op in tests). The error message now says "another tab or another client of this process".
+
 ## [v0.7.33] - 2026-12-14
 
 ### Added

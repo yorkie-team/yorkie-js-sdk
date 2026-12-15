@@ -19,9 +19,8 @@ jobs:
       - name: Checkout 🛎️
         uses: actions/checkout@v4
 
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 9
+      # No `version`: it reads `packageManager` from package.json.
+      - uses: pnpm/action-setup@v6
 
       - name: Setup Node 🔧
         uses: actions/setup-node@v4

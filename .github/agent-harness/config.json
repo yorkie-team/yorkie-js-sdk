@@ -90,6 +90,7 @@
     "sharedPrimitivesNote": "This\n  repo layers JSON-like → CRDT → Common, and the shared primitives live in\n  `packages/sdk/src/` (`document/crdt/`, `document/json/`, `util/`).",
     "diffExcludes": [
       "packages/sdk/src/api/yorkie/v1/*_pb.ts",
+      "packages/sdk/src/api/google/rpc/*_pb.ts",
       "packages/schema/antlr/*.ts",
       "packages/schema/antlr/*.interp",
       "packages/schema/antlr/*.tokens"
@@ -102,7 +103,7 @@
     "integrationWarning": "Do NOT run the integration suites (`pnpm sdk test`, `pnpm prosemirror test`): they need a Yorkie server and MongoDB this job does not stand up",
     "integrationRerunBy": "them in CI",
     "ciFailureNote": "If the failure is in one of them, fix it from the diagnosis and let CI confirm.",
-    "generatedCodeNote": "Never hand-edit generated code: packages/sdk/src/api/yorkie/v1/*_pb.ts (from `pnpm sdk build:proto`) or packages/schema/antlr/*.ts (from `pnpm schema build:schema`). The `.proto` files beside the SDK's generated code are copies: their source of truth is the server repository, yorkie-team/yorkie.",
+    "generatedCodeNote": "Never hand-edit generated code: packages/sdk/src/api/yorkie/v1/*_pb.ts and packages/sdk/src/api/google/rpc/*_pb.ts (from `pnpm sdk build:proto`) or packages/schema/antlr/*.ts (from `pnpm schema build:schema`). The `.proto` files beside the SDK's generated code are copies: their source of truth is the server repository, yorkie-team/yorkie, except google/rpc/error_details.proto, a copy from googleapis.",
     "apiChangeNote": "If the issue requires an API change, say so on the issue and stop rather than working around it.",
     "keepReproducerAs": "Keep it as `it.fails(...)` with a comment naming the finding",
     "disabledTestForms": "turns into `.skip`/`.todo`",

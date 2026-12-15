@@ -18,7 +18,8 @@
 // offline persistence path. They exercise the `SessionLock` abstraction and
 // `acquireSessionLock` — the guard decision itself — directly (acquire → held →
 // fail-fast → release → re-acquire), plus the no-op fallback when
-// `navigator.locks` is absent.
+// `navigator.locks` is absent (Node before 24.5, older browsers) and, where
+// the runtime has it (Node 24.5+), the real lock.
 //
 // `acquireSessionLock` is the *same function* `attach()` calls, not a model of
 // it. That matters more here than the usual preference: these tests used to
@@ -176,7 +177,7 @@ describe('WebLocksSessionLock', () => {
   });
 
   it('is a no-op when navigator.locks is unavailable (non-browser)', async () => {
-    // No `navigator` global (Node-like): acquire must resolve a usable handle,
+    // No `navigator` global (Node before 24.5): acquire must resolve a usable handle,
     // never throw, so non-browser usage is unaffected.
     vi.stubGlobal('navigator', undefined);
     const lock = new WebLocksSessionLock();
@@ -185,6 +186,26 @@ describe('WebLocksSessionLock', () => {
     // release is a no-op but must not throw.
     handle!.release();
   });
+
+  // The runtime's own Web Locks, unstubbed: Node 24.5+ has them, and there a
+  // held lock spans the process, so a second acquire of the same name fails
+  // until the first is released.
+  it.skipIf(!globalThis.navigator?.locks)(
+    "holds the runtime's own lock until release",
+    async () => {
+      const lock = new WebLocksSessionLock();
+      const name = `yorkie-session:real-lock-test/${Date.now()}`;
+      const first = await lock.acquire(name);
+      assert.isDefined(first);
+      assert.isUndefined(await lock.acquire(name));
+      first!.release();
+      // The Web Lock is let go once the held promise settles.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const again = await lock.acquire(name);
+      assert.isDefined(again);
+      again!.release();
+    },
+  );
 
   it('is a no-op when navigator exists without the locks API', async () => {
     vi.stubGlobal('navigator', {} as Navigator);

@@ -24,9 +24,8 @@ jobs:
           # This job runs the pull request's own build and scripts.
           persist-credentials: false
 
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 9
+      # No `version`: it reads `packageManager` from package.json.
+      - uses: pnpm/action-setup@v6
 
       - uses: actions/setup-node@v4
         with:
@@ -56,8 +55,14 @@ jobs:
     # ubuntu-latest carries 7.0.14 or later. Same fix as yorkie#2264.
     runs-on: ubuntu-22.04
     strategy:
+      # Each leg reports on its own: a failure on one Node must not cancel
+      # the other, or the 24.x result is lost whenever 22.x fails.
+      fail-fast: false
       matrix:
-        node-version: [22.x]
+        # 24.x as well: Node 24.5 added the Web Locks API, which turns the
+        # offline session guard from a no-op into a real lock, and only a
+        # run on 24 shows a test that leaks one.
+        node-version: [22.x, 24.x]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -71,9 +76,8 @@ jobs:
           # workflow here already does.
           persist-credentials: false
 
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 9
+      # No `version`: it reads `packageManager` from package.json.
+      - uses: pnpm/action-setup@v6
 
       - name: Use Node.js ${{ matrix.node-version }}
         uses: actions/setup-node@v4
@@ -130,6 +134,8 @@ jobs:
           }
           pnpm sdk test:ci
       - name: Upload coverage to Codecov
+        # One upload per commit; the 24.x leg is there for its test results.
+        if: matrix.node-version == '22.x'
         uses: codecov/codecov-action@v5
         with:
           files: ./coverage/lcov.info
@@ -173,4 +179,5 @@ jobs:
           pnpm devtools build
 
       - name: Run benchmark
+        if: matrix.node-version == '22.x'
         run: pnpm sdk test:bench

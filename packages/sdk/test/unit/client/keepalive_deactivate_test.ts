@@ -19,7 +19,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { create } from '@bufbuild/protobuf';
 import { ConnectError, Code as ConnectCode } from '@connectrpc/connect';
-import { ErrorInfoSchema } from '@buf/googleapis_googleapis.bufbuild_es/google/rpc/error_details_pb';
+import { ErrorInfoSchema } from '@yorkie-js/sdk/src/api/google/rpc/error_details_pb';
 import yorkie from '@yorkie-js/sdk/src/yorkie';
 import { ClientStatus, SyncMode } from '@yorkie-js/sdk/src/client/client';
 import { ChannelStatus } from '@yorkie-js/sdk/src/channel/channel';

@@ -80,7 +80,8 @@ The upstream work is merged (yorkie#2352 to yorkie#2356). Source commit:
 - [x] Re-read the five call sites of the toolchain action: agent-fix now
       re-verifies the checked-out commit before the toolchain instead of
       after; the other four are unchanged; the action's assumptions hold
-- [ ] Re-audit the install step before any move off pnpm 9
+- [x] Re-audit the install step before any move off pnpm 9 (done for pnpm
+      12 in `20261215-pnpm-12-todo.md`)
 - [ ] Open the PR; merge with the pipeline paused and drained
 - [ ] Watch the first live run of each arm: the toolchain action on a runner
       (`pnpm/action-setup`, `github.action_path` from `.trusted-toolchain`),

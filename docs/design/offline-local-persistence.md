@@ -1,6 +1,6 @@
 ---
 created: 2026-09-04
-updated: 2026-10-05
+updated: 2026-12-15
 tags: [offline, persistence, storage, indexeddb, actor]
 ---
 
@@ -251,10 +251,12 @@ resumed `clientSeq`.
 
 Guard with a **single-active-session lease**. The shipped MVP is **fail-fast**:
 on the store-backed path, `attach` acquires a Web Lock keyed by
-`apiKey/clientKey/docKey` (`WebLocksSessionLock`, injectable; a no-op in
-non-browser runtimes) and holds it for the attachment's lifetime, releasing on
+`apiKey/clientKey/docKey` (`WebLocksSessionLock`, injectable; a no-op where
+the runtime has no Web Locks API, and process-wide in Node 24.5+, which has
+one) and holds it for the attachment's lifetime, releasing on
 detach/deactivate. A second tab of the same client+doc cannot acquire the lock,
-so its `attach` **rejects with a clear "already open in another tab" error**
+so its `attach` **rejects with a clear "already open in another tab or another
+client of this process" error**
 rather than driving concurrent sync on a shared checkpoint. Leader hand-off and
 an observe/read-only mode (so a background tab follows instead of erroring) are a
 follow-up on top of this guard.

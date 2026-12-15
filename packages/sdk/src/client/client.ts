@@ -409,8 +409,9 @@ export interface ClientOptions {
    * colliding `clientSeq` values — silent edit loss. On `attach` the client
    * acquires a lock keyed by `apiKey/clientKey/docKey` and holds it for the
    * attachment lifetime; if it is already held (another tab) the attach fails
-   * fast. The default {@link WebLocksSessionLock} uses the Web Locks API and is
-   * a no-op in non-browser runtimes; inject a fake for testing. Ignored when
+   * fast. The default {@link WebLocksSessionLock} uses the Web Locks API: a
+   * no-op where the runtime lacks it (Node before 24.5), process-wide in Node
+   * 24.5+. Inject a fake for testing. Ignored when
    * `store` is unset (non-persistence clients keep today's behavior).
    */
   sessionLock?: SessionLock;
@@ -1581,7 +1582,7 @@ export class Client {
         // a second tab of the same offline-persistence client fails fast instead
         // of driving sync on a shared checkpoint. Only on the store-backed path:
         // non-store clients keep today's behavior (no guard). The Web Locks
-        // default is a no-op in non-browser runtimes.
+        // default is a no-op where the runtime has no Web Locks API.
         if (this.store) {
           const lockName =
             'yorkie-session:' +

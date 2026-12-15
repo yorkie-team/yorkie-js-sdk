@@ -1,2 +1,2 @@
-engine-strict=true
-@buf:registry=https://buf.build/gen/npm/v1
+# pnpm reads only auth, registry and network settings from here. Every
+# other pnpm setting lives in pnpm-workspace.yaml.

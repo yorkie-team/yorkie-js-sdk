@@ -18,10 +18,11 @@
 #
 # THE RUNNER DOES NOTHING WITH THE BRANCH'S FILES. One step, in this order:
 #
-#   on the runner   1. fetch pnpm: one fixed file from the npm registry,
-#                      checked against the hash pinned below, unpacked under
-#                      the runner's temp directory, and put on the PATH of
-#                      later steps through a launcher written here;
+#   on the runner   1. fetch pnpm: one fixed file from the npm registry (the
+#                      native Linux x64 build), checked against the hash
+#                      pinned below, unpacked under the runner's temp
+#                      directory, and put on the PATH of later steps through a
+#                      launcher written here;
 #                   2. record what must not change (see the tripwire);
 #   in a container  3. check the branch's lockfile, workspace file and
 #                      manifests against an allow-list, install, and check
@@ -75,17 +76,21 @@
 #
 # NODE IS NOT SET UP HERE. Every job that calls this action has already run
 # `actions/setup-node` for the harness scripts, with the Node `ci.yml`'s build
-# job uses, and without a cache. The launcher this step writes runs pnpm with
-# that Node.
+# job uses, and without a cache. pnpm itself is native and needs no Node; the
+# scripts it runs use that Node.
 #
 # NO OTHER ACTION, AND NO CACHE. This file has no `uses:`: an action that
 # sets a package manager up reads the workspace to do it. And a cache post
 # step would SAVE a store after the agent ran, under a key the agent controls
 # through `pnpm-lock.yaml`, in a scope `ci.yml` and the npm publish restore.
 #
-# THIS WAS AUDITED AGAINST PNPM 9, which reads settings from `.npmrc` and the
-# command line only. A later major reads more of them from files the branch
-# controls, so moving the version below means auditing `entry.sh` and the
+# THIS WAS AUDITED AGAINST PNPM 12 (2026-12, moving from 9). pnpm 12 reads
+# nearly every setting from `pnpm-workspace.yaml`, switches to the pnpm that
+# `packageManager` and the lockfile pin, and can download a runtime a manifest
+# asks for — all from files the branch controls. The checker allows only the
+# workspace keys this repository uses, holds the pin to the version below and
+# refuses a runtime request; `entry.sh` makes a pin or runtime mismatch fail
+# rather than fetch. Moving the major means auditing `entry.sh` and the
 # checker again; `repo.test.mjs` fails on any other major to say so.
 #
 # `.github/agent-harness/repo.test.mjs` pins all of this: the pnpm version and
@@ -109,9 +114,10 @@ runs:
         # library the runner has, so what is installed runs on the runner.
         IMAGE: node:22-bookworm-slim@sha256:e9f565d32859f0cbfb52125eafe8be39390f24dac302dc3cdf566e8ba3ab21ee
         # pnpm, exactly: the version and the registry's own hash of its
-        # tarball. They change together or not at all.
-        PNPM_VERSION: 9.15.9
-        PNPM_INTEGRITY: sha512-aARhQYk8ZvrQHAeSMRKOmvuJ74fiaR1p5NQO7iKJiClf1GghgbrlW1hBjDolO95lpQXsfF+UA+zlzDzTfc8lMQ==
+        # native Linux x64 build (`@pnpm/exe.linux-x64`). They change
+        # together or not at all, and with `packageManager` in package.json.
+        PNPM_VERSION: 12.29.0
+        PNPM_INTEGRITY: sha512-mDruKCmsGUqjfdPn8UuE8f/AyzOnM4jOOcV+biMlUwTZ2JnmZJ2z0Jn0aszNxaMiBR7np8qKvUq+hp+zHYbTQQ==
       run: |
         set -euo pipefail
         refuse() {
@@ -132,7 +138,7 @@ runs:
         case "$root" in *..*) refuse "the workspace path holds a parent-directory component" ;; esac
         if [ -L "$root" ]; then refuse "the workspace path is a symbolic link"; fi
         case "$temp" in /*) ;; *) refuse "RUNNER_TEMP is not an absolute path" ;; esac
-        case "$PNPM_VERSION" in 9.*) ;; *) refuse "pnpm is not major 9" ;; esac
+        case "$PNPM_VERSION" in 12.*) ;; *) refuse "pnpm is not major 12" ;; esac
         # NOT IN THE WORKSPACE. Every command below runs from the runner's
         # temp directory.
         cd "$temp"
@@ -156,18 +162,21 @@ runs:
         # 1. PNPM. One fixed file from the registry, checked against the hash
         # pinned above before anything is unpacked, into a directory of its
         # own. Nothing here reads the workspace or a setting from anywhere.
+        # pnpm 12 is a native executable: the `pnpm` package is only a
+        # launcher that fetches it, so this takes the platform build itself.
         tools="$(mktemp -d "$temp/agent-pnpm.XXXXXX")"
         chmod 755 "$tools"
         env -i PATH="$PATH" curl -q --fail --silent --show-error --proto '=https' --tlsv1.2 --retry 3 --max-time 120 \
-          --output "$work/pnpm.tgz" "https://registry.npmjs.org/pnpm/-/pnpm-$PNPM_VERSION.tgz"
+          --output "$work/pnpm.tgz" "https://registry.npmjs.org/@pnpm/exe.linux-x64/-/exe.linux-x64-$PNPM_VERSION.tgz"
         actual="sha512-$(env -i PATH="$PATH" openssl dgst -sha512 -binary "$work/pnpm.tgz" | env -i PATH="$PATH" openssl base64 -A)"
         [ "$actual" = "$PNPM_INTEGRITY" ] || refuse "the pnpm tarball is not the one pinned (its hash differs)"
         mkdir "$tools/pnpm" "$tools/bin"
         env -i PATH="$PATH" tar -xzf "$work/pnpm.tgz" -C "$tools/pnpm" --strip-components 1
-        [ -f "$tools/pnpm/bin/pnpm.cjs" ] || refuse "the pnpm tarball does not hold bin/pnpm.cjs"
-        # For the steps after this one: `pnpm` is this copy, run by the Node
-        # the job set up.
-        printf '#!/bin/sh\nexec node "%s/pnpm/bin/pnpm.cjs" "$@"\n' "$tools" > "$tools/bin/pnpm"
+        if [ ! -f "$tools/pnpm/pnpm" ] || [ -L "$tools/pnpm/pnpm" ] || [ ! -x "$tools/pnpm/pnpm" ]; then
+          refuse "the pnpm tarball does not hold an executable pnpm"
+        fi
+        # For the steps after this one: `pnpm` is this copy.
+        printf '#!/bin/sh\nexec "%s/pnpm/pnpm" "$@"\n' "$tools" > "$tools/bin/pnpm"
         chmod 755 "$tools/bin/pnpm"
         echo "$tools/bin" >> "$GITHUB_PATH"
 
@@ -216,7 +225,7 @@ runs:
           --volume "$tools/pnpm:/opt/pnpm:ro" \
           --entrypoint sh \
           "$IMAGE" \
-          /opt/agent-toolchain/entry.sh "$root"
+          /opt/agent-toolchain/entry.sh "$root" "$PNPM_VERSION"
 
         # 4. THE COMPARISON. Nothing after the container writes to the
         # workspace; this reads names, kinds and link targets in it.

@@ -406,7 +406,7 @@ const CI_DEFINING = [
   // graded by the build succeeding, and stay reviewable rather than refused.
   'examples/*/package.json',
   // The dependency graph CI installs before it runs anything, and where it
-  // installs it from (`.npmrc` names a registry for the `@buf` scope).
+  // installs it from.
   'pnpm-lock.yaml',
   'pnpm-workspace.yaml',
   '.npmrc',
@@ -1563,6 +1563,7 @@ test('the commands the fixer prompts name are scripts this repository has', () =
   // The generated-code rule names the generated files and their sources.
   for (const f of [
     'packages/sdk/src/api/yorkie/v1/resources_pb.ts',
+    'packages/sdk/src/api/google/rpc/error_details_pb.ts',
     'packages/schema/antlr/YorkieSchemaParser.ts',
   ]) {
     assert.ok(tracked.includes(f), `${f} is no longer tracked`);
@@ -1570,6 +1571,10 @@ test('the commands the fixer prompts name are scripts this repository has', () =
   assert.match(
     CONFIG.fixer.generatedCodeNote,
     /packages\/sdk\/src\/api\/yorkie\/v1\/\*_pb\.ts/,
+  );
+  assert.match(
+    CONFIG.fixer.generatedCodeNote,
+    /packages\/sdk\/src\/api\/google\/rpc\/\*_pb\.ts/,
   );
   assert.match(
     CONFIG.fixer.generatedCodeNote,
@@ -1686,7 +1691,7 @@ test('the toolchain action is one step, and the runner does nothing with the bra
   );
   const RECORD = '"$root" "$work/before.json" "$temp" "$work" "${HOME:-}"';
   assert.deepEqual(viaEnv.slice(0, 4), [
-    'PATH="$PATH" curl -q --fail --silent --show-error --proto \'=https\' --tlsv1.2 --retry 3 --max-time 120 --output "$work/pnpm.tgz" "https://registry.npmjs.org/pnpm/-/pnpm-$PNPM_VERSION.tgz"',
+    'PATH="$PATH" curl -q --fail --silent --show-error --proto \'=https\' --tlsv1.2 --retry 3 --max-time 120 --output "$work/pnpm.tgz" "https://registry.npmjs.org/@pnpm/exe.linux-x64/-/exe.linux-x64-$PNPM_VERSION.tgz"',
     'PATH="$PATH" openssl dgst -sha512 -binary "$work/pnpm.tgz"',
     'PATH="$PATH" openssl base64 -A',
     'PATH="$PATH" tar -xzf "$work/pnpm.tgz" -C "$tools/pnpm" --strip-components 1',
@@ -1718,7 +1723,7 @@ test('the toolchain action is one step, and the runner does nothing with the bra
   assert.match(script, /tools="\$\(mktemp -d "\$temp\/agent-pnpm\.XXXXXX"\)"/);
   assert.match(
     script,
-    /printf '#!\/bin\/sh\\nexec node "%s\/pnpm\/bin\/pnpm\.cjs" "\$@"\\n' "\$tools" > "\$tools\/bin\/pnpm"/,
+    /printf '#!\/bin\/sh\\nexec "%s\/pnpm\/pnpm" "\$@"\\n' "\$tools" > "\$tools\/bin\/pnpm"/,
   );
   const pathWrites = [...script.matchAll(/^[^\n]*GITHUB_PATH[^\n]*$/gm)].map(
     (m) => m[0].trim(),
@@ -1758,7 +1763,7 @@ test('the toolchain action is one step, and the runner does nothing with the bra
       '--volume "$tools/pnpm:/opt/pnpm:ro"',
       '--entrypoint sh',
       '"$IMAGE"',
-      '/opt/agent-toolchain/entry.sh "$root"',
+      '/opt/agent-toolchain/entry.sh "$root" "$PNPM_VERSION"',
     ].join(' '),
   );
   assert.equal((script.match(/\bdocker run\b/g) ?? []).length, 1);
@@ -1868,9 +1873,10 @@ test('the toolchain action is one step, and the runner does nothing with the bra
   assert.deepEqual(entry, [
     'set -eu',
     'root="$1"',
+    'version="$2"',
     'cd "$root"',
-    'node /opt/agent-toolchain/check-install-inputs.mjs before "$root"',
-    'node /opt/pnpm/bin/pnpm.cjs install --frozen-lockfile --ignore-scripts --ignore-pnpmfile --config.manage-package-manager-versions=false --config.modules-dir=node_modules --config.virtual-store-dir=node_modules/.pnpm --config.store-dir=/tmp/pnpm-store',
+    'node /opt/agent-toolchain/check-install-inputs.mjs before "$root" "$version"',
+    '/opt/pnpm/pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile --pm-on-fail=error --runtime-on-fail=error --no-runtime --config.update-notifier=false --config.engine-strict=true --config.modules-dir=node_modules --config.virtual-store-dir=node_modules/.pnpm --config.store-dir=/tmp/pnpm-store',
     'node /opt/agent-toolchain/check-install-inputs.mjs installed "$root"',
   ]);
 
@@ -1885,41 +1891,100 @@ test('the toolchain action is one step, and the runner does nothing with the bra
 // What the trees below start from: a root and one package, the lockfile and
 // the workspace file in the style pnpm writes, shaped like this repository's.
 const HASH = `sha512-${'A'.repeat(86)}==`;
+// The pnpm the action pins, which the trees pin too.
+const PNPM = /\n {8}PNPM_VERSION: (\S+)\n/.exec(
+  readFileSync(path.join(ACTION_DIR, 'action.yml'), 'utf8'),
+)[1];
+// The lockfile's first document, as pnpm 12 writes it for a project that
+// pins pnpm: pnpm and one platform build of it, at that version.
+const PIN_DOC = [
+  '---',
+  "lockfileVersion: '9.0'",
+  '',
+  'importers:',
+  '',
+  '  .:',
+  '    configDependencies: {}',
+  '    packageManagerDependencies:',
+  '      pnpm:',
+  `        specifier: ${PNPM}`,
+  `        version: ${PNPM}`,
+  '',
+  'packages:',
+  '',
+  `  '@pnpm/exe.linux-x64@${PNPM}':`,
+  `    resolution: {integrity: sha512-${'P'.repeat(86)}==}`,
+  '    cpu: [x64]',
+  '    os: [linux]',
+  '    libc: [glibc]',
+  '',
+  `  pnpm@${PNPM}:`,
+  `    resolution: {integrity: sha512-${'Q'.repeat(86)}==}`,
+  '    hasBin: true',
+  '',
+  'snapshots:',
+  '',
+  `  '@pnpm/exe.linux-x64@${PNPM}':`,
+  '    optional: true',
+  '',
+  `  pnpm@${PNPM}:`,
+  '    optionalDependencies:',
+  `      '@pnpm/exe.linux-x64': ${PNPM}`,
+  '',
+  '',
+].join('\n');
+const DEPS_DOC = [
+  "lockfileVersion: '9.0'",
+  '',
+  'settings:',
+  '  autoInstallPeers: true',
+  '  excludeLinksFromLockfile: false',
+  '',
+  'importers:',
+  '',
+  '  .:',
+  '    devDependencies:',
+  '      dep:',
+  '        specifier: ^1.0.0',
+  '        version: 1.0.0',
+  '      sdk:',
+  '        specifier: workspace:*',
+  '        version: link:packages/sdk',
+  '',
+  '  packages/sdk: {}',
+  '',
+  'packages:',
+  '',
+  '  dep@1.0.0:',
+  `    resolution: {integrity: ${HASH}}`,
+  '',
+  'snapshots:',
+  '',
+  '  dep@1.0.0: {}',
+  '',
+].join('\n');
 const TREE = {
-  workspace: "packages:\n  - 'packages/*'\n  - '!**/test/**'\n",
-  lockfile: [
-    "lockfileVersion: '9.0'",
+  // `packages` last: cases below add a glob by appending one.
+  workspace: [
+    'engineStrict: true',
     '',
-    'settings:',
-    '  autoInstallPeers: true',
-    '  excludeLinksFromLockfile: false',
+    'overrides:',
+    "  'dep@<1.0.0': '>=1.0.0 <2.0.0'",
     '',
-    'importers:',
-    '',
-    '  .:',
-    '    devDependencies:',
-    '      dep:',
-    '        specifier: ^1.0.0',
-    '        version: 1.0.0',
-    '      sdk:',
-    '        specifier: workspace:*',
-    '        version: link:packages/sdk',
-    '',
-    '  packages/sdk: {}',
+    'allowBuilds:',
+    '  dep: true',
     '',
     'packages:',
-    '',
-    '  dep@1.0.0:',
-    `    resolution: {integrity: ${HASH}}`,
-    '',
-    'snapshots:',
-    '',
-    '  dep@1.0.0: {}',
+    "  - 'packages/*'",
+    "  - '!**/test/**'",
     '',
   ].join('\n'),
+  deps: DEPS_DOC,
+  lockfile: `${PIN_DOC}---\n${DEPS_DOC}`,
   root: {
     name: 'root',
     private: true,
+    packageManager: `pnpm@${PNPM}`,
     devDependencies: { dep: '^1.0.0', sdk: 'workspace:*' },
   },
   sdk: { name: 'sdk', version: '1.0.0' },
@@ -1974,7 +2039,7 @@ function installStep() {
     'extra',
     'home',
     'work/_temp/agent-tools',
-    'tgz/package/bin',
+    'tgz/package',
   ]) {
     mkdirSync(path.join(base, d), { recursive: true });
   }
@@ -1987,19 +2052,20 @@ function installStep() {
       .replaceAll('/opt/agent-toolchain', actionDir)
       .replaceAll('/opt/pnpm', '$OPT_PNPM'),
   );
-  // The stand-in for pnpm: it is told nothing through its environment, so it
-  // finds its record, and any extra thing to do, by the name of the case
-  // directory it is run in.
+  // The stand-in for pnpm, an executable as the native build is: it is told
+  // nothing through its environment, so it finds its record, and any extra
+  // thing to do, by the name of the case directory it is run in.
   writeFileSync(
-    path.join(base, 'tgz/package/bin/pnpm.cjs'),
+    path.join(base, 'tgz/package/pnpm'),
     [
+      '#!/usr/bin/env node',
       "const fs = require('node:fs');",
       "const path = require('node:path');",
       "const { execFileSync } = require('node:child_process');",
       `const base = ${JSON.stringify(base)};`,
       'const n = path.basename(path.dirname(path.dirname(process.cwd())));',
       "if (process.argv[2] === '--version') {",
-      "  console.log('9.15.9');",
+      `  console.log(${JSON.stringify(PNPM)});`,
       '  process.exit(0);',
       '}',
       "try { fs.writeFileSync(path.join(base, 'ran', n), process.argv.slice(2).join('\\n')); } catch {}",
@@ -2009,10 +2075,11 @@ function installStep() {
       "if (fs.existsSync('.in-container.sh')) execFileSync('sh', ['.in-container.sh', base], { stdio: 'inherit' });",
       '',
     ].join('\n'),
+    { mode: 0o755 },
   );
   writeFileSync(
     path.join(base, 'tgz/package/package.json'),
-    json({ name: 'pnpm', version: '9.15.9' }),
+    json({ name: '@pnpm/exe.linux-x64', version: PNPM }),
   );
   execFileSync('tar', [
     '-czf',
@@ -2039,13 +2106,14 @@ function installStep() {
     `cp "${base}/pnpm.tgz" "$out"`,
   ]);
   stub('docker', [
-    'for a in "$@"; do root="$a"; done',
+    // The last two arguments: the workspace root and the pnpm version.
+    'prev=""; for a in "$@"; do root="$prev"; prev="$a"; done; version="$prev"',
     'n="$(basename "$(dirname "$(dirname "$root")")")"',
     `printf '%s\\n' "$@" > "${base}/ran/$n.docker"`,
     `env > "${base}/ran/$n.env"`,
     'for a in "$@"; do case "$a" in *:/opt/pnpm:ro) OPT_PNPM="${a%:/opt/pnpm:ro}" ;; esac; done',
     'export OPT_PNPM',
-    `exec sh "${base}/entry.sh" "$root"`,
+    `exec sh "${base}/entry.sh" "$root" "$version"`,
   ]);
   // A PATH with no Docker on it at all, whatever this machine has: the
   // tools the step uses, one link each.
@@ -2182,6 +2250,12 @@ const swap = (from, to) => (text) => {
   assert.ok(text.includes(from), `nothing to replace: ${from}`);
   return text.replace(from, to);
 };
+/** `edit` applied to the lockfile's second document, the dependencies. */
+const inDeps = (edit) => (text) => {
+  const at = text.indexOf('\n---\n') + '\n---\n'.length;
+  assert.ok(at > '\n---\n'.length, 'the lockfile has no second document');
+  return text.slice(0, at) + edit(text.slice(at));
+};
 
 test('the step installs an ordinary tree without the runner touching it', () => {
   const step = installStep();
@@ -2215,7 +2289,7 @@ test('the step installs an ordinary tree without the runner touching it', () => 
     // pnpm came from the one fixed address, for the pinned version.
     assert.equal(
       readFileSync(path.join(step.base, 'ran', 'url'), 'utf8').trim(),
-      'https://registry.npmjs.org/pnpm/-/pnpm-9.15.9.tgz',
+      `https://registry.npmjs.org/@pnpm/exe.linux-x64/-/exe.linux-x64-${PNPM}.tgz`,
     );
     // ONE line on the PATH of later steps: a directory under the runner's
     // temp directory holding a launcher for that pnpm, which works.
@@ -2232,7 +2306,7 @@ test('the step installs an ordinary tree without the runner touching it', () => 
           PATH: [lines[0], path.dirname(process.execPath)].join(path.delimiter),
         },
       }).trim(),
-      '9.15.9',
+      PNPM,
     );
     // The runner's temp directory holds that and what was there: the step's
     // own directory is gone.
@@ -2303,6 +2377,7 @@ test('the step installs an ordinary tree without the runner touching it', () => 
       step.image,
       '/opt/agent-toolchain/entry.sh',
       ok.dir,
+      PNPM,
     ]);
     // What the container client was given: a PATH and an empty
     // configuration of the step's own. (`PWD`, `SHLVL` and `_` are the
@@ -2324,7 +2399,11 @@ test('the step installs an ordinary tree without the runner touching it', () => 
       '--frozen-lockfile',
       '--ignore-scripts',
       '--ignore-pnpmfile',
-      '--config.manage-package-manager-versions=false',
+      '--pm-on-fail=error',
+      '--runtime-on-fail=error',
+      '--no-runtime',
+      '--config.update-notifier=false',
+      '--config.engine-strict=true',
       '--config.modules-dir=node_modules',
       '--config.virtual-store-dir=node_modules/.pnpm',
       '--config.store-dir=/tmp/pnpm-store',
@@ -2354,9 +2433,9 @@ test('the step installs an ordinary tree without the runner touching it', () => 
     assert.equal(other.reached, false);
     assert.equal(readFileSync(other.pathFile, 'utf8'), '');
     clean('another hash');
-    const major = step.run(null, { env: { PNPM_VERSION: '10.5.2' } });
+    const major = step.run(null, { env: { PNPM_VERSION: '13.0.0' } });
     assert.notEqual(major.status, 0);
-    assert.match(major.err, /pnpm is not major 9/);
+    assert.match(major.err, /pnpm is not major 12/);
     assert.equal(major.reached, false);
     clean('another major');
 
@@ -2583,7 +2662,7 @@ test('in a real container, the install can write only to the tree it is given', 
       ['the root .npmrc', 'echo x > .npmrc'],
       ['removing the root .npmrc', 'rm .npmrc'],
       ['beside the workspace', 'echo x > ../beside'],
-      ['pnpm itself', 'echo x > /opt/pnpm/bin/pnpm.cjs'],
+      ['pnpm itself', 'echo x > /opt/pnpm/pnpm'],
       ['this action', 'echo x > /opt/agent-toolchain/entry.sh'],
     ];
     const r = step.run(
@@ -3379,7 +3458,7 @@ test('every name is read as its bytes, and one that is not valid UTF-8 is refuse
         mkdirSync(at(d, 'packages', `p${FFFD}`));
       });
       assert.throws(
-        () => installInputs.checkInputs(projects),
+        () => installInputs.checkInputs(projects, PNPM),
         refusal(NOT_UTF8),
       );
 
@@ -3558,7 +3637,14 @@ test('the install step refuses a tree that could lead it outside the workspace',
       [
         'a workspace glob that climbs out of the root',
         (dir) =>
-          rewrite(dir, 'pnpm-workspace.yaml', (t) => `${t}  - '../outside'\n`),
+          rewrite(
+            dir,
+            'pnpm-workspace.yaml',
+            swap(
+              "  - '!**/test/**'\n",
+              "  - '!**/test/**'\n  - '../outside'\n",
+            ),
+          ),
         /pnpm-workspace\.yaml names a path outside/,
       ],
       [
@@ -3623,7 +3709,7 @@ test('the install step refuses a tree that could lead it outside the workspace',
         (dir) =>
           writeFileSync(
             path.join(dir, 'pnpm-lock.yaml'),
-            "lockfileVersion: '9.0'\n",
+            `${PIN_DOC}---\nlockfileVersion: '9.0'\n`,
           ),
         /lists no importers/,
       ],
@@ -3665,7 +3751,7 @@ test('the install step fetches registry packages and nothing else', () => {
   const step = installStep();
   try {
     const lock = (from, to) => (dir) =>
-      rewrite(dir, 'pnpm-lock.yaml', swap(from, to));
+      rewrite(dir, 'pnpm-lock.yaml', inDeps(swap(from, to)));
     const RES = `    resolution: {integrity: ${HASH}}`;
     const resolution = (text) => lock(RES, `    resolution: ${text}`);
     const manifest = (file, edit) => (dir) =>
@@ -3725,17 +3811,8 @@ test('the install step fetches registry packages and nothing else', () => {
       ['a hash of another kind', resolution('{integrity: sha1-AAAA}'), SHAPE],
       ['no resolution', lock(`${RES}\n`, '    hasBin: true\n'), SHAPE],
       [
-        'a tarball on that registry, at its own path, for a package outside the scope',
-        resolution(
-          '{tarball: https://buf.build/gen/npm/v1/dep/-/dep-1.0.0.tgz}',
-        ),
-        SHAPE,
-      ],
-      [
-        'the one tarball shape, for a package outside its scope',
-        resolution(
-          '{tarball: https://buf.build/gen/npm/v1/@buf/x/-/x-1.0.0.tgz}',
-        ),
+        'a tarball address instead of a hash',
+        resolution('{tarball: https://registry.npmjs.org/dep/-/dep-1.0.0.tgz}'),
         SHAPE,
       ],
       [
@@ -3853,18 +3930,215 @@ test('the install step fetches registry packages and nothing else', () => {
         /sdk is not asked for from the registry or the workspace/,
       ],
       [
-        'a root manifest that patches a dependency',
+        // pnpm 12 does not read it; a tree that still has one is not this
+        // repository's.
+        'a `pnpm` field in the root manifest',
         manifest('package.json', (m) => {
-          m.pnpm = { patchedDependencies: { 'dep@1.0.0': 'x.patch' } };
+          m.pnpm = { overrides: { dep: '^1.0.0' } };
         }),
-        /pnpm\.patchedDependencies is not allowed/,
+        /`pnpm` is not a key a manifest may have here/,
+      ],
+      // --- the pnpm the tree pins ---
+      [
+        'a root manifest that pins another pnpm',
+        manifest('package.json', (m) => {
+          m.packageManager = 'pnpm@12.0.0';
+        }),
+        /packageManager is not pnpm@/,
       ],
       [
-        'a root override that is not a range',
+        'a root manifest that pins no pnpm',
         manifest('package.json', (m) => {
-          m.pnpm = { overrides: { dep: 'link:../outside' } };
+          delete m.packageManager;
         }),
-        /pnpm\.overrides `dep` is not a registry range/,
+        /packageManager is not pnpm@/,
+      ],
+      [
+        'a package that pins a package manager',
+        manifest('packages/sdk/package.json', (m) => {
+          m.packageManager = `pnpm@${PNPM}`;
+        }),
+        /packageManager outside the root manifest/,
+      ],
+      [
+        'a runtime to download',
+        manifest('package.json', (m) => {
+          m.engines = { runtime: 'node@runtime:22' };
+        }),
+        /engines\.runtime is not allowed/,
+      ],
+      [
+        'a package manager or runtime in devEngines',
+        manifest('package.json', (m) => {
+          m.devEngines = { runtime: { name: 'node' } };
+        }),
+        /`devEngines` is not a key a manifest may have here/,
+      ],
+      [
+        'a lockfile without the document that pins pnpm',
+        (dir) => writeFileSync(path.join(dir, 'pnpm-lock.yaml'), TREE.deps),
+        /does not start with the document that pins pnpm/,
+      ],
+      [
+        'a third document',
+        (dir) => rewrite(dir, 'pnpm-lock.yaml', (t) => `${t}---\n${TREE.deps}`),
+        /is not exactly two documents/,
+      ],
+      [
+        'a lockfile that pins another pnpm',
+        (dir) =>
+          rewrite(
+            dir,
+            'pnpm-lock.yaml',
+            swap(`        version: ${PNPM}`, '        version: 12.0.0'),
+          ),
+        /pins a pnpm other than/,
+      ],
+      [
+        'a configuration dependency',
+        (dir) =>
+          rewrite(
+            dir,
+            'pnpm-lock.yaml',
+            swap(
+              '    configDependencies: {}',
+              '    configDependencies:\n      cfg:\n        specifier: 1.0.0\n        version: 1.0.0',
+            ),
+          ),
+        /a configuration dependency/,
+      ],
+      [
+        'a platform build of another pnpm',
+        (dir) =>
+          rewrite(
+            dir,
+            'pnpm-lock.yaml',
+            swap(
+              `  '@pnpm/exe.linux-x64@${PNPM}':\n    resolution`,
+              `  '@pnpm/exe.linux-x64@12.0.0':\n    resolution`,
+            ),
+          ),
+        /packages holds @pnpm\/exe\.linux-x64@12\.0\.0/,
+      ],
+      [
+        'a pnpm specifier of another version',
+        (dir) =>
+          rewrite(
+            dir,
+            'pnpm-lock.yaml',
+            swap(`        specifier: ${PNPM}`, '        specifier: ^12.0.0'),
+          ),
+        /pins a pnpm other than/,
+      ],
+      [
+        'a peer suffix with build metadata',
+        lock('        version: 1.0.0', '        version: 1.0.0(x@1.0.0+r1)'),
+        /is locked to something that is not a registry version/,
+      ],
+      [
+        'another package beside pnpm in its document',
+        (dir) =>
+          rewrite(
+            dir,
+            'pnpm-lock.yaml',
+            swap(
+              `  pnpm@${PNPM}:\n    resolution`,
+              `  evil@${PNPM}:\n    resolution: {integrity: ${HASH}}\n\n  pnpm@${PNPM}:\n    resolution`,
+            ),
+          ),
+        /packages holds evil@/,
+      ],
+      [
+        'pnpm by an address instead of a hash',
+        (dir) =>
+          rewrite(
+            dir,
+            'pnpm-lock.yaml',
+            swap(
+              `    resolution: {integrity: sha512-${'Q'.repeat(86)}==}`,
+              `    resolution: {tarball: https://example.org/pnpm.tgz}`,
+            ),
+          ),
+        SHAPE,
+      ],
+      [
+        'a registry revision',
+        lock('        version: 1.0.0', '        version: 1.0.0+r1'),
+        /is locked to something that is not a registry version/,
+      ],
+      // --- the workspace file ---
+      // The settings this list exists to keep off, by name: each turns on
+      // something an install would then fetch or run.
+      ...[
+        'storeDir: x',
+        'python:\n  enabled: true',
+        'cargo:\n  enabled: true',
+        'include:\n  - x.yaml',
+        'packageConfigs: {}',
+        'pmOnFail: ignore',
+        'runtimeOnFail: download',
+        'virtualStoreType: global',
+        'packageExtensions: {}',
+        'patchedDependencies: {}',
+      ].map((setting) => [
+        `the workspace setting ${setting.split(':')[0]}`,
+        (dir) => rewrite(dir, 'pnpm-workspace.yaml', (t) => `${setting}\n${t}`),
+        new RegExp(`\`${setting.split(':')[0]}\` is not allowed here`),
+      ]),
+      [
+        'a workspace setting this repository does not use',
+        (dir) =>
+          rewrite(dir, 'pnpm-workspace.yaml', (t) => `${t}storeDir: x\n`),
+        /`storeDir` is not allowed here/,
+      ],
+      [
+        'configuration dependencies in the workspace file',
+        (dir) =>
+          rewrite(
+            dir,
+            'pnpm-workspace.yaml',
+            (t) => `${t}configDependencies:\n  cfg: 1.0.0\n`,
+          ),
+        /`configDependencies` is not allowed here/,
+      ],
+      [
+        'a workspace override that is not a range',
+        (dir) =>
+          rewrite(
+            dir,
+            'pnpm-workspace.yaml',
+            swap("'>=1.0.0 <2.0.0'", 'link:../outside'),
+          ),
+        /pnpm-workspace\.yaml overrides: `dep@<1\.0\.0` is not overridden with a registry range/,
+      ],
+      [
+        'grouped overrides',
+        (dir) =>
+          rewrite(
+            dir,
+            'pnpm-workspace.yaml',
+            swap(
+              "  'dep@<1.0.0': '>=1.0.0 <2.0.0'",
+              "  rules:\n    'dep@<1.0.0': '>=1.0.0 <2.0.0'",
+            ),
+          ),
+        /pnpm-workspace\.yaml overrides: `rules` is not overridden/,
+      ],
+      [
+        'a build approval that is not a boolean',
+        (dir) =>
+          rewrite(dir, 'pnpm-workspace.yaml', swap('  dep: true', '  dep: x')),
+        /allowBuilds: `dep` is not a package name and a boolean/,
+      ],
+      [
+        'engine checks turned off',
+        (dir) =>
+          rewrite(
+            dir,
+            'pnpm-workspace.yaml',
+            swap('engineStrict: true', 'engineStrict: false'),
+          ),
+        /engineStrict is not true/,
       ],
       [
         'a `resolutions` field',
@@ -3878,7 +4152,7 @@ test('the install step fetches registry packages and nothing else', () => {
         manifest('packages/sdk/package.json', (m) => {
           m.pnpm = { executionEnv: { nodeVersion: '18.0.0' } };
         }),
-        /a `pnpm` field outside the root manifest/,
+        /`pnpm` is not a key a manifest may have here/,
       ],
       [
         'a package published from another directory',
@@ -4064,38 +4338,6 @@ test('the install step fetches registry packages and nothing else', () => {
       );
       assert.equal(r.status, 0, r.err);
     }
-
-    // THE ONE EXCEPTION, and only as this repository has it: a package of
-    // the `@buf` scope, at its own path on the registry the trusted `.npmrc`
-    // names for that scope, by address rather than by hash.
-    const BUF = '{tarball: https://buf.build/gen/npm/v1/@buf/x/-/x-1.0.0.tgz}';
-    const buf = step.run((dir) =>
-      rewrite(dir, 'pnpm-lock.yaml', (t) =>
-        t
-          .replaceAll('  dep@1.0.0:', "  '@buf/x@1.0.0':")
-          .replace(RES, `    resolution: ${BUF}`)
-          .replace('      dep:\n', "      '@buf/x':\n"),
-      ),
-    );
-    assert.equal(buf.status, 0, buf.err);
-    for (const [name, text] of [
-      ['another host', BUF.replace('buf.build', 'buf.build.example.org')],
-      ['another scheme', BUF.replace('https:', 'http:')],
-      ["another package's path", BUF.replaceAll('/x', '/y')],
-      ['a path that climbs', BUF.replace('@buf/x/-/', '@buf/x/-/../../')],
-    ]) {
-      const r = step.run((dir) =>
-        rewrite(dir, 'pnpm-lock.yaml', (t) =>
-          t
-            .replaceAll('  dep@1.0.0:', "  '@buf/x@1.0.0':")
-            .replace(RES, `    resolution: ${text}`)
-            .replace('      dep:\n', "      '@buf/x':\n"),
-        ),
-      );
-      assert.notEqual(r.status, 0, name);
-      assert.match(r.err, SHAPE, name);
-      assert.equal(r.installed, false, name);
-    }
   } finally {
     step.cleanup();
   }
@@ -4171,14 +4413,13 @@ test('the install step reads its inputs strictly, and refuses what it does not f
     for (const [name, from, to] of respelled) {
       // By the reader alone, whatever a later check would have said...
       assert.throws(
-        () =>
-          installInputs.readStrictYaml(swap(from, to)(TREE.lockfile), 'doc'),
+        () => installInputs.readStrictYaml(swap(from, to)(TREE.deps), 'doc'),
         installInputs.Refusal,
         name,
       );
       // ...and by the step, before the install.
       const r = step.run((dir) =>
-        rewrite(dir, 'pnpm-lock.yaml', swap(from, to)),
+        rewrite(dir, 'pnpm-lock.yaml', inDeps(swap(from, to))),
       );
       assert.notEqual(r.status, 0, `${name}: the step did not fail`);
       assert.match(r.err, /^::error::agent-toolchain: pnpm-lock\.yaml/m, name);
@@ -4209,33 +4450,23 @@ test('the install step reads its inputs strictly, and refuses what it does not f
 test("the install checker accepts this repository's own files, and they have the shapes it allows", () => {
   // The allow-list is this repository's files, so they must pass it — read
   // here from the checkout, by the function the step runs.
-  const importers = installInputs.checkInputs(ROOT);
+  const importers = installInputs.checkInputs(ROOT, PNPM);
+  // ...and only against a pinned pnpm: with none to compare, it refuses.
+  assert.throws(() => installInputs.checkInputs(ROOT), installInputs.Refusal);
   assert.ok(importers.includes('.') && importers.includes('packages/sdk'));
   assert.ok(importers.length >= 20, `found ${importers.length} importers`);
 
   // THE RESOLUTION SHAPES IN THE LOCKFILE, counted: an integrity hash for
-  // every package but one. That one is the `@buf` package, which its
-  // registry serves without a hash — the exception the checker carries, and
-  // the reason it is one. A second shape appearing here is a decision to
-  // make, not a line to add.
+  // every package. A second shape appearing here is a decision to make, not
+  // a line to add.
   const shapes = new Map();
   for (const m of read('pnpm-lock.yaml').matchAll(
     /^ {4}resolution: \{(\w+): /gm,
   )) {
     shapes.set(m[1], (shapes.get(m[1]) ?? 0) + 1);
   }
-  assert.deepEqual([...shapes.keys()].sort(), ['integrity', 'tarball']);
-  assert.equal(shapes.get('tarball'), 1);
+  assert.deepEqual([...shapes.keys()], ['integrity']);
   assert.ok(shapes.get('integrity') > 1000);
-  assert.match(
-    read('pnpm-lock.yaml'),
-    /^ {2}'@buf\/[^']+':\n {4}resolution: \{tarball: https:\/\/buf\.build\/gen\/npm\/v1\/@buf\//m,
-  );
-  // ...on the registry the trusted `.npmrc` names for that scope.
-  assert.match(
-    readFileSync(path.join(ACTION_DIR, 'npmrc'), 'utf8'),
-    /^@buf:registry=https:\/\/buf\.build\/gen\/npm\/v1$/m,
-  );
 
   // The reader gives back what was written, and nothing cleverer.
   const doc = installInputs.readStrictYaml(
@@ -4271,67 +4502,72 @@ test("the toolchain action's pins are this repository's: pnpm, Node, .npmrc", ()
   const code = codeOf(
     readFileSync(path.join(ACTION_DIR, 'action.yml'), 'utf8'),
   );
-  // PNPM, EXACTLY: one version and the registry's own hash of its tarball,
-  // side by side in the step's `env`. The step downloads that one file and
-  // refuses it if the hash differs, so the pair is what decides which pnpm
-  // every agent job runs.
+  // PNPM, EXACTLY: one version and the registry's own hash of its native
+  // Linux x64 build, side by side in the step's `env`. The step downloads
+  // that one file and refuses it if the hash differs, so the pair is what
+  // decides which pnpm every agent job runs.
   const pin =
     /\n {8}PNPM_VERSION: (\d+)\.(\d+\.\d+)\n {8}PNPM_INTEGRITY: (sha512-[A-Za-z0-9+/]{86}==)\n/.exec(
       code,
     );
   assert.ok(pin, 'the action does not pin a pnpm version and its hash');
   const major = pin[1];
+  const version = `${pin[1]}.${pin[2]}`;
   assert.equal(
-    `${pin[1]}.${pin[2]} ${pin[3]}`,
-    '9.15.9 sha512-aARhQYk8ZvrQHAeSMRKOmvuJ74fiaR1p5NQO7iKJiClf1GghgbrlW1hBjDolO95lpQXsfF+UA+zlzDzTfc8lMQ==',
+    `${version} ${pin[3]}`,
+    '12.29.0 sha512-mDruKCmsGUqjfdPn8UuE8f/AyzOnM4jOOcV+biMlUwTZ2JnmZJ2z0Jn0aszNxaMiBR7np8qKvUq+hp+zHYbTQQ==',
     'the pnpm version or its hash changed: they change together, from the ' +
-      "registry's `dist.integrity` for that version, and here with them",
+      "registry's `dist.integrity` of `@pnpm/exe.linux-x64` for that " +
+      'version, and here with them',
   );
   const ci = codeOf(read(checks.CI_WORKFLOW_PATH));
 
-  // THE INSTALL STEP WAS AUDITED AGAINST PNPM 9, and only 9. That major takes
-  // its settings from `.npmrc` and the command line, which is what the step
-  // controls. A later major also reads settings from `pnpm-workspace.yaml`,
-  // a file the branch controls, so the step's refusals would no longer cover
-  // everything that decides where the install writes. Moving the major means
-  // repeating that audit (see "THE INSTALL STAYS INSIDE THE WORKSPACE" in
-  // the action) and then changing this number with it.
+  // THE INSTALL STEP WAS AUDITED AGAINST PNPM 12, and only 12. That major
+  // reads nearly every setting from `pnpm-workspace.yaml`, switches to the
+  // pnpm a project pins and can download a runtime a manifest asks for — all
+  // from files the branch controls. The checker and `entry.sh` were written
+  // against what this major reads. Moving the major means repeating that
+  // audit (see "THIS WAS AUDITED" in the action) and then changing this
+  // number with it.
   assert.equal(
     major,
-    '9',
+    '12',
     'the toolchain action installs with a pnpm major its install step was not audited against — ' +
       're-audit the step (which settings that major reads from files in the working tree) before changing this',
   );
 
-  // The pnpm major is the one every `ci.yml` job installs with.
-  const ciPnpm = [
-    ...ci.matchAll(
-      /uses: pnpm\/action-setup@\S+\n\s+with:\n\s+version: (\d+)\n/g,
+  // ONE PIN FOR EVERYONE. `package.json` names exactly this pnpm, the
+  // lockfile's first document locks it, and every `ci.yml` job reads it
+  // from `package.json` rather than naming a version of its own.
+  assert.equal(
+    JSON.parse(read('package.json')).packageManager,
+    `pnpm@${version}`,
+    'package.json pins another pnpm than the toolchain action',
+  );
+  assert.match(
+    read('pnpm-lock.yaml'),
+    new RegExp(
+      `^---\\n[^]*?\\n {6}pnpm:\\n {8}specifier: ${version.replaceAll('.', '\\.')}\\n {8}version: ${version.replaceAll('.', '\\.')}\\n`,
     ),
-  ].map((m) => m[1]);
-  assert.ok(ciPnpm.length >= 2, 'could not read the pnpm version from ci.yml');
-  for (const v of ciPnpm) {
-    assert.equal(
-      v,
-      major,
-      'the toolchain action and ci.yml install different pnpm majors',
+    'the lockfile locks another pnpm than the toolchain action',
+  );
+  // The rest of each setup step: every line, blank ones included, up to the
+  // next step or a line indented less than a step's keys.
+  const setups = [
+    ...ci.matchAll(
+      /uses: pnpm\/action-setup@(\S+)\n((?:(?: *| {8,}\S[^\n]*)\n)*)/g,
+    ),
+  ];
+  assert.ok(setups.length >= 2, 'could not find pnpm/action-setup in ci.yml');
+  for (const [, tag, step] of setups) {
+    assert.equal(tag, 'v6', 'ci.yml sets pnpm up with another action version');
+    assert.ok(
+      !/^\s+version:/m.test(step),
+      'ci.yml names a pnpm version of its own instead of reading package.json',
     );
   }
   // ...and the lockfile is one that major reads.
-  assert.match(
-    read('pnpm-lock.yaml'),
-    new RegExp(`^lockfileVersion: '${major}\\.\\d+'$`, 'm'),
-  );
-  // `package.json` names no package manager today. If it gains one, it has to
-  // agree, or `pnpm/action-setup` refuses to run with two versions.
-  const pm = JSON.parse(read('package.json')).packageManager;
-  if (pm !== undefined) {
-    assert.match(
-      pm,
-      new RegExp(`^pnpm@${major}\\.`),
-      'package.json names another pnpm',
-    );
-  }
+  assert.match(read('pnpm-lock.yaml'), /^lockfileVersion: '9\.0'$/m);
 
   // Node is set up by the workflows, not the action, and `.nvmrc` (`lts/*`)
   // names no version to compare. What can be pinned: every agent job that
@@ -4410,10 +4646,6 @@ test("the toolchain action's pins are this repository's: pnpm, Node, .npmrc", ()
       `${file} beside the toolchain action is not a regular file`,
     );
   }
-  assert.match(
-    read('.npmrc'),
-    /^@buf:registry=https:\/\/buf\.build\/gen\/npm\/v1$/m,
-  );
   // Only these: anything else beside the action is checked out into the
   // fixer's workspace with it.
   assert.deepEqual(readdirSync(ACTION_DIR).sort(), ACTION_FILES);
