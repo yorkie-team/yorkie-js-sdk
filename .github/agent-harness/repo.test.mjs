@@ -4551,12 +4551,18 @@ test("the toolchain action's pins are this repository's: pnpm, Node, .npmrc", ()
     ),
     'the lockfile locks another pnpm than the toolchain action',
   );
-  const setups = [...ci.matchAll(/uses: pnpm\/action-setup@(\S+)\n([^\n]*)/g)];
+  // The rest of each setup step: every line, blank ones included, up to the
+  // next step or a line indented less than a step's keys.
+  const setups = [
+    ...ci.matchAll(
+      /uses: pnpm\/action-setup@(\S+)\n((?:(?: *| {8,}\S[^\n]*)\n)*)/g,
+    ),
+  ];
   assert.ok(setups.length >= 2, 'could not find pnpm/action-setup in ci.yml');
-  for (const [, tag, next] of setups) {
+  for (const [, tag, step] of setups) {
     assert.equal(tag, 'v6', 'ci.yml sets pnpm up with another action version');
     assert.ok(
-      !/^\s+with:/.test(next),
+      !/^\s+version:/m.test(step),
       'ci.yml names a pnpm version of its own instead of reading package.json',
     );
   }

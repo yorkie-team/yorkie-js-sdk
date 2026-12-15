@@ -205,7 +205,10 @@ style and is excluded from the root ESLint, lint-staged and the licence scan.
 - The pnpm version: `PNPM_VERSION` and `PNPM_INTEGRITY` in the action change
   together — the hash is the registry's `dist.integrity` of
   `@pnpm/exe.linux-x64` for that version — and with `packageManager` in the
-  root `package.json`; `repo.test.mjs` pins them. A new MAJOR is not just a
+  root `package.json`; `repo.test.mjs` pins them. Regenerate
+  `pnpm-lock.yaml` with that pnpm and commit it in the same change: its
+  first document pins the version too, and the checker refuses a lockfile
+  that pins another. A new MAJOR is not just a
   number: the action was audited against pnpm 12, which reads nearly every
   setting from `pnpm-workspace.yaml` and switches to the pnpm a project pins.
   Re-audit `entry.sh` and the checker first.
