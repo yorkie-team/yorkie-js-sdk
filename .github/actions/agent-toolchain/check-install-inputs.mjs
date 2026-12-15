@@ -286,7 +286,7 @@ const LOCKED = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
 const PNPM_VERSION = /^\d+\.\d+\.\d+$/;
 // A version as a lockfile refers to one: with the peers it was resolved
 // against in parentheses, or as `name@version` for an aliased package.
-const PEERS = /^(\([A-Za-z0-9@._~/()+-]+\))*$/;
+const PEERS = /^(\([A-Za-z0-9@._~/()-]+\))*$/;
 // A semver range, as a registry dependency is written.
 const RANGE = /^[A-Za-z0-9 .<>=^~|*+-]+$/;
 const INTEGRITY = /^sha512-[A-Za-z0-9+/]{86}==$/;
@@ -624,7 +624,8 @@ export function checkWorkspaceFile(ws) {
   const F = 'pnpm-workspace.yaml';
   // pnpm 12 reads nearly every setting from this file — where to store and
   // link packages, which registry, configuration dependencies, files to
-  // include, runtimes and toolchains to download. So only the keys this
+  // `include` settings from, runtimes to download, and `python` / `cargo`,
+  // which turn on installing interpreters and toolchains. So only the keys this
   // repository's file has are allowed, and each is checked below; any other
   // key is refused rather than ignored.
   only(

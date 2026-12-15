@@ -28,3 +28,15 @@
   stays single-document; `readLockfile` splits exactly two.
 - Each new checker rule was disabled in turn; the harness suite failed for
   all nine.
+
+## Self review
+
+- Round 1 (general-purpose reviewer subagent, correctness and tests): no
+  Critical or Important findings, so the loop stopped. Took the Minor ones:
+  the `allowBuilds` count (seven packages, nine versions — "nine" in the
+  commit message counts versions), `PEERS` no longer allows `+`
+  (mutation-checked), and tests for another pnpm's platform build, a
+  specifier-only change, a `+` peer suffix, a check with no pinned version,
+  and the workspace settings the allow-list exists to keep off, by name.
+  Left for the PR: the real-container test and the linux-x64 binary run
+  only on Linux CI.

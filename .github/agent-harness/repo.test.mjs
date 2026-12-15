@@ -4003,6 +4003,34 @@ test('the install step fetches registry packages and nothing else', () => {
         /a configuration dependency/,
       ],
       [
+        'a platform build of another pnpm',
+        (dir) =>
+          rewrite(
+            dir,
+            'pnpm-lock.yaml',
+            swap(
+              `  '@pnpm/exe.linux-x64@${PNPM}':\n    resolution`,
+              `  '@pnpm/exe.linux-x64@12.0.0':\n    resolution`,
+            ),
+          ),
+        /packages holds @pnpm\/exe\.linux-x64@12\.0\.0/,
+      ],
+      [
+        'a pnpm specifier of another version',
+        (dir) =>
+          rewrite(
+            dir,
+            'pnpm-lock.yaml',
+            swap(`        specifier: ${PNPM}`, '        specifier: ^12.0.0'),
+          ),
+        /pins a pnpm other than/,
+      ],
+      [
+        'a peer suffix with build metadata',
+        lock('        version: 1.0.0', '        version: 1.0.0(x@1.0.0+r1)'),
+        /is locked to something that is not a registry version/,
+      ],
+      [
         'another package beside pnpm in its document',
         (dir) =>
           rewrite(
@@ -4034,6 +4062,24 @@ test('the install step fetches registry packages and nothing else', () => {
         /is locked to something that is not a registry version/,
       ],
       // --- the workspace file ---
+      // The settings this list exists to keep off, by name: each turns on
+      // something an install would then fetch or run.
+      ...[
+        'storeDir: x',
+        'python:\n  enabled: true',
+        'cargo:\n  enabled: true',
+        'include:\n  - x.yaml',
+        'packageConfigs: {}',
+        'pmOnFail: ignore',
+        'runtimeOnFail: download',
+        'virtualStoreType: global',
+        'packageExtensions: {}',
+        'patchedDependencies: {}',
+      ].map((setting) => [
+        `the workspace setting ${setting.split(':')[0]}`,
+        (dir) => rewrite(dir, 'pnpm-workspace.yaml', (t) => `${setting}\n${t}`),
+        new RegExp(`\`${setting.split(':')[0]}\` is not allowed here`),
+      ]),
       [
         'a workspace setting this repository does not use',
         (dir) =>
@@ -4400,6 +4446,8 @@ test("the install checker accepts this repository's own files, and they have the
   // The allow-list is this repository's files, so they must pass it — read
   // here from the checkout, by the function the step runs.
   const importers = installInputs.checkInputs(ROOT, PNPM);
+  // ...and only against a pinned pnpm: with none to compare, it refuses.
+  assert.throws(() => installInputs.checkInputs(ROOT), installInputs.Refusal);
   assert.ok(importers.includes('.') && importers.includes('packages/sdk'));
   assert.ok(importers.length >= 20, `found ${importers.length} importers`);
 
