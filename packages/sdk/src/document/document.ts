@@ -3497,6 +3497,12 @@ export class Document<
 
     if (status === DocStatus.Detached) {
       this.setActor(InitialActorID);
+      // The server drops this client's row from the minimum synced vector, so
+      // peers may now collect every removal this document has seen, reported
+      // or not. The history outlives the detach.
+      if (this.sentVector) {
+        this.sentVector = this.getVersionVector().deepcopy();
+      }
     }
 
     const event = this.reconcilePresence(actorID, prev, OpSource.Local);

@@ -494,6 +494,30 @@ describe('setActor without a re-issue', () => {
     }
   });
 
+  // A detach removes the client from the minimum synced vector, so peers may
+  // collect a removal it has pulled but never reported. An undo after the
+  // detach must not name what was removed.
+  it('an undo after a detach names nothing a peer has collected', () => {
+    const srv = new AdvServer();
+    const [a, b, c] = newAdvClients<Doc>(3);
+    edit(a.doc, (r) => (r.arr = ['x', 'k', 'y'] as unknown as JSONArray<any>));
+    sync(srv, true, a, b, c, a, b, c);
+    update(c, (arr) => arr.delete!(2));
+    sync(srv, true, c, a, b, c, a, b);
+    update(a, (arr) => arr.delete!(1));
+    sync(srv, true, a, b);
+    reattach(srv, c, actorOf(7), () => {
+      sync(srv, true, a, b, a, b);
+      expect(b.doc.getGarbageLen()).toBe(0);
+      expect(c.doc.getGarbageLen()).toBeGreaterThan(0);
+      c.doc.history.undo();
+    });
+    sync(srv, true, a, b, c, a, b, c);
+    for (const x of [a, b, c]) {
+      expect(json(x)).toBe('["x","y"]');
+    }
+  });
+
   it('survives the envelope and the round trip to no actor', () => {
     const doc = newDoc([1, 2, 3]);
     update(doc, moveLastToFront);

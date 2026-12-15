@@ -195,6 +195,14 @@ Known limits:
 - Two clients whose pre-attach elements carry equal tickets still share one
   identity.
 
+### Detach
+
+The server drops a detached client from the minimum synced vector. Peers may
+then collect removals the document has pulled but never reported, while its
+undo stack still names what was removed. `applyStatus(Detached)` therefore
+treats everything the document has seen as reported when a later undo picks an
+anchor.
+
 ### Positions held outside the document
 
 A position is a ticket. A `TextPosStructRange`, an array element's ID or a
