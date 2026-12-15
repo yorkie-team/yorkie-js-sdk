@@ -14,3 +14,17 @@
 - Locally on Node 24.14, `offline_persist_sync_test.ts` and
   `persist_disabled_test.ts` fail 23 tests ("already open in another tab")
   on `main` as well; CI on 24.x passes. Unrelated to this change.
+- pnpm 12 is a native binary. The `pnpm` npm package is a launcher that
+  fetches `@pnpm/exe.<target>`, so the agent action pins that tarball.
+- pnpm 12 no longer has `manage-package-manager-versions`; the flag was
+  silently ignored. With a branch pinning 12.28.0, `--pm-on-fail=error`
+  failed with `BAD_PM_VERSION` before fetching anything (checked with the
+  12.29.0 darwin binary).
+- pnpm 12 reads only auth, registry and network settings from `.npmrc`:
+  `engine-strict=true` there had stopped applying (`pnpm config get` said
+  `undefined`). It now lives in `pnpm-workspace.yaml`.
+- The lockfile gains a first YAML document that locks pnpm itself
+  (`packageManagerDependencies`, `configDependencies`). The strict reader
+  stays single-document; `readLockfile` splits exactly two.
+- Each new checker rule was disabled in turn; the harness suite failed for
+  all nine.
