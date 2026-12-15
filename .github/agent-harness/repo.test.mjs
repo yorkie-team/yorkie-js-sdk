@@ -1563,6 +1563,7 @@ test('the commands the fixer prompts name are scripts this repository has', () =
   // The generated-code rule names the generated files and their sources.
   for (const f of [
     'packages/sdk/src/api/yorkie/v1/resources_pb.ts',
+    'packages/sdk/src/api/google/rpc/error_details_pb.ts',
     'packages/schema/antlr/YorkieSchemaParser.ts',
   ]) {
     assert.ok(tracked.includes(f), `${f} is no longer tracked`);
@@ -1570,6 +1571,10 @@ test('the commands the fixer prompts name are scripts this repository has', () =
   assert.match(
     CONFIG.fixer.generatedCodeNote,
     /packages\/sdk\/src\/api\/yorkie\/v1\/\*_pb\.ts/,
+  );
+  assert.match(
+    CONFIG.fixer.generatedCodeNote,
+    /packages\/sdk\/src\/api\/google\/rpc\/\*_pb\.ts/,
   );
   assert.match(
     CONFIG.fixer.generatedCodeNote,

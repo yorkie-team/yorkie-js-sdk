@@ -40,7 +40,7 @@ Thanks for contributing!
 For building yorkie-js-sdk, you'll first need Node.js and pnpm installed. CI tests on Node.js 22 and 24.
 
 - [Node.js](https://nodejs.org/en) (version 22 or 24)
-- [pnpm](https://pnpm.io/) (version 12). The exact version is pinned by `packageManager` in `package.json`; any pnpm 12 switches to it on its own, and `corepack enable` installs it too.
+- [pnpm](https://pnpm.io/) (version 12). The exact version is pinned by `packageManager` in `package.json`; any pnpm 12 switches to it on its own.
 
 ```bash
 # install packages

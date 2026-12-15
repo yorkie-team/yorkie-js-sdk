@@ -255,7 +255,8 @@ on the store-backed path, `attach` acquires a Web Lock keyed by
 the runtime has no Web Locks API, and process-wide in Node 24.5+, which has
 one) and holds it for the attachment's lifetime, releasing on
 detach/deactivate. A second tab of the same client+doc cannot acquire the lock,
-so its `attach` **rejects with a clear "already open in another tab" error**
+so its `attach` **rejects with a clear "already open in another tab or another
+client of this process" error**
 rather than driving concurrent sync on a shared checkpoint. Leader hand-off and
 an observe/read-only mode (so a background tab follows instead of erroring) are a
 follow-up on top of this guard.

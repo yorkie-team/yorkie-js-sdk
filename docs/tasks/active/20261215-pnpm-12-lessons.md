@@ -59,3 +59,15 @@
   newer than the package's 2025-11-26 build, hence "Copyright 2026"; the
   descriptor is byte-equal). Deferred to Open: watching the first release
   under pnpm 12, and a shared no-op lock helper.
+- Round 3 (general-purpose reviewer subagent, security and docs): no
+  Critical; the install boundary and the runner PATH launcher held. One
+  Important: the agent harness config still named only `yorkie/v1` as
+  generated, so the review diff carried 662 generated lines and the fixer
+  prompt called every `.proto` a server copy — `diffExcludes`, the
+  generated-code note, its test and `repo.snapshot.json` now name
+  `google/rpc` too. Minor taken: dropped the unverified corepack clause
+  from CONTRIBUTING, the CHANGELOG line says the guard was process-wide
+  since it shipped and that the API key is part of the lock, and the design
+  doc quotes the new error. Deferred: pinning `pnpm/action-setup` to a
+  commit SHA in the publish workflows (`@v4` was a tag too). Loop stopped at
+  the 3-round bound.
