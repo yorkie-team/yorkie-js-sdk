@@ -131,6 +131,8 @@ jobs:
           }
           pnpm sdk test:ci
       - name: Upload coverage to Codecov
+        # One upload per commit; the 24.x leg is there for its test results.
+        if: matrix.node-version == '22.x'
         uses: codecov/codecov-action@v5
         with:
           files: ./coverage/lcov.info
@@ -174,4 +176,5 @@ jobs:
           pnpm devtools build
 
       - name: Run benchmark
+        if: matrix.node-version == '22.x'
         run: pnpm sdk test:bench

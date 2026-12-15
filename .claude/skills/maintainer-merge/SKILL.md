@@ -45,7 +45,7 @@ the merge commit disappears in the squash), then wait for CI on the new head
 with `gh pr checks <N> --watch`. Confirm the check runs belong to the new
 head — `gh api repos/yorkie-team/yorkie-js-sdk/commits/<sha>/check-runs` —
 before merging. `agent-review-docs` and `agent-deferred-findings` finish
-`neutral` normally; `build (22.x)` and `test` are the ones that must pass.
+`neutral` normally; `build (22.x)`, `build (24.x)` and `test` are the ones that must pass.
 
 **On an `agent:managed` PR the new head re-runs the panel**, and the panel is
 a sample. A merge of main that leaves the PR's own diff unchanged (same

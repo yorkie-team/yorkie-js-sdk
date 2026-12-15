@@ -47,3 +47,15 @@
   and the workspace settings the allow-list exists to keep off, by name.
   Left for the PR: the real-container test and the linux-x64 binary run
   only on Linux CI.
+- Round 2 (general-purpose reviewer subagent, design fit and blast radius,
+  run after the Node 24 commit): two Important. CONTRIBUTING still said
+  pnpm 9.6+ and Node 18+ — fixed. Node 24.5+ consumers got no note of the
+  now-real session guard, and its error spoke only of tabs — a CHANGELOG
+  line and "another tab or another client of this process". Minor taken:
+  Codecov and the benchmark run on 22.x only, so the 24.x leg adds tests,
+  not uploads; maintainer-merge names `build (24.x)`; a test of the
+  runtime's own lock on Node 24.5+; the vendored proto's source recorded
+  (`buf.build/googleapis/googleapis` commit `8ac61b9e5023…`, 2026-10-15 —
+  newer than the package's 2025-11-26 build, hence "Copyright 2026"; the
+  descriptor is byte-equal). Deferred to Open: watching the first release
+  under pnpm 12, and a shared no-op lock helper.

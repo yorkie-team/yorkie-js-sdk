@@ -147,7 +147,8 @@ export async function acquireSessionLock(
   if (!handle) {
     throw new YorkieError(
       Code.ErrDocumentOpenElsewhere,
-      `document "${docKey}" is already open in another tab under offline ` +
+      `document "${docKey}" is already open in another tab or another ` +
+        `client of this process under offline ` +
         `persistence; only one active session per document is allowed to ` +
         `avoid silent edit loss`,
     );
