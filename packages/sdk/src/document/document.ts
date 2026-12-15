@@ -38,6 +38,7 @@ import {
   InitialActorID,
 } from '@yorkie-js/sdk/src/document/time/actor_id';
 import { Attachable } from '@yorkie-js/sdk/src/client/attachable';
+import { TimeTicket } from '@yorkie-js/sdk/src/document/time/ticket';
 import { VersionVector } from '@yorkie-js/sdk/src/document/time/version_vector';
 import {
   Change,
@@ -84,6 +85,7 @@ import { Text } from '@yorkie-js/sdk/src/document/json/text';
 import { Tree } from '@yorkie-js/sdk/src/document/json/tree';
 import { CRDTRoot, RootStats } from '@yorkie-js/sdk/src/document/crdt/root';
 import { CRDTObject } from '@yorkie-js/sdk/src/document/crdt/object';
+import { HistoryContext } from '@yorkie-js/sdk/src/document/crdt/history_anchor';
 import { Channel } from '@yorkie-js/sdk/src/document/presence/presence';
 import {
   PresenceChangeType,
@@ -922,6 +924,12 @@ export class Document<
   private presences: Map<ActorID, P>;
   private clone?: { root: CRDTRoot; presences: Map<ActorID, P> };
   private internalHistory: History<P>;
+
+  // `sentVector` is the version vector of the last change pack this document
+  // built. Once the pack reaches the server, the minimum synced vector may
+  // cover any removal this vector covers, so a peer may collect it and an undo
+  // or a redo must stop naming it (`HistoryContext.covered`).
+  private sentVector?: VersionVector;
   private isUpdating: boolean;
   private onlineClients: Set<ActorID>;
 
@@ -1215,6 +1223,7 @@ export class Document<
             op.getCreatedAt(),
             op.getValue().getCreatedAt(),
           );
+          this.reconcileSetAnchor(op);
         }
       }
 
@@ -2620,6 +2629,7 @@ export class Document<
     this.presenceBaseSent = false;
     this.presencePatchSent = false;
     this.docID = '';
+    this.sentVector = undefined;
     this.root = CRDTRoot.create();
     this.presences = new Map();
     this.clone = undefined;
@@ -2650,6 +2660,7 @@ export class Document<
   public createChangePack(): ChangePack<P> {
     const changes = Array.from(this.localChanges);
     const checkpoint = this.checkpoint.increaseClientSeq(changes.length);
+    this.sentVector = this.getVersionVector().deepcopy();
     return ChangePack.create(
       this.key,
       checkpoint,
@@ -3013,7 +3024,20 @@ export class Document<
     if (this.clone) {
       this.clone.root.garbageCollect(minSyncedVersionVector);
     }
-    return this.root.garbageCollect(minSyncedVersionVector);
+
+    // A stacked undo or redo operation may anchor on a slot this pass purges.
+    // Record where each purged slot stood so it can find the place again.
+    const history = this.internalHistory;
+    if (!history.hasUndo() && !history.hasRedo()) {
+      return this.root.garbageCollect(minSyncedVersionVector);
+    }
+    this.root.setPurgeObserver((slot, next) => history.recordPurge(slot, next));
+    try {
+      return this.root.garbageCollect(minSyncedVersionVector);
+    } finally {
+      this.root.setPurgeObserver(undefined);
+      history.pruneForward();
+    }
   }
 
   /**
@@ -3854,6 +3878,41 @@ export class Document<
   }
 
   /**
+   * `installHistoryContext` gives both roots the context an undo or a redo
+   * resolves its anchors with. Each root gets its own, because the elements
+   * below covered removals that it gathers are that root's own. Both share the
+   * forwarding records. The clone runs first and rewrites each anchor it
+   * resolves on the operation itself, so the root names the same slots.
+   */
+  private installHistoryContext(): void {
+    const forward = this.internalHistory.getForward();
+    const sentVector = this.sentVector;
+    const covered =
+      sentVector && ((at: TimeTicket) => sentVector.afterOrEqual(at));
+    this.clone!.root.setHistoryContext(new HistoryContext(forward, covered));
+    this.root.setHistoryContext(new HistoryContext(forward, covered));
+  }
+
+  /**
+   * `reconcileSetAnchor` follows a set on a moved element in the history
+   * stacks. The value is inserted after the slot the element held, whose
+   * identity is a move ticket rather than the element's createdAt, so
+   * reconciling the element alone misses the stacked operations that captured
+   * that slot as their anchor ("after the element"). They now mean "after the
+   * value that replaced it", as they do for an element that never moved, whose
+   * slot shares the element's identity.
+   */
+  private reconcileSetAnchor(op: ArraySetOperation): void {
+    const anchorAt = op.getAnchorAt();
+    if (anchorAt && !anchorAt.equals(op.getCreatedAt())) {
+      this.internalHistory.reconcileCreatedAt(
+        anchorAt,
+        op.getValue().getCreatedAt(),
+      );
+    }
+  }
+
+  /**
    * `executeUndoRedoInternal` pops the history entry and applies it to the
    * clone and the root.
    */
@@ -3949,12 +4008,11 @@ export class Document<
       // so we update it to the new createdAt.
       if (op instanceof ArraySetOperation) {
         const prev = op.getCreatedAt();
-        op.getValue().setCreatedAt(ticket);
-        op.resolveAnchorOnExecute();
+        op.getValue().renew(ticket);
         this.internalHistory.reconcileCreatedAt(prev, ticket);
       } else if (op instanceof AddOperation) {
         const prev = op.getValue().getCreatedAt();
-        op.getValue().setCreatedAt(ticket);
+        op.getValue().renew(ticket);
         this.internalHistory.reconcileCreatedAt(prev, ticket);
       } else if (op instanceof TreeEditOperation) {
         // A reverse that re-inserts a copy of removed nodes carries their
@@ -4039,7 +4097,7 @@ export class Document<
       ctx.push(op);
     }
 
-    const change = ctx.toChange();
+    let change = ctx.toChange();
     const actorID = this.changeID.getActorID();
     const prev = {
       hadPresence: this.presences.has(actorID),
@@ -4049,6 +4107,7 @@ export class Document<
         : undefined,
     };
     let executed;
+    this.installHistoryContext();
     try {
       change.execute(
         this.clone!.root,
@@ -4077,8 +4136,29 @@ export class Document<
       for (const splitOp of splitOps) {
         splitOp.onSplitTicketConsumed();
       }
+      this.clone!.root.setHistoryContext(undefined);
+      this.root.setHistoryContext(undefined);
     }
     const { operations, opInfos, reverseOps } = executed;
+
+    // Only what ran is sent: an operation that was skipped or declined names
+    // something this replica has seen removed, and a peer that collected it
+    // could not apply it. The change is rebuilt here, before it is queued, so
+    // every later replay of the queue repeats what was sent.
+    if (operations.length !== change.getOperations().length) {
+      change = Change.create<P>({
+        id: change.getID(),
+        operations,
+        presenceChange: change.getPresenceChange(),
+        message: change.getMessage(),
+      });
+    }
+    for (const op of operations) {
+      if (op instanceof ArraySetOperation) {
+        this.reconcileSetAnchor(op);
+      }
+    }
+
     const reverse = ctx.getReversePresence();
     if (reverse) {
       reverseOps.push({ type: 'presence', value: reverse });
@@ -4141,6 +4221,7 @@ export class Document<
         this.internalHistory.pushUndo(reverseOps);
       }
     }
+    this.internalHistory.dropUnnamedForward();
 
     // NOTE(chacha912): When there is no applied operation or presence
     // during undo/redo, skip propagating change remotely.

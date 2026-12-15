@@ -24,6 +24,7 @@ import {
   RGATreeListMove,
   RGATreeListNode,
 } from '@yorkie-js/sdk/src/document/crdt/rga_tree_list';
+import type { HistoryContext } from '@yorkie-js/sdk/src/document/crdt/history_anchor';
 import * as Devtools from '@yorkie-js/sdk/src/devtools/types';
 import { DataSize } from '@yorkie-js/sdk/src/util/resource';
 
@@ -185,6 +186,26 @@ export class CRDTArray extends CRDTContainer {
     executedAt: TimeTicket,
   ): CRDTElement {
     return this.elements.set(createdAt, anchorAt, value, executedAt);
+  }
+
+  /**
+   * `holdsElement` reports whether this array holds the element of the given
+   * creation time, removed or not.
+   */
+  public holdsElement(createdAt: TimeTicket): boolean {
+    return this.elements.holdsElement(createdAt);
+  }
+
+  /**
+   * `resolveHistoryAnchor` returns the position identity an undo or a redo
+   * anchors on in place of `prev`. See `RGATreeList.resolveHistoryAnchor`.
+   */
+  public resolveHistoryAnchor(
+    prev: TimeTicket,
+    ctx: HistoryContext,
+    elementFirst: boolean,
+  ): TimeTicket | undefined {
+    return this.elements.resolveHistoryAnchor(prev, ctx, elementFirst);
   }
 
   /**

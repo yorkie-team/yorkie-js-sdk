@@ -39,11 +39,6 @@ export class ArraySetOperation extends Operation {
   // anchored elsewhere reaches other replicas through `lower`.
   private anchorAt?: TimeTicket;
 
-  // `producing` is set while an undo or a redo produces this set. A replay of
-  // a queued change runs with the same `OpSource.UndoRedo`, but it must repeat
-  // the operation as it was sent, so the source cannot stand in for this.
-  private producing = false;
-
   constructor(
     parentCreatedAt: TimeTicket,
     createdAt: TimeTicket,
@@ -70,9 +65,14 @@ export class ArraySetOperation extends Operation {
   /**
    * `execute` executes this operation on the given `CRDTRoot`.
    */
-  public execute(root: CRDTRoot): ExecutionResult {
+  public execute(root: CRDTRoot): ExecutionResult | undefined {
+    const ctx = root.getHistoryContext();
     const parentObject = root.findByCreatedAt(this.getParentCreatedAt());
     if (!parentObject) {
+      // An undo or a redo skips an array this replica collected.
+      if (ctx) {
+        return;
+      }
       throw new YorkieError(
         Code.ErrInvalidArgument,
         `fail to find ${this.getParentCreatedAt()}`,
@@ -85,13 +85,24 @@ export class ArraySetOperation extends Operation {
       );
     }
 
-    const previousValue = parentObject.getByID(this.createdAt)!.deepcopy();
-    const reverseOp = this.toReverseOperation(this.value, previousValue);
+    // An undo or a redo skips a target this replica does not hold: one it
+    // collected, or one an earlier declined operation never restored.
+    if (ctx && !parentObject.holdsElement(this.createdAt)) {
+      return;
+    }
+
+    const previous = parentObject.getByID(this.createdAt)!;
+    const reverseOp = this.toReverseOperation(this.value, previous.deepcopy());
+
+    // It declines a target that a peer may have collected (`HistoryContext`).
+    if (ctx && root.removedInReplay(previous)) {
+      return { opInfos: [], reverseOp, declined: true };
+    }
 
     const value = this.value.deepcopy();
-    if (this.producing && !this.anchorAt) {
-      // An undo or a redo executes this on the clone first. The root then
-      // reuses the slot the clone chose.
+    if (ctx && !this.anchorAt) {
+      // An undo or a redo picks the slot as `Document.update` does. It runs on
+      // the clone first, and the root then reuses the slot the clone chose.
       this.anchorAt = parentObject.setAnchor(
         this.createdAt,
         this.getExecutedAt(),
@@ -162,11 +173,11 @@ export class ArraySetOperation extends Operation {
   }
 
   /**
-   * `resolveAnchorOnExecute` makes the next execution pin the slot the value
-   * is inserted after, for an undo or a redo that is producing this set.
+   * `getAnchorAt` returns the slot the producer of this set pinned, or
+   * undefined when the value is inserted after the element's first slot.
    */
-  public resolveAnchorOnExecute(): void {
-    this.producing = true;
+  public getAnchorAt(): TimeTicket | undefined {
+    return this.anchorAt;
   }
 
   /**

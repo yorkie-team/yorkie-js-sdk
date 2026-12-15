@@ -193,6 +193,12 @@ export type ExecutionResult = {
   // TODO(chacha912): After implementing all of the reverseOperation,
   // we change the type to non-optional.
   reverseOp?: Operation;
+  // `declined` reports that an undo or a redo did not run this operation,
+  // because it names an element this replica has seen removed and a peer may
+  // already have collected, while `reverseOp` still holds the reverse the
+  // execution would have produced. The operation is not sent. Keeping the
+  // reverse keeps the undo and redo stacks the shape they would have had.
+  declined?: boolean;
 };
 
 /**
@@ -256,7 +262,8 @@ export abstract class Operation {
   public abstract toTestString(): string;
 
   /**
-   * `execute` executes this operation on the given `CRDTRoot`. `replay` is set
+   * `execute` executes this operation on the given `CRDTRoot`. It returns
+   * undefined when an undo or a redo skips it. `replay` is set
    * when the operation belongs to an undo or redo that has already been issued:
    * a queued change run again on another root, which must not be rewritten.
    */

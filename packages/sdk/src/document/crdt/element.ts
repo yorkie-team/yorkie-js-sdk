@@ -100,6 +100,20 @@ export abstract class CRDTElement {
   }
 
   /**
+   * `renew` makes this copy the new element that every peer decodes when an
+   * undo or a redo restores it into an array: created at the given time, never
+   * moved and not removed. A copy keeps both times of the element it was taken
+   * from, and the wire carries neither for a primitive or a counter, so the
+   * replica that restored a value a peer had already removed would otherwise
+   * be the only one to hold it as removed.
+   */
+  public renew(createdAt: TimeTicket): void {
+    this.createdAt = createdAt;
+    this.movedAt = undefined;
+    this.removedAt = undefined;
+  }
+
+  /**
    * `remove` removes this element.
    */
   public remove(removedAt?: TimeTicket): boolean {

@@ -24,6 +24,7 @@ import { EditOperation } from './operation/edit_operation';
 import { TreeEditOperation } from './operation/tree_edit_operation';
 import { TreeStyleOperation } from './operation/tree_style_operation';
 import { CRDTTreeNodeID } from './crdt/tree';
+import { SlotForwarding, compressForwarding } from './crdt/history_anchor';
 
 /**
  * `HistoryOperation` is a type of history operation.
@@ -48,6 +49,11 @@ export class History<P extends Indexable> {
   private undoStack: Array<Array<HistoryOperation<P>>> = [];
   private redoStack: Array<Array<HistoryOperation<P>>> = [];
   private readonly maxDepth: number;
+
+  // `forward` holds where each slot a local collection purged stood, for the
+  // anchors stacked operations captured before the purge. It only holds
+  // records some stacked anchor names; see `pruneForward`.
+  private readonly forward: SlotForwarding = new Map();
 
   constructor(maxDepth: number = MaxUndoRedoStackDepth) {
     this.maxDepth = maxDepth;
@@ -110,17 +116,92 @@ export class History<P extends Indexable> {
   }
 
   /**
-   * `clearRedo` flushes remaining redo operations.
+   * `clearRedo` flushes remaining redo operations and the forwarding records
+   * only they named.
    */
   public clearRedo(): void {
     this.redoStack = [];
+    this.dropUnnamedForward();
   }
 
   /**
-   * `clearUndo` flushes remaining undo operations.
+   * `clearUndo` flushes remaining undo operations and the forwarding records
+   * only they named.
    */
   public clearUndo(): void {
     this.undoStack = [];
+    this.dropUnnamedForward();
+  }
+
+  /**
+   * `getForward` returns the forwarding records an undo or a redo resolves its
+   * anchors with and adds to. See `SlotForwarding`.
+   */
+  public getForward(): SlotForwarding {
+    return this.forward;
+  }
+
+  /**
+   * `recordPurge` records the slot that followed a purged slot, undefined at
+   * the tail. `Document` installs it as the purge observer of the root while a
+   * stack holds anything a purge could strand.
+   */
+  public recordPurge(slot: TimeTicket, next?: TimeTicket): void {
+    // A record an undo or a redo left is more precise: it names the newest
+    // slot placed at this anchor, which is where the anchor's place now ends.
+    const key = slot.toIDString();
+    if (!this.forward.has(key)) {
+      this.forward.set(key, next);
+    }
+  }
+
+  /**
+   * `pruneForward` drops every forwarding record no stacked anchor names,
+   * after pointing the ones that stay at the end of their chains. Run after
+   * each collection, it keeps the records bounded by the anchors the stacks
+   * hold, not by how many slots were ever purged.
+   */
+  public pruneForward(): void {
+    if (this.forward.size > 0) {
+      compressForwarding(this.forward, this.namedAnchors());
+    }
+  }
+
+  /**
+   * `dropUnnamedForward` drops every forwarding record no stacked anchor
+   * names, leaving the others as they are. It runs whenever the stacks lose
+   * operations, so records do not pile up between collections, or without any.
+   * A record no stacked anchor names is never needed again: an anchor pushed
+   * later names a slot the document holds at that point.
+   */
+  public dropUnnamedForward(): void {
+    if (this.forward.size === 0) {
+      return;
+    }
+    const keep = this.namedAnchors();
+    for (const key of this.forward.keys()) {
+      if (!keep.has(key)) {
+        this.forward.delete(key);
+      }
+    }
+  }
+
+  /**
+   * `namedAnchors` returns the keys of the anchors the stacked `Add` and
+   * `Move` operations name.
+   */
+  private namedAnchors(): Set<string> {
+    const keep = new Set<string>();
+    for (const stack of [this.undoStack, this.redoStack]) {
+      for (const ops of stack) {
+        for (const op of ops) {
+          if (op instanceof AddOperation || op instanceof MoveOperation) {
+            keep.add(op.getPrevCreatedAt().toIDString());
+          }
+        }
+      }
+    }
+    return keep;
   }
 
   /**
@@ -159,14 +240,14 @@ export class History<P extends Indexable> {
             (op instanceof ArraySetOperation ||
               op instanceof RemoveOperation ||
               op instanceof MoveOperation) &&
-            op.getCreatedAt() === prevCreatedAt
+            op.getCreatedAt().equals(prevCreatedAt)
           ) {
             op.setCreatedAt(currCreatedAt);
           }
 
           if (
             (op instanceof AddOperation || op instanceof MoveOperation) &&
-            op.getPrevCreatedAt() === prevCreatedAt
+            op.getPrevCreatedAt().equals(prevCreatedAt)
           ) {
             op.setPrevCreatedAt(currCreatedAt);
           }

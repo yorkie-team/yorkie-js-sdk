@@ -27,6 +27,10 @@ import {
 import { CRDTElement } from '@yorkie-js/sdk/src/document/crdt/element';
 import { GCChild, GCParent } from '@yorkie-js/sdk/src/document/crdt/gc';
 import { Primitive } from '@yorkie-js/sdk/src/document/crdt/primitive';
+import type {
+  HistoryContext,
+  SlotForwarding,
+} from '@yorkie-js/sdk/src/document/crdt/history_anchor';
 import { Code, YorkieError } from '@yorkie-js/sdk/src/util/error';
 import { DataSize } from '@yorkie-js/sdk/src/util/resource';
 
@@ -43,10 +47,12 @@ export class ElementEntry {
   /**
    * `deadSlots` are the still-linked dead position nodes that belong to this
    * element: the slots it was moved off, and the slots of moves that lost the
-   * position register to a later one. Together with `positionNode` they are
-   * every slot a producer may have seen the element in, which is what
-   * `RGATreeList.setAnchor` chooses from. A slot leaves this list when it is
-   * purged, so the list is bounded by the garbage the array already holds.
+   * position register to a later one. Only a producer reads them: an undo or a
+   * redo to tell which slots a peer may have collected
+   * (`HistoryContext.slotCovered`), and `RGATreeList.setAnchor` to find the
+   * slot the element stood in before a move in the same change. They never
+   * decide where a received operation lands. A slot leaves this list when it
+   * is purged, so the list is bounded by the garbage the array already holds.
    * Undefined until the element has one.
    */
   public deadSlots?: Set<RGATreeListNode>;
@@ -917,7 +923,8 @@ export class RGATreeList implements GCParent {
    * slot's removedAt is the move that took the element off it (or, for a
    * losing move's slot, the move that held the register), which is the
    * createdAt of another slot of the same element. A slot whose chain reaches
-   * a purged slot stays unowned; `setAnchor` then does not consider it.
+   * a purged slot stays unowned, and an undo or a redo then judges it by its
+   * own removedAt alone.
    *
    * Every slot on a walked chain resolves to the same owner, so the walk
    * records it for each of them and no chain is walked twice: linking is
@@ -985,6 +992,109 @@ export class RGATreeList implements GCParent {
     const ownerCreatedAt =
       this.pendingOwners?.get(node) ?? node.getPositionCreatedAt();
     return this.elementMapByCreatedAt.get(ownerCreatedAt.toIDString());
+  }
+
+  /**
+   * `holdsElement` reports whether this list holds the element of the given
+   * creation time, removed or not. Unlike `getByID` it does not answer with a
+   * slot another element was moved into.
+   */
+  public holdsElement(createdAt: TimeTicket): boolean {
+    return this.elementMapByCreatedAt.has(createdAt.toIDString());
+  }
+
+  /**
+   * `resolveHistoryAnchor` returns the position identity an undo or a redo
+   * anchors on in place of `prev`, the anchor the operation captured when it
+   * was pushed, or undefined when `prev` cannot be located at all. When the
+   * result is not `prev`, the caller records the slot it places with
+   * `HistoryContext.recordPlacement`.
+   *
+   * `prev` is returned unchanged unless it is a slot a peer may have
+   * collected: one this replica purged, or one it holds dead under a removal
+   * the context covers. Everything else is named as it was captured, so a
+   * replica that has sent nothing and collected nothing undoes exactly what it
+   * did. A collected or covered `prev` resolves to its place: through its
+   * forwarding record when it has one, else, for a slot still held, the slot
+   * itself. From there the result is the nearest slot in front that may be
+   * named, or the head. The new ticket is newer than every slot here, so
+   * "after the nearest nameable slot in front of a dead run" and "after the
+   * dead slot" are the same visible place.
+   *
+   * `elementFirst` mirrors the operation's own call for a purged `prev`:
+   * `insertAfter` falls back to an element identity, so an insert lands after
+   * the element's current slot; `moveAfter` has no such fallback, so a move
+   * tries the forwarding record first.
+   */
+  public resolveHistoryAnchor(
+    prev: TimeTicket,
+    ctx: HistoryContext,
+    elementFirst: boolean,
+  ): TimeTicket | undefined {
+    const forward = ctx.getForward();
+    const held = this.nodeMapByCreatedAt.get(prev.toIDString());
+
+    let node: RGATreeListNode | undefined;
+    if (held) {
+      if (
+        held === this.dummyHead ||
+        !held.isRemoved() ||
+        !ctx.slotCovered(held)
+      ) {
+        return prev;
+      }
+      node = this.forwardedPlace(prev, forward) ?? held;
+    } else {
+      // Either way the element's slot is named by its own identity: a replica
+      // still holding the purged slot `prev` would resolve `prev` to that slot
+      // instead and land somewhere else.
+      const current = this.elementMapByCreatedAt.get(
+        prev.toIDString(),
+      )?.positionNode;
+      node = elementFirst
+        ? (current ?? this.forwardedPlace(prev, forward))
+        : (this.forwardedPlace(prev, forward) ?? current);
+      if (!node) {
+        return;
+      }
+    }
+
+    ctx.passed = [];
+    while (
+      node !== this.dummyHead &&
+      node.isRemoved() &&
+      ctx.slotCovered(node)
+    ) {
+      ctx.passed.push(node.getPositionCreatedAt());
+      node = node.getPrev()!;
+    }
+    return node.getPositionCreatedAt();
+  }
+
+  /**
+   * `forwardedPlace` returns the node a forwarded anchor's place now follows,
+   * or undefined when there is no forwarding record for it.
+   */
+  private forwardedPlace(
+    slot: TimeTicket,
+    forward: SlotForwarding,
+  ): RGATreeListNode | undefined {
+    let key = slot.toIDString();
+    // Bounded by the number of records, so a cycle cannot hang the walk.
+    for (let i = 0; i <= forward.size; i++) {
+      if (!forward.has(key)) {
+        return;
+      }
+      const next = forward.get(key);
+      if (!next) {
+        return this.last;
+      }
+      key = next.toIDString();
+      const node = this.nodeMapByCreatedAt.get(key);
+      if (node) {
+        return node.getPrev();
+      }
+    }
   }
 
   /**

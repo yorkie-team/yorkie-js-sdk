@@ -284,7 +284,13 @@ export class Change<P extends Indexable> {
       // NOTE(hackerwins): If the element was removed while executing undo/redo,
       // the operation is not executed and executionResult is undefined.
       if (!executionResult) continue;
-      const { opInfos, reverseOp } = executionResult;
+      const { opInfos, reverseOp, declined } = executionResult;
+      if (declined) {
+        if (reverseOp) {
+          reverseOps.unshift(reverseOp);
+        }
+        continue;
+      }
       changeOpInfos.push(...opInfos);
       changeOperations.push(operation);
       // TODO(hackerwins): This condition should be removed after implementing

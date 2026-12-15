@@ -68,7 +68,12 @@ export class RemoveOperation extends Operation {
     const container = root.findByCreatedAt(
       this.getParentCreatedAt(),
     ) as CRDTContainer;
+    const ctx = root.getHistoryContext();
     if (!container) {
+      // An undo or a redo skips a container this replica collected.
+      if (ctx) {
+        return;
+      }
       throw new YorkieError(
         Code.ErrInvalidArgument,
         `fail to find ${this.getParentCreatedAt()}`,
@@ -83,7 +88,26 @@ export class RemoveOperation extends Operation {
 
     // NOTE(chacha912): Handle cases where operation cannot be executed during undo and redo.
     if (source === OpSource.UndoRedo) {
-      let parent: CRDTElement | undefined = container.getByID(this.createdAt);
+      // An array can still hold the slot of an element it collected.
+      const target =
+        container instanceof CRDTArray &&
+        !container.holdsElement(this.createdAt)
+          ? undefined
+          : container.getByID(this.createdAt);
+      if (target?.getRemovedAt()) {
+        return;
+      }
+      // A peer may have collected the target with an ancestor that the walk
+      // below cannot tell from its restored copy (`HistoryContext`).
+      if (ctx && (!target || root.removedInReplay(target))) {
+        return;
+      }
+
+      // The walk starts at this container rather than at the parent the root
+      // has registered for the target. A container an undo restored shares the
+      // createdAt of every member with the removed original, and the root
+      // answers with the copy registered last.
+      let parent: CRDTElement | undefined = container;
       while (parent) {
         if (parent.getRemovedAt()) {
           return;
