@@ -133,6 +133,13 @@ export class AdvServer {
   }
 
   /**
+   * `detach` drops the client's row, so it no longer holds minVV back.
+   */
+  public detach<T>(c: AdvClient<T>): void {
+    this.rows.delete(c.id);
+  }
+
+  /**
    * `request` runs the server half of a PushPull: push local changes, store
    * the request's vector, and take everything the server holds that this
    * client has not seen. A local edit made between `request` and `reply`

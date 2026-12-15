@@ -114,6 +114,18 @@ export abstract class CRDTElement {
   }
 
   /**
+   * `restamp` replaces the removal and the move this element recorded with
+   * what the given tickets map them to. `setMovedAt` would keep the later of
+   * the two, and the new one need not be later. See `ActorRestamps`.
+   */
+  public restamp(executed: ReadonlyMap<string, TimeTicket>): void {
+    const of = (ticket?: TimeTicket) =>
+      ticket && (executed.get(ticket.toIDString()) ?? ticket);
+    this.movedAt = of(this.movedAt);
+    this.removedAt = of(this.removedAt);
+  }
+
+  /**
    * `remove` removes this element.
    */
   public remove(removedAt?: TimeTicket): boolean {

@@ -25,6 +25,8 @@ import { TreeEditOperation } from './operation/tree_edit_operation';
 import { TreeStyleOperation } from './operation/tree_style_operation';
 import { CRDTTreeNodeID } from './crdt/tree';
 import { SlotForwarding, compressForwarding } from './crdt/history_anchor';
+import type { CRDTRoot } from './crdt/root';
+import { ActorRestamps, restampOperation } from './actor_restamp';
 
 /**
  * `HistoryOperation` is a type of history operation.
@@ -183,6 +185,30 @@ export class History<P extends Indexable> {
       if (!keep.has(key)) {
         this.forward.delete(key);
       }
+    }
+  }
+
+  /**
+   * `restamp` restamps the stacked operations and the forwarding records. See
+   * `ActorRestamps`.
+   */
+  public restamp(restamps: ActorRestamps, root: CRDTRoot): void {
+    for (const stack of [this.undoStack, this.redoStack]) {
+      for (const ops of stack) {
+        for (const op of ops) {
+          if (op instanceof Operation) {
+            restampOperation(op, restamps, root);
+          }
+        }
+      }
+    }
+    const records = [...this.forward];
+    this.forward.clear();
+    for (const [key, next] of records) {
+      this.forward.set(
+        restamps.moves.get(key)?.toIDString() ?? key,
+        next && (restamps.moves.get(next.toIDString()) ?? next),
+      );
     }
   }
 

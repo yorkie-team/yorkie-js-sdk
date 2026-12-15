@@ -24,9 +24,6 @@
 
 import { describe, it, expect } from 'vitest';
 import { converter } from '@yorkie-js/sdk/src/api/converter';
-import { Change } from '@yorkie-js/sdk/src/document/change/change';
-import { ChangePack } from '@yorkie-js/sdk/src/document/change/change_pack';
-import { Checkpoint } from '@yorkie-js/sdk/src/document/change/checkpoint';
 import { CRDTArray } from '@yorkie-js/sdk/src/document/crdt/array';
 import {
   HistoryContext,
@@ -38,26 +35,28 @@ import { Document, ReissueToken } from '@yorkie-js/sdk/src/document/document';
 import { History } from '@yorkie-js/sdk/src/document/history';
 import { JSONArray } from '@yorkie-js/sdk/src/document/json/array';
 import { MoveOperation } from '@yorkie-js/sdk/src/document/operation/move_operation';
-import { Operation } from '@yorkie-js/sdk/src/document/operation/operation';
 import {
   InitialTimeTicket,
   TimeTicket,
 } from '@yorkie-js/sdk/src/document/time/ticket';
+import { VersionVector } from '@yorkie-js/sdk/src/document/time/version_vector';
+import { AdvServer, newAdvClients } from '@yorkie-js/sdk/test/helper/adv_sync';
 import {
-  InitialVersionVector,
-  VersionVector,
-} from '@yorkie-js/sdk/src/document/time/version_vector';
-import {
-  AdvClient,
-  AdvServer,
-  newAdvClients,
-  wireChanges,
-} from '@yorkie-js/sdk/test/helper/adv_sync';
+  Doc,
+  Client,
+  actorOf,
+  edit,
+  update,
+  idAt,
+  json,
+  sync,
+  deliver,
+  crdtArr,
+  expectSameState,
+  queued,
+  opsOf,
+} from '@yorkie-js/sdk/test/helper/array_state';
 
-type Doc = { arr: JSONArray<any> };
-type Client = AdvClient<Doc>;
-
-const actorOf = (n: number) => String(n).padStart(24, '0');
 const abc = () => ['a', 'b', 'c'];
 
 function newDoc(values: Array<unknown>, actor?: string): Document<Doc> {
@@ -69,32 +68,6 @@ function newDoc(values: Array<unknown>, actor?: string): Document<Doc> {
   return doc;
 }
 
-function edit(doc: Document<Doc>, fn: (r: Doc) => void): void {
-  doc.update((r) => fn(r as Doc));
-}
-
-function update(
-  target: Client | Document<Doc>,
-  fn: (arr: JSONArray<any>) => void,
-): void {
-  edit(target instanceof Document ? target : target.doc, (r) => fn(r.arr));
-}
-
-function idAt(arr: JSONArray<any>, i: number): TimeTicket {
-  return arr.getElementByIndex!(i)!.getID!();
-}
-
-function json(target: Client | Document<Doc>): string {
-  const doc = target instanceof Document ? target : target.doc;
-  return JSON.stringify(JSON.parse(doc.toJSON()).arr);
-}
-
-function sync(srv: AdvServer, gc: boolean, ...cs: Array<Client>): void {
-  for (const c of cs) {
-    srv.sync(c, gc);
-  }
-}
-
 // trio returns three clients that all hold the given array.
 function trio(values: Array<unknown>): [AdvServer, Client, Client, Client] {
   const srv = new AdvServer();
@@ -102,57 +75,6 @@ function trio(values: Array<unknown>): [AdvServer, Client, Client, Client] {
   edit(cs[0].doc, (r) => (r.arr = values as unknown as JSONArray<any>));
   sync(srv, true, ...cs, ...cs);
   return [srv, cs[0], cs[1], cs[2]];
-}
-
-// deliver applies the given changes, as they read off the wire, to doc.
-function deliver(doc: Document<Doc>, changes: Array<Change<any>>): void {
-  doc.applyChangePack(
-    ChangePack.create(
-      doc.getKey(),
-      Checkpoint.of(0n, 0),
-      false,
-      wireChanges(changes),
-      InitialVersionVector,
-    ),
-  );
-}
-
-function crdtArr(doc: Document<Doc>): CRDTArray {
-  return doc.getRootObject().get('arr') as unknown as CRDTArray;
-}
-
-// slots lists every slot in order with what collection and later inserts read
-// from it: its identity, its element's, and both removals.
-function slots(arr: CRDTArray): Array<string> {
-  const key = (ticket?: TimeTicket) => ticket?.toIDString() ?? '-';
-  return arr.getAllRGANodes().map((node) => {
-    const elem = node.getElement();
-    const slot = `${key(node.getPositionCreatedAt())} ${key(node.getRemovedAt())}`;
-    return elem
-      ? `${slot} ${key(elem.getCreatedAt())}=${elem.toJSON()} ` +
-          `${key(elem.getMovedAt())} ${key(elem.getRemovedAt())}`
-      : slot;
-  });
-}
-
-// expectSameState checks that two replicas hold the same array down to its
-// slots and the size accounting, and that each clone agrees with its root.
-function expectSameState(got: Document<Doc>, want: Document<Doc>): void {
-  expect(json(got)).toBe(json(want));
-  expect(slots(crdtArr(got))).toEqual(slots(crdtArr(want)));
-  expect(got.getGarbageLen()).toBe(want.getGarbageLen());
-  expect(got.getDocSize()).toEqual(want.getDocSize());
-  for (const doc of [got, want]) {
-    expect(doc.getRoot().toJSON!()).toBe(doc.toJSON());
-  }
-}
-
-function queued(doc: Document<Doc>): Array<Change<any>> {
-  return doc.createChangePack().getChanges();
-}
-
-function opsOf(changes: Array<Change<any>>): Array<Operation> {
-  return changes.flatMap((change) => change.getOperations());
 }
 
 function structs(doc: Document<Doc>): string {
@@ -502,7 +424,6 @@ describe('replays of an undo that resolved its anchor', () => {
     for (let i = 0; i < 4; i++) {
       doc.history.undo();
     }
-    expect(json(doc)).toBe('["a","b","c"]');
     return doc;
   }
 
@@ -548,6 +469,7 @@ describe('replays of an undo that resolved its anchor', () => {
 
   it('a pre-attach re-issue rebuilds the same array', () => {
     const doc = undone();
+    expect(json(doc)).toBe('["a","b","c"]');
     const ops = opsOf(queued(doc)).map((op) => op.constructor.name);
     expect(doc.setActor(actorOf(1), { reissue: ReissueToken })).toBe(true);
     expect(json(doc)).toBe('["a","b","c"]');
@@ -560,7 +482,10 @@ describe('replays of an undo that resolved its anchor', () => {
   });
 
   it('a persisted document resumes with what it queued', () => {
-    const doc = undone();
+    const doc = new Document<Doc>('adv-doc');
+    doc.setActor(actorOf(1));
+    undone(doc);
+    expect(json(doc)).toBe('["a","b","c"]');
     const restored = Document.fromBytes<Doc>('adv-doc', doc.toBytes());
     expect(structs(restored)).toBe(structs(doc));
     expectSameState(restored, doc);
@@ -584,6 +509,7 @@ describe('replays of an undo that resolved its anchor', () => {
 
   it('devtools records what was sent', () => {
     const doc = new Document<Doc>('adv-doc', { enableDevtools: true });
+    doc.setActor(actorOf(1));
     const events: Array<any> = [];
     doc.subscribe('all', (batch) => {
       events.push(...batch.filter((event: any) => event.rawChange));

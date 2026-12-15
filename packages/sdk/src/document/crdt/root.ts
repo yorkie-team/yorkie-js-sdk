@@ -768,6 +768,18 @@ export class CRDTRoot {
   }
 
   /**
+   * `rekeyGCPairs` files every registered pair under the identity its child
+   * has now. `Document.setActor` calls it after it restamped array slots.
+   */
+  public rekeyGCPairs(): void {
+    const pairs = [...this.gcPairMap.values()];
+    this.gcPairMap.clear();
+    for (const pair of pairs) {
+      this.gcPairMap.set(this.keyOf(pair), pair);
+    }
+  }
+
+  /**
    * `removedInReplay` reports whether an undo or a redo must not name the
    * given element: it, or one of its ancestors, is removed and a peer may
    * already have collected it (`HistoryContext.covered`). Removed but not

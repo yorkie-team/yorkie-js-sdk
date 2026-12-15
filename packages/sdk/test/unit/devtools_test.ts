@@ -17,7 +17,7 @@
 // @vitest-environment jsdom
 
 import { describe, it, expect, beforeAll, beforeEach, afterEach } from 'vitest';
-import yorkie from '@yorkie-js/sdk/src/yorkie';
+import yorkie, { JSONArray } from '@yorkie-js/sdk/src/yorkie';
 import {
   DocEventType,
   DocStatus,
@@ -855,6 +855,32 @@ describe('Devtools bridge with multiple documents', () => {
       presence: { name: 'self' },
     });
     expect(replayed.getOthersForTest()).toEqual(doc.getOthersForTest());
+  });
+
+  // `Client.attach` gives the queue its actor, and with it the slot a queued
+  // move made its identity. What follows names the slot by the new one, which
+  // a replay of the changes as they were recorded would not hold.
+  it('replays an edit on an element moved before the attach', async () => {
+    const key = 'devtools-restamp-move';
+    const doc = new yorkie.Document<{ arr: JSONArray<number> }>(key, {
+      enableDevtools: true,
+    });
+    const idAt = (i: number) =>
+      doc.getRoot().arr.getElementByIndex!(i).getID!();
+    doc.update((root) => {
+      root.arr = [1, 2, 3] as unknown as JSONArray<number>;
+    });
+    doc.update((root) => root.arr.moveFront!(idAt(2)));
+    doc.setActor('aaaaaaaaaaaaaaaaaaaaaaaa');
+    doc.update((root) => root.arr.insertAfter!(idAt(0), 4));
+    await flush();
+    expect(doc.toSortedJSON()).toBe('{"arr":[3,4,1,2]}');
+
+    const replayed = new yorkie.Document(key);
+    for (const batch of window.docEventsForReplayByDocKey.get(key)!) {
+      replayed.applyDocEventsForReplay(batch);
+    }
+    expect(replayed.toSortedJSON()).toBe(doc.toSortedJSON());
   });
 
   it('keeps only the most recent notifications', async () => {

@@ -1,6 +1,6 @@
 ---
 created: 2026-10-05
-updated: 2026-10-05
+updated: 2026-12-16
 tags: [actor, attach, identity, offline]
 ---
 
@@ -62,8 +62,9 @@ The option carries a capability, not a boolean: `ReissueToken` is a
 module-private symbol that nothing stores on a `Document` and the published
 bundle does not re-export, so a holder of a document handle cannot ask for a
 re-issue -- `setActor` throws `ErrInvalidArgument` on any other value.
-Without the option `setActor` is unchanged, so the re-anchor paths, `remove`,
-the detach in `applyStatus` and devtools replay keep their behavior.
+Without the option `setActor` re-issues nothing, which is what the re-anchor
+paths, `remove`, the detach in `applyStatus` and devtools replay need (see
+"Without a re-issue").
 
 ```text
 setActor(actor, { reissue: ReissueToken }):
@@ -155,6 +156,44 @@ out-of-range or negative offset, and `splitNode` now rejects a negative one
 rather than letting `substring` clamp it into a silent divergence. A seeded test replays random pre-attach
 histories -- text, tree, array and object edits, removals, undo and redo --
 and checks that the content is unchanged after the re-issue.
+
+### Without a re-issue
+
+A plain `setActor` leaves the `createdAt` of every element alone. It gives the
+queued change IDs the new actor, and an operation's `executedAt` only when that
+names the initial actor. An operation that ran under a real actor keeps its
+ticket, also when a detach took the actor away in between.
+
+Peers see only the rewritten `executedAt`, so what this document recorded under
+the old one follows (`document/actor_restamp.ts`):
+
+- the slot a queued array move made, which is keyed by the move's `executedAt`,
+  and every queued or stacked operation and forwarding record that names it
+- the `movedAt` and `removedAt` the queued operations left in the root
+
+Without the first, the document and its peers call one slot by two names. A
+peer that sets an element moved before the attach sends an `Add` after the slot
+it knows, and the document that made the move cannot apply it. Without the
+second, the two sides collect a removal at different moments.
+
+The slot of an inserted value is keyed by the value's `createdAt` and is never
+renamed. A received element may carry the ticket of a queued move as its
+`createdAt`, when its creator had no actor either, so a slot is renamed only if
+it is not the one its element was inserted in. The lamports stay, and so does
+the order of the slots.
+
+A document with nothing queued under the initial actor does no extra work.
+
+Known limits:
+
+- Text filled before the attach: its nodes are keyed by the Edit's `executedAt`
+  and are not renamed, so a later edit of it is rejected by the peers.
+- A synced document that is detached, edited offline and attached again: an
+  inserted value's `createdAt` names the initial actor and its `executedAt` the
+  new one. When a peer inserts at the same place with the same lamport, the
+  replicas can order the two values differently.
+- Two clients whose pre-attach elements carry equal tickets still share one
+  identity.
 
 ### Positions held outside the document
 

@@ -292,6 +292,23 @@ export class RGATreeListNode implements GCChild, TreeListValue {
   }
 
   /**
+   * `isFirstSlot` reports whether this is the slot the insert of its element
+   * made, as opposed to one a move made.
+   */
+  public isFirstSlot(): boolean {
+    const entry = this._elementEntry ?? this._owner;
+    return !!entry?.elem.getCreatedAt().equals(this._createdAt);
+  }
+
+  /**
+   * `setPositionCreatedAt` changes the position node's own createdAt. Only
+   * `RGATreeList.restampMoves` may call it, which re-keys the node.
+   */
+  public setPositionCreatedAt(createdAt: TimeTicket): void {
+    this._createdAt = createdAt;
+  }
+
+  /**
    * `getPositionMovedAt` returns the LWW timestamp of the element's
    * move into this position. Undefined for insert-created positions.
    */
@@ -992,6 +1009,56 @@ export class RGATreeList implements GCParent {
     const ownerCreatedAt =
       this.pendingOwners?.get(node) ?? node.getPositionCreatedAt();
     return this.elementMapByCreatedAt.get(ownerCreatedAt.toIDString());
+  }
+
+  /**
+   * `restampMoves` gives every slot a restamped move created its new identity,
+   * along with what names the move in this list: the register of the element it
+   * placed and the removal of the slots it left dead. The new ticket has the
+   * lamport of the old one, so the order of the slots stands. See
+   * `ActorRestamps`.
+   */
+  public restampMoves(moves: ReadonlyMap<string, TimeTicket>): void {
+    const of = (ticket?: TimeTicket) =>
+      ticket && moves.get(ticket.toIDString());
+    const first: Array<RGATreeListNode> = [];
+    for (const node of this) {
+      const createdAt = of(node.getPositionCreatedAt());
+      if (createdAt && node.isFirstSlot()) {
+        first.push(node);
+      } else if (createdAt) {
+        this.nodeMapByCreatedAt.delete(
+          node.getPositionCreatedAt().toIDString(),
+        );
+        node.setPositionCreatedAt(createdAt);
+        this.nodeMapByCreatedAt.set(createdAt.toIDString(), node);
+      }
+      const removedAt = of(node.getRemovedAt());
+      if (removedAt) {
+        node.setRemovedAt(removedAt);
+      }
+      const entry = node.getElementEntry();
+      const movedAt = of(entry?.posMovedAt);
+      if (entry && movedAt) {
+        entry.posMovedAt = movedAt;
+      }
+    }
+    // A slot that shared its ticket with one of the moves is alone under it
+    // now.
+    for (const node of first) {
+      this.nodeMapByCreatedAt.set(
+        node.getPositionCreatedAt().toIDString(),
+        node,
+      );
+    }
+  }
+
+  /**
+   * `isFirstSlot` reports whether the given ticket keys a slot that an insert
+   * made. See `RGATreeListNode.isFirstSlot`.
+   */
+  public isFirstSlot(createdAt: TimeTicket): boolean {
+    return !!this.nodeMapByCreatedAt.get(createdAt.toIDString())?.isFirstSlot();
   }
 
   /**

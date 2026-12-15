@@ -86,6 +86,12 @@ import { Tree } from '@yorkie-js/sdk/src/document/json/tree';
 import { CRDTRoot, RootStats } from '@yorkie-js/sdk/src/document/crdt/root';
 import { CRDTObject } from '@yorkie-js/sdk/src/document/crdt/object';
 import { HistoryContext } from '@yorkie-js/sdk/src/document/crdt/history_anchor';
+import {
+  ActorRestamps,
+  collectRestamps,
+  restampElement,
+  restampOperation,
+} from '@yorkie-js/sdk/src/document/actor_restamp';
 import { Channel } from '@yorkie-js/sdk/src/document/presence/presence';
 import {
   PresenceChangeType,
@@ -2677,8 +2683,9 @@ export class Document<
    * changes the document has. It returns whether the tickets were re-issued.
    *
    * Without `reissue` it rewrites only the change IDs and each operation's
-   * `executedAt`; the root and the tickets inside the operations keep the
-   * actor they were minted under. With `reissue`, a never-synced document
+   * `executedAt`, and what this document recorded under that `executedAt`
+   * (`ActorRestamps`); the identity of every element keeps the actor it was
+   * minted under. With `reissue`, a never-synced document
    * re-issues every ticket of its previous actor to the given one, so a
    * position or element ID taken from it before then no longer resolves. See
    * docs/design/pre-attach-ticket-reissue.md.
@@ -2699,11 +2706,43 @@ export class Document<
       return true;
     }
 
+    const restamps = collectRestamps(this.localChanges, actorID);
     for (const change of this.localChanges) {
       change.setActor(actorID);
     }
     this.changeID = this.changeID.setActor(actorID);
+    if (restamps.executed.size > 0) {
+      this.restamp(restamps);
+    }
     return false;
+  }
+
+  /**
+   * `restamp` follows the tickets `setActor` just rewrote through everything
+   * that names them: the rest of the queue, the root and the history stacks.
+   * Peers key the slot of a queued move by the rewritten ticket, so an
+   * operation that names the old one, queued or made later, could not be
+   * applied by any of them.
+   */
+  private restamp(restamps: ActorRestamps): void {
+    for (const change of this.localChanges) {
+      for (const op of change.getOperations()) {
+        restampOperation(op, restamps, this.root);
+      }
+    }
+    this.internalHistory.restamp(restamps, this.root);
+    restampElement(this.root.getObject(), restamps);
+    this.root.rekeyGCPairs();
+    this.clone = undefined;
+
+    // The recording holds the moves as they were minted, and the changes that
+    // follow name their slots by the new tickets. See `reissueActor`.
+    if (restamps.moves.size > 0) {
+      resetDevtoolsRecording(
+        this,
+        this.isEnableDevtools() ? this.toReplayBaselineBatch() : undefined,
+      );
+    }
   }
 
   /**
