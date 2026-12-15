@@ -4,7 +4,7 @@ Yorkie Devtools is a Chrome extension for debugging Yorkie documents. It adds a 
 
 For a step-by-step setup, see the [Devtools guide](https://yorkie.dev/docs/tools/devtools).
 
-<img src="https://github.com/yorkie-team/yorkie-js-sdk/assets/81357083/bb7e5df1-9704-4a90-b458-4dd89c17002a" width="660" alt="Yorkie Devtools" />
+<img src="./screenshot.png" width="100%" alt="Yorkie Devtools panel with the status bar, History, the document tree, Presence and Notifications" />
 
 ## Installation
 
