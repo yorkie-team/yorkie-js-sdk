@@ -55,6 +55,9 @@ jobs:
     # ubuntu-latest carries 7.0.14 or later. Same fix as yorkie#2264.
     runs-on: ubuntu-22.04
     strategy:
+      # Each leg reports on its own: a failure on one Node must not cancel
+      # the other, or the 24.x result is lost whenever 22.x fails.
+      fail-fast: false
       matrix:
         # 24.x as well: Node 24.5 added the Web Locks API, which turns the
         # offline session guard from a no-op into a real lock, and only a
