@@ -8,12 +8,13 @@ Completed task records, grouped by year/month.
 
 - Back to tasks index: [../README.md](../README.md)
 
-Total archived tasks: 87
+Total archived tasks: 88
 
-## 2026/12 (10 tasks)
+## 2026/12 (11 tasks)
 
 | Task | Todo | Lessons |
 |---|---|---|
+| Move the workspace to pnpm 12 (2026-12-15) | [20261215-pnpm-12-todo.md](./2026/12/20261215-pnpm-12-todo.md) | [20261215-pnpm-12-lessons.md](./2026/12/20261215-pnpm-12-lessons.md) |
 | Change events on `Document.update` (2026-12-14) | [20261214-change-events-todo.md](./2026/12/20261214-change-events-todo.md) | [20261214-change-events-lessons.md](./2026/12/20261214-change-events-lessons.md) |
 | Widgets: `<yorkie-presence>` (2026-12-13) | [20261213-widgets-presence-todo.md](./2026/12/20261213-widgets-presence-todo.md) | [20261213-widgets-presence-lessons.md](./2026/12/20261213-widgets-presence-lessons.md) |
 | Recover React providers from a transient activate or attach failure (2026-12-13) | [20261213-transient-recovery-todo.md](./2026/12/20261213-transient-recovery-todo.md) | [20261213-transient-recovery-lessons.md](./2026/12/20261213-transient-recovery-lessons.md) |

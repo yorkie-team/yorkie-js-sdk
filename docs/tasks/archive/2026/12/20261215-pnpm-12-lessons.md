@@ -71,3 +71,14 @@
   doc quotes the new error. Deferred: pinning `pnpm/action-setup` to a
   commit SHA in the publish workflows (`@v4` was a tag too). Loop stopped at
   the 3-round bound.
+- CI on the PR, first run: three findings local runs could not show.
+  The UTF-8 harness test, skipped on macOS, still called `checkInputs`
+  without the pnpm version, so Linux refused it for that instead of for
+  the name. A tests-only skip on one OS hides the call sites a signature
+  change has to reach: grep every caller, not only the ones that ran.
+  `build (24.x)` was cancelled by the matrix's fail-fast when 22.x failed;
+  `fail-fast: false` now lets each leg report. The 22.x failure was the
+  known webhook flake #1588; it passed on the next run.
+- CodeRabbit added three that held: the README's upgrade steps left out
+  regenerating the lockfile, the pins test missed a `version` input after
+  a blank line, and CLAUDE.md still called every `.proto` a server copy.
