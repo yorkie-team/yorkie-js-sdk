@@ -248,6 +248,9 @@ export class Change<P extends Indexable> {
           root,
           source,
           this.id.getVersionVector(),
+          // Marked only once the undo or redo has run, so this is a replay of
+          // a queued change, not the execution that issues it.
+          this.undoRedo,
         );
       } catch (cause) {
         // NOTE: only a remote change is named. The wedged-document problem is

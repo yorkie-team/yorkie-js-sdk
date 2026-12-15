@@ -775,6 +775,19 @@ export class RGATreeSplitNode<T extends RGATreeSplitValue>
   }
 
   /**
+   * `isLiveInView` tells whether the node existed and was not removed in the
+   * view of the given version vector.
+   */
+  public isLiveInView(vector?: VersionVector): boolean {
+    if (!vector?.size()) {
+      return !this.isRemoved();
+    }
+    return (
+      ticketKnown(vector, this.getCreatedAt()) && !this.isRemovedInView(vector)
+    );
+  }
+
+  /**
    * `getRemovalEvents` returns the ledger as one list: every removal and
    * every cancel's ticket except `removedAt`, in ticket order. Empty when
    * `removedAt` says it all. An actor's events alternate in ticket order --
@@ -1220,11 +1233,19 @@ export class RGATreeSplit<T extends RGATreeSplitValue> implements GCParent {
    * restored target) simply stay registered. Finally, `root.acc(liveDiff)`
    * accounts the size of any nodes recreated from scratch (the GC'd-away
    * case), which `splitNode`'s buffering does not cover.
+   *
+   * `fromPos` and `toPos` are the operation's positions: the issuer's anchors
+   * (see `restoreAnchorPos`), or an offset from the head, which is what every
+   * older issuer sends. `versionVector` is the one the restoring change
+   * carries: a recreated piece goes after the nodes that change had not seen
+   * which a replica still holding the piece placed before it.
    */
   public restore(
     spans: Array<RestoreSpan<T>>,
     executedAt: TimeTicket,
-    fallbackAnchor?: RGATreeSplitPos,
+    fromPos?: RGATreeSplitPos,
+    toPos?: RGATreeSplitPos,
+    versionVector?: VersionVector,
   ): [
     Array<RGATreeSplitNode<T>>,
     Array<RGATreeSplitNode<T>>,
@@ -1323,8 +1344,11 @@ export class RGATreeSplit<T extends RGATreeSplitValue> implements GCParent {
             cursor,
             gapEnd,
             executedAt,
-            fallbackAnchor,
+            liveDiff,
+            fromPos,
+            toPos,
             chainAnchor,
+            versionVector,
           );
           this.insertAfter(prev, newNode);
           // `insertAfter` only maintains the physical prev/next chain. Relink
@@ -1551,6 +1575,242 @@ export class RGATreeSplit<T extends RGATreeSplitValue> implements GCParent {
   }
 
   /**
+   * `splitRestoreSpans` returns spans addressing the same characters, cut
+   * where the pieces this replica holds are not contiguous in its chain, so a
+   * replica that purged them recreates each piece next to its own neighbours
+   * instead of the whole range as one run. Spans whose value does not measure
+   * their range are kept as they are.
+   */
+  public splitRestoreSpans(
+    spans: Array<RestoreSpan<T>>,
+  ): Array<RestoreSpan<T>> {
+    const out: Array<RestoreSpan<T>> = [];
+    for (const span of spans) {
+      const { createdAt, start, end, value } = span;
+      const cuts =
+        value.length === end - start
+          ? this.restoreCuts(createdAt, start, end)
+          : [];
+      if (!cuts.length) {
+        out.push(span);
+        continue;
+      }
+      let from = start;
+      for (const to of [...cuts, end]) {
+        out.push({
+          createdAt,
+          start: from,
+          end: to,
+          value: value.substring(from - start, to - start) as T,
+        });
+        from = to;
+      }
+    }
+    return out;
+  }
+
+  /**
+   * `restoreCuts` returns the offsets inside [start, end) of insertion
+   * `createdAt` where the pieces this replica holds stop being contiguous in
+   * the chain: a boundary between two pieces with another node between them,
+   * or the edge of a region no piece covers. A replica that purged the region
+   * cannot see those boundaries, and would recreate the whole range as one
+   * run.
+   */
+  private restoreCuts(
+    createdAt: TimeTicket,
+    start: number,
+    end: number,
+  ): Array<number> {
+    const cuts: Array<number> = [];
+    const add = (at: number) => {
+      const last = cuts.length ? cuts[cuts.length - 1] : start;
+      if (at > last && at < end) {
+        cuts.push(at);
+      }
+    };
+
+    let prev: RGATreeSplitNode<T> | undefined;
+    let prevEnd = start;
+    for (const piece of this.findPiecesOverlapping(createdAt, start, end)) {
+      const pieceStart = piece.getID().getOffset();
+      if (prevEnd !== pieceStart || (prev && prev.getNext() !== piece)) {
+        add(prevEnd);
+        add(pieceStart);
+      }
+      prev = piece;
+      prevEnd = pieceStart + piece.getContentLength();
+    }
+    add(prevEnd);
+    return cuts;
+  }
+
+  /**
+   * `restoreAnchorPos` returns the position just after the nearest node before
+   * the piece at offset `start` of insertion `createdAt` that is live here, or
+   * undefined when this replica holds no such piece. The issuer of an undo or
+   * redo sends it as the operation's from and to, and a replica that purged
+   * the piece places it from there.
+   *
+   * The node has to be live. No replica can have purged a node the issuer saw
+   * live by the time it applies the operation, while a dead one right before
+   * the piece may be gone on a peer, and released SDKs reject a change whose
+   * from or to names a node they do not hold.
+   */
+  public restoreAnchorPos(
+    createdAt: TimeTicket,
+    start: number,
+  ): RGATreeSplitPos | undefined {
+    let node = this.findPieceCovering(createdAt, start)?.getPrev();
+    while (node && node !== this.head && node.isRemoved()) {
+      node = node.getPrev();
+    }
+    return node && RGATreeSplitPos.of(node.getID(), node.getContentLength());
+  }
+
+  /**
+   * `isIssuerAnchor` tells whether `pos` names a node the issuer anchored the
+   * operation on (see `restoreAnchorPos`) rather than an offset from the head,
+   * which every older issuer sends.
+   */
+  private isIssuerAnchor(pos?: RGATreeSplitPos): pos is RGATreeSplitPos {
+    return !!pos && !pos.getID().hasSameCreatedAt(this.head.getID());
+  }
+
+  /**
+   * `resolveIssuerAnchor` returns the node ending at the issuer's anchor,
+   * split there if this replica holds a longer piece. The metadata such a
+   * split adds to a live piece is added to `liveDiff`.
+   */
+  private resolveIssuerAnchor(
+    pos: RGATreeSplitPos,
+    liveDiff: DataSize,
+  ): RGATreeSplitNode<T> | undefined {
+    const id = pos.getAbsoluteID();
+    let node = this.findFloorNode(id);
+    if (
+      !node ||
+      id.getOffset() > node.getID().getOffset() + node.getContentLength()
+    ) {
+      return;
+    }
+    if (id.getOffset() > 0 && node.getID().getOffset() === id.getOffset()) {
+      node = node.getInsPrev();
+      // The piece ending at the anchor may be purged while one before it is
+      // not.
+      if (
+        !node ||
+        id.getOffset() > node.getID().getOffset() + node.getContentLength()
+      ) {
+        return;
+      }
+    }
+    const [, diff] = this.splitNode(
+      node,
+      id.getOffset() - node.getID().getOffset(),
+    );
+    addDataSizes(liveDiff, diff);
+    return node;
+  }
+
+  /**
+   * `skipUnseenAfter` steps forward from `anchor` over the nodes the restoring
+   * change had not seen created and that were created after the piece being
+   * recreated. Such a node was inserted concurrently with the restore, and a
+   * replica that still holds the piece's tombstone placed it before the piece:
+   * its insertion stopped at the older tombstone rather than skipping it.
+   */
+  private skipUnseenAfter(
+    anchor: RGATreeSplitNode<T>,
+    createdAt: TimeTicket,
+    versionVector?: VersionVector,
+  ): RGATreeSplitNode<T> {
+    for (let next = anchor.getNext(); next; next = next.getNext()) {
+      if (
+        ticketKnown(versionVector, next.getCreatedAt()) ||
+        !next.getCreatedAt().after(createdAt)
+      ) {
+        break;
+      }
+      anchor = next;
+    }
+    return anchor;
+  }
+
+  /**
+   * `lastPieceBefore` walks forward from `anchor` up to `until`, or the first
+   * node the restoring change saw live, and returns the last piece of
+   * insertion `createdAt` ending at or before `offset` it passes, or `anchor`
+   * if none. Such a piece precedes the recreated one wherever it sits, so it
+   * is a tighter left bound than the anchor: it may have been dead for the
+   * issuer and revived here since. The second value tells whether a node the
+   * change saw live comes before `until`.
+   */
+  private lastPieceBefore(
+    anchor: RGATreeSplitNode<T>,
+    createdAt: TimeTicket,
+    offset: number,
+    versionVector?: VersionVector,
+    until?: RGATreeSplitNode<T>,
+  ): [RGATreeSplitNode<T>, boolean] {
+    // Nothing to find and nothing to stop at. A run typed character by
+    // character is one insertion per fragment, and walking the dead nodes
+    // after it for each of them would be quadratic.
+    if (!until && !this.findPieceBefore(createdAt, offset)) {
+      return [anchor, false];
+    }
+
+    let left = anchor;
+    for (
+      let node = anchor.getNext();
+      node && node !== until;
+      node = node.getNext()
+    ) {
+      if (
+        node.getCreatedAt().compare(createdAt) === 0 &&
+        node.getID().getOffset() + node.getContentLength() <= offset
+      ) {
+        left = node;
+      } else if (node.isLiveInView(versionVector)) {
+        return [left, true];
+      }
+    }
+    return [left, false];
+  }
+
+  /**
+   * `anchorAfterChain` places a later fragment [gapStart, gapEnd) of insertion
+   * `createdAt`, which follows `chainAnchor` in the issuer's document order.
+   * Up to the first node the restoring change saw live, nothing the issuer saw
+   * sits between them, so the fragment goes after the last piece of its
+   * insertion before it in that stretch. If such a node comes first, the
+   * fragment may sit on either side of it; the insertion's next surviving
+   * piece then bounds it from the right, as the identity rules do.
+   */
+  private anchorAfterChain(
+    chainAnchor: RGATreeSplitNode<T>,
+    createdAt: TimeTicket,
+    gapStart: number,
+    gapEnd: number,
+    versionVector: VersionVector,
+  ): RGATreeSplitNode<T> {
+    const succ =
+      this.findPieceCovering(createdAt, gapEnd) ??
+      this.findPieceAfter(createdAt, gapEnd);
+    const [left, blocked] = this.lastPieceBefore(
+      chainAnchor,
+      createdAt,
+      gapStart,
+      versionVector,
+      succ,
+    );
+    if (blocked && succ) {
+      return succ.getPrev()!;
+    }
+    return this.skipUnseenAfter(left, createdAt, versionVector);
+  }
+
+  /**
    * `findPiecesOverlapping` collects existing nodes (live or tombstoned)
    * belonging to the insertion `createdAt` that overlap the absolute-offset
    * interval [start, end), in ascending offset order. Works by descending
@@ -1611,8 +1871,46 @@ export class RGATreeSplit<T extends RGATreeSplitValue> implements GCParent {
   }
 
   /**
+   * `findPieceBefore` returns the nearest node of insertion `createdAt` that
+   * starts before `offset`, if present.
+   */
+  private findPieceBefore(
+    createdAt: TimeTicket,
+    offset: number,
+  ): RGATreeSplitNode<T> | undefined {
+    if (offset <= 0) {
+      return;
+    }
+    return this.findFloorNode(RGATreeSplitNodeID.of(createdAt, offset - 1));
+  }
+
+  /**
+   * `findPieceAfter` returns the nearest node of insertion `createdAt` that
+   * starts at or after `offset`, if present.
+   */
+  private findPieceAfter(
+    createdAt: TimeTicket,
+    offset: number,
+  ): RGATreeSplitNode<T> | undefined {
+    const key = RGATreeSplitNodeID.of(createdAt, offset);
+    const entry = this.treeByID.ceilingEntry(key);
+    if (!entry || !entry.key.hasSameCreatedAt(key)) {
+      return;
+    }
+    return entry.value;
+  }
+
+  /**
    * `findRestoreAnchor` returns the physical node to insert a recreated
    * fragment [gapStart, gapEnd) of insertion `createdAt` AFTER.
+   *
+   * Two rules come first, each when the operation carries what it needs:
+   *  - the first fragment this restore places goes after the issuer's own
+   *    anchor: from, or to when this replica purged the node from names.
+   *    Every rule below keys on the insertion's surviving pieces and cannot
+   *    tell on which side of the fragment a node between them sat
+   *  - a later fragment follows the piece this restore placed last, which
+   *    precedes it in the issuer's document order
    *
    * Resolution ladder (all rules key on op-carried data + ID lookups only):
    *  (a) a piece covering gapEnd exists → directly before it
@@ -1624,8 +1922,8 @@ export class RGATreeSplit<T extends RGATreeSplitValue> implements GCParent {
    *  (d) chain anchor: the previously placed fragment of this same restore
    *      (document order) → after it, so a purged multi-fragment run is
    *      rebuilt left-to-right rather than reversed
-   *  (e) the operation's fallback anchor (refined) — same exposure as the
-   *      current implementation's fromPos; see design-doc caveat
+   *  (e) the operation's fromPos (refined), the offset from the head an
+   *      older issuer sends; see design-doc caveat
    *  (f) head (deterministic last resort)
    */
   private findRestoreAnchor(
@@ -1633,30 +1931,56 @@ export class RGATreeSplit<T extends RGATreeSplitValue> implements GCParent {
     gapStart: number,
     gapEnd: number,
     executedAt: TimeTicket,
-    fallbackAnchor?: RGATreeSplitPos,
+    liveDiff: DataSize,
+    fromPos?: RGATreeSplitPos,
+    toPos?: RGATreeSplitPos,
     chainAnchor?: RGATreeSplitNode<T>,
+    versionVector?: VersionVector,
   ): RGATreeSplitNode<T> {
+    if (!chainAnchor && this.isIssuerAnchor(fromPos)) {
+      let anchor = this.resolveIssuerAnchor(fromPos, liveDiff);
+      if (!anchor && toPos) {
+        anchor = this.isIssuerAnchor(toPos)
+          ? this.resolveIssuerAnchor(toPos, liveDiff)
+          : this.head;
+      }
+      if (anchor) {
+        const [left] = this.lastPieceBefore(
+          anchor,
+          createdAt,
+          gapStart,
+          versionVector,
+        );
+        return this.skipUnseenAfter(left, createdAt, versionVector);
+      }
+    }
+    if (chainAnchor && versionVector?.size()) {
+      return this.anchorAfterChain(
+        chainAnchor,
+        createdAt,
+        gapStart,
+        gapEnd,
+        versionVector,
+      );
+    }
+
     const succ = this.findPieceCovering(createdAt, gapEnd);
     if (succ) {
       return succ.getPrev()!;
     }
 
-    if (gapStart > 0) {
-      const key = RGATreeSplitNodeID.of(createdAt, gapStart - 1);
-      const entry = this.treeByID.floorEntry(key);
-      if (entry && entry.key.hasSameCreatedAt(key)) {
-        return entry.value;
-      }
+    const before = this.findPieceBefore(createdAt, gapStart);
+    if (before) {
+      return this.skipUnseenAfter(before, createdAt, versionVector);
     }
 
     // The nearest surviving piece of the insertion after the gap, not the
     // rightmost one: anchoring before a later piece would place the gap after
     // the pieces in between, and a deletion that later spans from the gap to
     // one of them would run from its start to the end of the text.
-    const afterKey = RGATreeSplitNodeID.of(createdAt, gapEnd);
-    const after = this.treeByID.ceilingEntry(afterKey);
-    if (after && after.key.hasSameCreatedAt(afterKey)) {
-      return after.value.getPrev()!;
+    const after = this.findPieceAfter(createdAt, gapEnd);
+    if (after) {
+      return after.getPrev()!;
     }
 
     // (d) No surviving piece of this insertion anchors the fragment. When the
@@ -1666,9 +1990,9 @@ export class RGATreeSplit<T extends RGATreeSplitValue> implements GCParent {
       return chainAnchor;
     }
 
-    if (fallbackAnchor) {
+    if (fromPos) {
       try {
-        const refined = this.refinePos(fallbackAnchor);
+        const refined = this.refinePos(fromPos);
         const [left] = this.findNodeWithSplit(refined, executedAt);
         return left;
       } catch {

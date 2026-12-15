@@ -256,11 +256,14 @@ export abstract class Operation {
   public abstract toTestString(): string;
 
   /**
-   * `execute` executes this operation on the given `CRDTRoot`.
+   * `execute` executes this operation on the given `CRDTRoot`. `replay` is set
+   * when the operation belongs to an undo or redo that has already been issued:
+   * a queued change run again on another root, which must not be rewritten.
    */
   public abstract execute(
     root: CRDTRoot,
     source: OpSource,
     versionVector?: VersionVector,
+    replay?: boolean,
   ): ExecutionResult | undefined;
 }

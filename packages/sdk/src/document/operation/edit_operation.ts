@@ -63,6 +63,15 @@ export class EditOperation extends Operation {
   // neighbour in its original relative order.
   private retombstoneSpans?: Array<RestoreSpan<CRDTTextValue>>;
 
+  // `historyFrom` and `historyTo` keep the positions a stacked identity
+  // reverse was built with, as offsets from the head. Local-only, like
+  // `isUndoOp`. The issuer overwrites `fromPos`/`toPos` with node-relative
+  // anchors for the wire (`RGATreeSplit.restoreAnchorPos`), and the same op
+  // runs on the clone and then on the root, so the positions are copied on
+  // the first run.
+  private historyFrom?: RGATreeSplitPos;
+  private historyTo?: RGATreeSplitPos;
+
   constructor(
     parentCreatedAt: TimeTicket,
     fromPos: RGATreeSplitPos,
@@ -122,6 +131,7 @@ export class EditOperation extends Operation {
     root: CRDTRoot,
     source: OpSource,
     versionVector?: VersionVector,
+    replay?: boolean,
   ): ExecutionResult {
     const parentObject = root.findByCreatedAt(this.getParentCreatedAt());
     if (!parentObject) {
@@ -151,10 +161,33 @@ export class EditOperation extends Operation {
       // sets are revived/removed by their original identity, never re-inserted
       // as fresh nodes, so relative order is preserved across chained undo.
       const isRetombstone = this.restoreMode === 'retombstone';
-      const toRestore =
+      let toRestore =
         (isRetombstone ? this.retombstoneSpans : this.restoreSpans) ?? [];
       const toRetombstone =
         (isRetombstone ? this.restoreSpans : this.retombstoneSpans) ?? [];
+
+      // The replica issuing the undo or redo reads the positions the op was
+      // stacked with and writes the ones that go out. Every other execution
+      // reads them as sent: a remote one, and a replay of a queued, persisted
+      // or re-issued change, which holds no stacked positions, may already
+      // have been pushed and has to land where the peers put it.
+      const issuing = source === OpSource.UndoRedo && !replay;
+      const [fromPos, toPos] = issuing
+        ? this.stackedPos()
+        : [this.fromPos, this.toPos];
+
+      // A replica that purged a piece recreates it from the span alone, and a
+      // span that covers pieces something now sits between would come back as
+      // one run on the wrong side of that node. Cut what is revived where
+      // this replica's own pieces are not contiguous before the op goes out.
+      if (issuing && toRestore.length) {
+        toRestore = text.getRGATreeSplit().splitRestoreSpans(toRestore);
+        if (isRetombstone) {
+          this.retombstoneSpans = toRestore;
+        } else {
+          this.restoreSpans = toRestore;
+        }
+      }
 
       const opInfos: Array<OpInfo> = [];
       const totalDiff: DataSize = { data: 0, meta: 0 };
@@ -204,7 +237,13 @@ export class EditOperation extends Operation {
       // 2. Revive the content the reversed edit removed (by identity).
       if (toRestore.length) {
         const [untombstoned, , changes, liveDiff, pendingGCPairs] =
-          text.restore(toRestore, this.getExecutedAt(), this.fromPos);
+          text.restore(
+            toRestore,
+            this.getExecutedAt(),
+            fromPos,
+            toPos,
+            versionVector,
+          );
         if (text.hasCancelledRemovals()) {
           root.registerLedgerHolder(text);
         }
@@ -226,6 +265,20 @@ export class EditOperation extends Operation {
         for (const c of changes) {
           opInfos.push(toOpInfo(c));
         }
+
+        // Anchor the op that goes out on the node before the first revived
+        // piece. Read after both halves ran, so a node this op re-removed is
+        // not taken for a live one: a peer may purge it before a later replay
+        // of the same entry arrives.
+        if (issuing) {
+          const anchor = text
+            .getRGATreeSplit()
+            .restoreAnchorPos(toRestore[0].createdAt, toRestore[0].start);
+          if (anchor) {
+            this.fromPos = anchor;
+            this.toPos = anchor;
+          }
+        }
       }
 
       root.acc(totalDiff);
@@ -239,6 +292,8 @@ export class EditOperation extends Operation {
           isRetombstone && recorded ? recorded : this.restoreSpans,
           isRetombstone ? 'restore' : 'retombstone',
           !isRetombstone && recorded ? recorded : this.retombstoneSpans,
+          fromPos,
+          toPos,
         ),
       };
     }
@@ -316,14 +371,16 @@ export class EditOperation extends Operation {
     restoreSpans: Array<RestoreSpan<CRDTTextValue>> | undefined,
     restoreMode: RestoreMode,
     retombstoneSpans: Array<RestoreSpan<CRDTTextValue>> | undefined,
+    fromPos: RGATreeSplitPos,
+    toPos: RGATreeSplitPos,
   ): EditOperation {
     if (!restoreSpans?.length && !retombstoneSpans?.length) {
       return this.emptyReverse();
     }
     return EditOperation.create(
       this.getParentCreatedAt(),
-      this.fromPos,
-      this.toPos,
+      fromPos,
+      toPos,
       '',
       new Map(),
       undefined,
@@ -332,6 +389,18 @@ export class EditOperation extends Operation {
       restoreMode,
       retombstoneSpans,
     );
+  }
+
+  /**
+   * `stackedPos` returns the positions this op was stacked with, copying them
+   * on its first run. The issuer's anchors are node-relative, and a stacked
+   * entry is reconciled against remote edits as offsets from the head
+   * (`reconcileOperation`), so a reverse must never inherit them.
+   */
+  private stackedPos(): [RGATreeSplitPos, RGATreeSplitPos] {
+    this.historyFrom ??= this.fromPos;
+    this.historyTo ??= this.toPos;
+    return [this.historyFrom, this.historyTo];
   }
 
   /**
@@ -428,8 +497,17 @@ export class EditOperation extends Operation {
 
   /**
    * `normalizePos` normalizes the position of the edit operation.
+   *
+   * An identity-preserving op edits no positional range, so it reports an
+   * empty one, which shifts no stacked entry. Its own positions only anchor a
+   * piece that has to be recreated, and they may name a node this replica has
+   * purged.
    */
   public normalizePos<A extends Indexable>(root: CRDTRoot): [number, number] {
+    if (this.restoreMode) {
+      return [0, 0];
+    }
+
     const parentObject = root.findByCreatedAt(this.getParentCreatedAt());
 
     if (!parentObject) {

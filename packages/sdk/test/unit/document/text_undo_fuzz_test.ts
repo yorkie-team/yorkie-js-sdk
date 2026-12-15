@@ -23,11 +23,15 @@
 //   TEXT_UNDO_FUZZ_SEEDS=1000 TEXT_UNDO_FUZZ_FULL=1 \
 //     pnpm sdk exec vitest run test/unit/document/text_undo_fuzz_test.ts
 //
+// TEXT_UNDO_FUZZ_PAIRED=1 runs every seed with GC off and on instead and
+// counts the seeds where only the GC run fails, which attributes a failure to
+// collection. It only reports; TEXT_UNDO_FUZZ_STEPS and _CLIENTS size it.
+//
 // It requires convergence with GC off, and with GC on when nothing is
 // inserted, and that every replica's removal ledger survives a snapshot.
-// With GC on and inserts, a recreated piece can still land after text
-// inserted between the gap and the following piece of its insertion (see
-// "Known limits" in the task doc), so that setting is only reported. The
+// With GC on and inserts, a recreated piece can still land on the wrong side
+// of a live node that sits between two pieces of one restore, or of a dead one
+// right before it, so that setting is only reported. The
 // PRNG is not Go's, so seed-for-seed results differ from Go's; the settings
 // and what each requires are the same.
 
@@ -49,6 +53,7 @@ type Root = { t: Text };
 
 const seeds = Number(process.env.TEXT_UNDO_FUZZ_SEEDS ?? 10);
 const full = !!process.env.TEXT_UNDO_FUZZ_FULL;
+const paired = !!process.env.TEXT_UNDO_FUZZ_PAIRED;
 
 /**
  * `wire` passes the server log through protobuf.
@@ -202,7 +207,7 @@ function quietly<T>(fn: () => T): T {
   }
 }
 
-describe('Text undo fuzz', () => {
+describe.skipIf(paired)('Text undo fuzz', () => {
   const settings = [
     { gc: false, insertPct: 0, clients: 3, required: true },
     { gc: false, insertPct: 100, clients: 3, required: true },
@@ -242,4 +247,34 @@ describe('Text undo fuzz', () => {
       }
     });
   }
+});
+
+// Port of Go's TestTextUndoPaired.
+describe.runIf(paired)('Text undo paired fuzz', () => {
+  const clients = Number(process.env.TEXT_UNDO_FUZZ_CLIENTS ?? 3);
+  const steps = Number(process.env.TEXT_UNDO_FUZZ_STEPS ?? 40);
+
+  it(`clients=${clients} steps=${steps}`, { timeout: 600_000 }, () => {
+    const onlyGC: Array<number> = [];
+    const onlyControl: Array<number> = [];
+    const both: Array<number> = [];
+    quietly(() => {
+      for (let seed = 0; seed < seeds; seed++) {
+        const control = runSeed(seed, false, 100, clients, steps);
+        const collected = runSeed(seed, true, 100, clients, steps);
+        if (control && collected) {
+          both.push(seed);
+        } else if (control) {
+          onlyControl.push(seed);
+        } else if (collected) {
+          onlyGC.push(seed);
+        }
+      }
+    });
+    process.stderr.write(
+      `paired clients=${clients} steps=${steps} seeds=${seeds} ` +
+        `onlyGCFails=${onlyGC.length} onlyControlFails=${onlyControl.length} ` +
+        `bothFail=${both.length} [${onlyGC.slice(0, 20)}]\n`,
+    );
+  });
 });
