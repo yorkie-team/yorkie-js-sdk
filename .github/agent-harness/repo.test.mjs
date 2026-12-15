@@ -3458,7 +3458,7 @@ test('every name is read as its bytes, and one that is not valid UTF-8 is refuse
         mkdirSync(at(d, 'packages', `p${FFFD}`));
       });
       assert.throws(
-        () => installInputs.checkInputs(projects),
+        () => installInputs.checkInputs(projects, PNPM),
         refusal(NOT_UTF8),
       );
 
