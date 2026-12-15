@@ -22,6 +22,8 @@ import {
   Operation,
   ExecutionResult,
 } from '@yorkie-js/sdk/src/document/operation/operation';
+import { AddOperation } from '@yorkie-js/sdk/src/document/operation/add_operation';
+import { RemoveOperation } from '@yorkie-js/sdk/src/document/operation/remove_operation';
 import { Code, YorkieError } from '@yorkie-js/sdk/src/util/error';
 
 /**
@@ -30,6 +32,17 @@ import { Code, YorkieError } from '@yorkie-js/sdk/src/util/error';
 export class ArraySetOperation extends Operation {
   private createdAt: TimeTicket;
   private value: CRDTElement;
+
+  // `anchorAt` is the slot the producer of this set inserts the value after,
+  // undefined for the element's first slot. Local only, never encoded: a
+  // received or stored `ArraySet` always means the first slot, so a set
+  // anchored elsewhere reaches other replicas through `lower`.
+  private anchorAt?: TimeTicket;
+
+  // `producing` is set while an undo or a redo produces this set. A replay of
+  // a queued change runs with the same `OpSource.UndoRedo`, but it must repeat
+  // the operation as it was sent, so the source cannot stand in for this.
+  private producing = false;
 
   constructor(
     parentCreatedAt: TimeTicket,
@@ -76,7 +89,19 @@ export class ArraySetOperation extends Operation {
     const reverseOp = this.toReverseOperation(this.value, previousValue);
 
     const value = this.value.deepcopy();
-    parentObject.insertAfter(this.createdAt, value, this.getExecutedAt());
+    if (this.producing && !this.anchorAt) {
+      // An undo or a redo executes this on the clone first. The root then
+      // reuses the slot the clone chose.
+      this.anchorAt = parentObject.setAnchor(
+        this.createdAt,
+        this.getExecutedAt(),
+      );
+    }
+    parentObject.insertAfter(
+      this.anchorAt ?? this.createdAt,
+      value,
+      this.getExecutedAt(),
+    );
     const removed = parentObject.delete(this.createdAt, this.getExecutedAt());
 
     // NOTE(hackerwins): The parent has to be passed. `garbageCollect` reaches
@@ -126,6 +151,54 @@ export class ArraySetOperation extends Operation {
     );
 
     return reverseOp;
+  }
+
+  /**
+   * `setAnchorAt` pins the slot the value is inserted after. Only the producer
+   * of this set may call it, with `CRDTArray.setAnchor`.
+   */
+  public setAnchorAt(anchorAt: TimeTicket): void {
+    this.anchorAt = anchorAt;
+  }
+
+  /**
+   * `resolveAnchorOnExecute` makes the next execution pin the slot the value
+   * is inserted after, for an undo or a redo that is producing this set.
+   */
+  public resolveAnchorOnExecute(): void {
+    this.producing = true;
+  }
+
+  /**
+   * `lower` returns the operations that put this set on the wire. A set on the
+   * element's first slot is sent as it is. One anchored elsewhere is sent as
+   * the insert and the removal `execute` performs, with the ticket of the set,
+   * which every version of every SDK places the same way.
+   */
+  public lower(): Array<Operation> {
+    const executedAt = this.getExecutedAt();
+    if (
+      !this.anchorAt ||
+      this.anchorAt.equals(this.createdAt) ||
+      // Some SDKs order an insert by the value's createdAt, so the two forms
+      // are equal only when it is the ticket of the set.
+      !this.value.getCreatedAt().equals(executedAt)
+    ) {
+      return [this];
+    }
+    return [
+      AddOperation.create(
+        this.getParentCreatedAt(),
+        this.anchorAt,
+        this.value,
+        executedAt,
+      ),
+      RemoveOperation.create(
+        this.getParentCreatedAt(),
+        this.createdAt,
+        executedAt,
+      ),
+    ];
   }
 
   /**

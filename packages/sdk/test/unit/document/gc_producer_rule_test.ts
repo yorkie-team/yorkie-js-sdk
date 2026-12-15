@@ -29,6 +29,7 @@ import { JSONArray } from '@yorkie-js/sdk/src/document/json/array';
 import { Operation } from '@yorkie-js/sdk/src/document/operation/operation';
 import { AddOperation } from '@yorkie-js/sdk/src/document/operation/add_operation';
 import { MoveOperation } from '@yorkie-js/sdk/src/document/operation/move_operation';
+import { RemoveOperation } from '@yorkie-js/sdk/src/document/operation/remove_operation';
 import { ArraySetOperation } from '@yorkie-js/sdk/src/document/operation/array_set_operation';
 import { TimeTicket } from '@yorkie-js/sdk/src/document/time/ticket';
 import {
@@ -142,19 +143,34 @@ describe('GC producer rule', () => {
     expect(ops[0]).toBeInstanceOf(ArraySetOperation);
   });
 
-  // A set on a moved element stays an ArraySet, as on main, although it
-  // names the element's first slot, which is dead. Whether it should become
-  // a replace at the current slot is the open decision K2.
-  it('set on a moved element stays ArraySet', () => {
+  // A set on a moved element names the slot the producer sees the element in.
+  // An ArraySet cannot name a slot, so the set is sent as the insert and the
+  // removal it performs, both with the ticket of the set.
+  it('set on a moved element is sent as Add and Remove', () => {
     const [, a] = prTrio();
     prUpdate(a, (arr) => arr.moveAfterByIndex!(2, 0));
     prUpdate(a, (arr) => {
       arr[2] = 7;
     });
-    const ops = prPendingOps(a);
-    expect(ops).toHaveLength(2);
-    expect(ops[0]).toBeInstanceOf(MoveOperation);
-    expect(ops[1]).toBeInstanceOf(ArraySetOperation);
+    const [move, add, remove, ...rest] = prPendingOps(a);
+    expect(rest).toHaveLength(0);
+    expect(move).toBeInstanceOf(MoveOperation);
+    expect(add).toBeInstanceOf(AddOperation);
+    expect(remove).toBeInstanceOf(RemoveOperation);
+
+    // The slot a move creates is keyed by the ticket of the move.
+    const id = (t: TimeTicket) => t.toIDString();
+    expect(id((add as AddOperation).getPrevCreatedAt())).toBe(
+      id(move.getExecutedAt()),
+    );
+    expect(id((remove as RemoveOperation).getCreatedAt())).toBe(
+      id((move as MoveOperation).getCreatedAt()),
+    );
+    const executedAt = id(add.getExecutedAt());
+    expect(id(remove.getExecutedAt())).toBe(executedAt);
+    expect(id((add as AddOperation).getValue().getCreatedAt())).toBe(
+      executedAt,
+    );
   });
 
   it('LWW loser slot carries the winning move on every replica', () => {

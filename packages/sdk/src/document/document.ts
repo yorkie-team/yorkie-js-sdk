@@ -813,6 +813,31 @@ function replaySourceOf<P extends Indexable>(
 }
 
 /**
+ * `lowerArraySets` returns the given change with every `ArraySetOperation`
+ * replaced by the operations that put it on the wire
+ * (`ArraySetOperation.lower`), or the change itself when they are the same.
+ * It runs after the change executed, and the result is what is queued, pushed
+ * and replayed.
+ */
+function lowerArraySets<P extends Indexable>(change: Change<P>): Change<P> {
+  const ops = change.getOperations();
+  const lowered = ops.flatMap((op) =>
+    op instanceof ArraySetOperation ? op.lower() : [op],
+  );
+  if (lowered.length === ops.length) {
+    return change;
+  }
+  return Change.create<P>({
+    id: change.getID(),
+    operations: lowered,
+    presenceChange: change.getPresenceChange(),
+    message: change.getMessage(),
+    undoRedo: change.isUndoRedo(),
+    events: change.getEvents(),
+  });
+}
+
+/**
  * `Document` is a CRDT-based data type. We can represent the model
  * of the application and edit it even while offline.
  * It implements Attachable interface to be managed by Attachment.
@@ -1218,8 +1243,9 @@ export class Document<
         });
       }
 
-      this.localChanges.push(change);
-      this.trackPresenceBase(change);
+      const queued = lowerArraySets(change);
+      this.localChanges.push(queued);
+      this.trackPresenceBase(queued);
       this.mintedOperations ||= operations.length > 0;
       if (reverseOps.length) {
         this.internalHistory.pushUndo(reverseOps);
@@ -1251,7 +1277,7 @@ export class Document<
             clientSeq: change.getID().getClientSeq(),
             serverSeq: change.getID().getServerSeq(),
           },
-          rawChange: this.isEnableDevtools() ? change.toStruct() : undefined,
+          rawChange: this.isEnableDevtools() ? queued.toStruct() : undefined,
         });
       }
       if (change.hasPresenceChange()) {
@@ -3924,6 +3950,7 @@ export class Document<
       if (op instanceof ArraySetOperation) {
         const prev = op.getCreatedAt();
         op.getValue().setCreatedAt(ticket);
+        op.resolveAnchorOnExecute();
         this.internalHistory.reconcileCreatedAt(prev, ticket);
       } else if (op instanceof AddOperation) {
         const prev = op.getValue().getCreatedAt();
@@ -4134,12 +4161,13 @@ export class Document<
       return;
     }
 
-    this.localChanges.push(change);
-    this.trackPresenceBase(change);
+    const queued = lowerArraySets(change);
+    this.localChanges.push(queued);
+    this.trackPresenceBase(queued);
     this.mintedOperations ||= operations.length > 0;
     // Remember the source this change ran under: a replay of the queue has to
     // use it again. See `Change.isUndoRedo`.
-    change.markAsUndoRedo();
+    queued.markAsUndoRedo();
     this.changeID = ctx.getNextID();
     this.localChangeObserver.next();
     const events: DocEvents<P> = [];
@@ -4159,7 +4187,7 @@ export class Document<
           clientSeq: change.getID().getClientSeq(),
           serverSeq: change.getID().getServerSeq(),
         },
-        rawChange: this.isEnableDevtools() ? change.toStruct() : undefined,
+        rawChange: this.isEnableDevtools() ? queued.toStruct() : undefined,
       });
     }
     if (change.hasPresenceChange()) {

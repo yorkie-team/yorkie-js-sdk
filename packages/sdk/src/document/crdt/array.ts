@@ -167,15 +167,24 @@ export class CRDTArray extends CRDTContainer {
   }
 
   /**
-   * `set` sets the given element at the given position of the
-   * creation time.
+   * `setAnchor` returns the position identity that a set this replica is
+   * producing on the given element inserts after. See `RGATreeList.setAnchor`.
+   */
+  public setAnchor(createdAt: TimeTicket, executedAt: TimeTicket): TimeTicket {
+    return this.elements.setAnchor(createdAt, executedAt);
+  }
+
+  /**
+   * `set` replaces the element of the given creation time with the given
+   * value, inserted after the slot `anchorAt` keys.
    */
   public set(
     createdAt: TimeTicket,
+    anchorAt: TimeTicket,
     value: CRDTElement,
     executedAt: TimeTicket,
   ): CRDTElement {
-    return this.elements.set(createdAt, value, executedAt);
+    return this.elements.set(createdAt, anchorAt, value, executedAt);
   }
 
   /**
@@ -334,6 +343,7 @@ export class CRDTArray extends CRDTContainer {
           clone.elements.addDeadPosition(
             node.getPositionCreatedAt(),
             removedAt,
+            node.getOwner()?.elem.getCreatedAt(),
           );
         }
         continue;
@@ -351,6 +361,7 @@ export class CRDTArray extends CRDTContainer {
         clone.elements.insertAfter(clone.getLastCreatedAt(), value);
       }
     }
+    clone.elements.linkDeadSlots();
     clone.setRemovedAt(this.getRemovedAt());
     clone.setMovedAt(this.getMovedAt());
     return clone;

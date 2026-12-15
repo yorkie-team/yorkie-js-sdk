@@ -1918,6 +1918,8 @@ function fromArray(pbArray: PbJSONElement_JSONArray): CRDTArray {
       rgaTreeList.insert(elem);
     }
   }
+  // A snapshot does not name the element a dead slot belongs to.
+  rgaTreeList.linkDeadSlots();
 
   const arr = new CRDTArray(fromTimeTicket(pbArray.createdAt)!, rgaTreeList);
   arr.setMovedAt(fromTimeTicket(pbArray.movedAt));
