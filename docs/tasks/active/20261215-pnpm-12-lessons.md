@@ -12,8 +12,15 @@
 - `scripts/test/harness-hooks.test.mjs` derives the generated set from the
   tree, so it caught that the edit guard did not cover the new `_pb.ts`.
 - Locally on Node 24.14, `offline_persist_sync_test.ts` and
-  `persist_disabled_test.ts` fail 23 tests ("already open in another tab")
-  on `main` as well; CI on 24.x passes. Unrelated to this change.
+  `persist_disabled_test.ts` failed 23 tests ("already open in another tab")
+  on `main` as well. I first called it local noise because "CI on 24.x
+  passes" — wrong: CI's `build` job, the one that runs unit tests, was
+  22.x only; 24.x ran only `package-exports`. Node 24.5 added the Web Locks
+  API, so the session guard became a real, process-wide lock, and those two
+  test helpers attached one key per test without detaching. Fixed in this
+  branch: the helpers inject a no-op lock (as the integration test already
+  did), `build` runs on 24.x too, and the comments that said the guard is a
+  no-op in Node now say from which version it is not.
 - pnpm 12 is a native binary. The `pnpm` npm package is a launcher that
   fetches `@pnpm/exe.<target>`, so the agent action pins that tarball.
 - pnpm 12 no longer has `manage-package-manager-versions`; the flag was

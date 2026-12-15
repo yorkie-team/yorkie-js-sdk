@@ -56,7 +56,10 @@ jobs:
     runs-on: ubuntu-22.04
     strategy:
       matrix:
-        node-version: [22.x]
+        # 24.x as well: Node 24.5 added the Web Locks API, which turns the
+        # offline session guard from a no-op into a real lock, and only a
+        # run on 24 shows a test that leaks one.
+        node-version: [22.x, 24.x]
     steps:
       - uses: actions/checkout@v4
         with:

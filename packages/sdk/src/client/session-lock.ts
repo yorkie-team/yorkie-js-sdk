@@ -52,7 +52,8 @@ export interface SessionLock {
 
 /**
  * `hasWebLocks` reports whether the Web Locks API is available in the current
- * runtime. It is absent in Node, workers without the API, and older browsers.
+ * runtime. It is absent in Node before 24.5, workers without the API, and
+ * older browsers. Node 24.5+ has it, with locks shared by the whole process.
  */
 function hasWebLocks(): boolean {
   return (
@@ -73,9 +74,12 @@ function hasWebLocks(): boolean {
  * tab), `ifAvailable` invokes the callback with a `null` lock and `acquire`
  * resolves `undefined` — the fail-fast signal.
  *
- * When the Web Locks API is unavailable (non-browser runtimes), this is a no-op:
- * `acquire` always resolves a handle whose `release` does nothing, so it never
- * breaks non-browser usage. Multi-tab safety simply does not apply there.
+ * When the Web Locks API is unavailable (Node before 24.5, older browsers),
+ * this is a no-op: `acquire` always resolves a handle whose `release` does
+ * nothing. Where Node has the API (24.5+), the guard applies across the whole
+ * process: a second client attaching the same document under the same
+ * apiKey/clientKey fails fast, as a second tab would, until the first
+ * detaches. Two such clients would share one actor and checkpoint there too.
  */
 export class WebLocksSessionLock implements SessionLock {
   /**

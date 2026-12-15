@@ -25,6 +25,7 @@ import {
 } from '@yorkie-js/sdk/src/document/document';
 import { Counter } from '@yorkie-js/sdk/src/yorkie';
 import { MemoryDocStore } from '@yorkie-js/sdk/src/client/doc-store';
+import { SessionLock } from '@yorkie-js/sdk/src/client/session-lock';
 import { converter } from '@yorkie-js/sdk/src/api/converter';
 import { ChangePack } from '@yorkie-js/sdk/src/document/change/change_pack';
 import { Checkpoint } from '@yorkie-js/sdk/src/document/change/checkpoint';
@@ -55,6 +56,13 @@ function scopedKey(docKey: string): string {
 function settled(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0));
 }
+// A no-op session lock. Each test attaches the same document key and never
+// detaches, so a real lock taken by one test would still be held in the next:
+// Node 24.5+ has the Web Locks API, and its locks span the whole process. The
+// multi-tab guard itself is covered by session_lock_test.ts.
+const noopLock: SessionLock = {
+  acquire: async () => ({ release: () => {} }),
+};
 
 function activatedClient(
   store: MemoryDocStore,
@@ -64,6 +72,7 @@ function activatedClient(
     rpcAddr: 'http://localhost',
     key: clientKey,
     store,
+    sessionLock: noopLock,
   });
   (client as any).status = 'activated';
   (client as any).id = actorHex;
