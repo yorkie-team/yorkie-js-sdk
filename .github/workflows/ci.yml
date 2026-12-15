@@ -24,9 +24,8 @@ jobs:
           # This job runs the pull request's own build and scripts.
           persist-credentials: false
 
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 9
+      # No `version`: it reads `packageManager` from package.json.
+      - uses: pnpm/action-setup@v6
 
       - uses: actions/setup-node@v4
         with:
@@ -71,9 +70,8 @@ jobs:
           # workflow here already does.
           persist-credentials: false
 
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 9
+      # No `version`: it reads `packageManager` from package.json.
+      - uses: pnpm/action-setup@v6
 
       - name: Use Node.js ${{ matrix.node-version }}
         uses: actions/setup-node@v4
