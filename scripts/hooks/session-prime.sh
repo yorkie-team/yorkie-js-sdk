@@ -51,6 +51,6 @@ for the steps in order and for everything left out here.
 - Self review with /self-review before opening the PR: max 3 rounds, stop at
   the first round with no blocking findings. Log rounds in *-lessons.md.
 - Before merge: `bash scripts/tasks-archive.sh && bash scripts/tasks-index.sh`.
-- Never hand-edit src/api/yorkie/v1/*_pb.ts or packages/schema/antlr/*.ts —
+- Never hand-edit src/api/{yorkie/v1,google/rpc}/*_pb.ts or packages/schema/antlr/*.ts —
   regenerate them. The .proto source of truth is yorkie-team/yorkie.
 MSG

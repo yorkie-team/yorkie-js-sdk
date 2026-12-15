@@ -17,7 +17,7 @@
 import { describe, it, expect } from 'vitest';
 import { ConnectError, Code as ConnectCode } from '@connectrpc/connect';
 import { create } from '@bufbuild/protobuf';
-import { ErrorInfoSchema } from '@buf/googleapis_googleapis.bufbuild_es/google/rpc/error_details_pb';
+import { ErrorInfoSchema } from '@yorkie-js/sdk/src/api/google/rpc/error_details_pb';
 import { isRetryableError } from '@yorkie-js/sdk/src/yorkie';
 import { markInjectorError } from '@yorkie-js/sdk/src/client/retryable';
 import { Code, YorkieError } from '@yorkie-js/sdk/src/util/error';

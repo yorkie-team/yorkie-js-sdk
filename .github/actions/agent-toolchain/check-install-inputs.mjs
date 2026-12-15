@@ -25,7 +25,7 @@
 // of exactly the shape this repository's own files have:
 //
 //   - every locked package is a registry package: its `resolution` is
-//     `{integrity: sha512-…}` and nothing else (one exception, below);
+//     `{integrity: sha512-…}` and nothing else;
 //   - every dependency specifier, in the lockfile and in the manifests, is a
 //     registry range or `workspace:`; a `link:` leads to a project of this
 //     workspace;
@@ -283,15 +283,6 @@ const PEERS = /^(\([A-Za-z0-9@._~/()+-]+\))*$/;
 const RANGE = /^[A-Za-z0-9 .<>=^~|*+-]+$/;
 const INTEGRITY = /^sha512-[A-Za-z0-9+/]{86}==$/;
 
-// THE ONE RESOLUTION THAT IS NOT AN INTEGRITY HASH. The `@buf` scope is
-// served by buf.build's registry (the trusted `.npmrc` names it), which
-// builds its packages on request and publishes no integrity hash for them,
-// so pnpm records the tarball's address instead. Allowed for that scope, on
-// that registry, at that path, and nowhere else.
-const BUF_REGISTRY = 'https://buf.build/gen/npm/v1/';
-const BUF_NAME = /^@buf\/[A-Za-z0-9_-][A-Za-z0-9._-]*$/;
-const BUF_FILE = /^[A-Za-z0-9_-][A-Za-z0-9._-]*\.tgz$/;
-
 const isMap = (v) => v instanceof Map;
 const isString = (v) => typeof v === 'string';
 
@@ -454,7 +445,7 @@ export function checkLockfile(lock) {
       where,
     );
     // THE RESOLUTION, EXACTLY. One key. Anything else — a `type`, a `repo`,
-    // a `commit`, a `directory`, a `path`, a `tarball` of any other kind —
+    // a `commit`, a `directory`, a `path`, a `tarball` —
     // selects a fetcher other than the registry's.
     const resolution = pkg.get('resolution');
     if (!isMap(resolution) || resolution.size !== 1) {
@@ -463,16 +454,7 @@ export function checkLockfile(lock) {
       );
     }
     const [[kind, value]] = [...resolution];
-    const integrity = kind === 'integrity' && INTEGRITY.test(value);
-    // The address is the registry, the package's own name, `/-/` and one
-    // file name: nothing in it is free but that file name.
-    const own = `${BUF_REGISTRY}${name}/-/`;
-    const buf =
-      kind === 'tarball' &&
-      BUF_NAME.test(name) &&
-      value.startsWith(own) &&
-      BUF_FILE.test(value.slice(own.length));
-    if (!integrity && !buf) {
+    if (kind !== 'integrity' || !INTEGRITY.test(value)) {
       refuse(
         `${where}: its resolution is not exactly one of the allowed shapes`,
       );

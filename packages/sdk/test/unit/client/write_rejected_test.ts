@@ -17,7 +17,7 @@
 import { describe, it, assert } from 'vitest';
 import { ConnectError, Code as ConnectCode } from '@connectrpc/connect';
 import { create } from '@bufbuild/protobuf';
-import { ErrorInfoSchema } from '@buf/googleapis_googleapis.bufbuild_es/google/rpc/error_details_pb';
+import { ErrorInfoSchema } from '@yorkie-js/sdk/src/api/google/rpc/error_details_pb';
 import yorkie from '@yorkie-js/sdk/src/yorkie';
 import { ClientCondition, SyncMode } from '@yorkie-js/sdk/src/client/client';
 import {

@@ -95,7 +95,7 @@ node scripts/capture-before-after/index.mjs publish --pr <n> --dir .captures/pr 
 
 - Protobuf source of truth is in [yorkie-team/yorkie](https://github.com/yorkie-team/yorkie/tree/main/api), not this repo
 - ESLint enforces zero warnings — CI and pre-commit hooks will reject any warnings
-- Never hand-edit `src/api/yorkie/v1/*_pb.ts` or `packages/schema/antlr/*.ts` — regenerate (`pnpm sdk build:proto`, `pnpm schema build:schema`)
+- Never hand-edit `src/api/{yorkie/v1,google/rpc}/*_pb.ts` or `packages/schema/antlr/*.ts` — regenerate (`pnpm sdk build:proto`, `pnpm schema build:schema`)
 - Every source file under `packages/*/src`, `packages/*/test` and `scripts/` needs the Apache 2.0 header (`pnpm verify:license`)
 - Tests use Vitest with custom-jsdom environment
 - Use `.only` on `describe`/`it` blocks to run specific tests within a file

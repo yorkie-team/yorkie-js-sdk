@@ -17,7 +17,7 @@
 import { ConnectError } from '@connectrpc/connect';
 import { create, toBinary, fromBinary } from '@bufbuild/protobuf';
 import { timestampDate } from '@bufbuild/protobuf/wkt';
-import { ErrorInfoSchema } from '@buf/googleapis_googleapis.bufbuild_es/google/rpc/error_details_pb';
+import { ErrorInfoSchema } from '@yorkie-js/sdk/src/api/google/rpc/error_details_pb';
 import { Rule } from '@yorkie-js/schema';
 import { Code, YorkieError } from '@yorkie-js/sdk/src/util/error';
 import { parseAttrValue } from '@yorkie-js/sdk/src/util/object';

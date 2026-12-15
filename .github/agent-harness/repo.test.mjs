@@ -406,7 +406,7 @@ const CI_DEFINING = [
   // graded by the build succeeding, and stay reviewable rather than refused.
   'examples/*/package.json',
   // The dependency graph CI installs before it runs anything, and where it
-  // installs it from (`.npmrc` names a registry for the `@buf` scope).
+  // installs it from.
   'pnpm-lock.yaml',
   'pnpm-workspace.yaml',
   '.npmrc',
@@ -3725,17 +3725,8 @@ test('the install step fetches registry packages and nothing else', () => {
       ['a hash of another kind', resolution('{integrity: sha1-AAAA}'), SHAPE],
       ['no resolution', lock(`${RES}\n`, '    hasBin: true\n'), SHAPE],
       [
-        'a tarball on that registry, at its own path, for a package outside the scope',
-        resolution(
-          '{tarball: https://buf.build/gen/npm/v1/dep/-/dep-1.0.0.tgz}',
-        ),
-        SHAPE,
-      ],
-      [
-        'the one tarball shape, for a package outside its scope',
-        resolution(
-          '{tarball: https://buf.build/gen/npm/v1/@buf/x/-/x-1.0.0.tgz}',
-        ),
+        'a tarball address instead of a hash',
+        resolution('{tarball: https://registry.npmjs.org/dep/-/dep-1.0.0.tgz}'),
         SHAPE,
       ],
       [
@@ -4064,38 +4055,6 @@ test('the install step fetches registry packages and nothing else', () => {
       );
       assert.equal(r.status, 0, r.err);
     }
-
-    // THE ONE EXCEPTION, and only as this repository has it: a package of
-    // the `@buf` scope, at its own path on the registry the trusted `.npmrc`
-    // names for that scope, by address rather than by hash.
-    const BUF = '{tarball: https://buf.build/gen/npm/v1/@buf/x/-/x-1.0.0.tgz}';
-    const buf = step.run((dir) =>
-      rewrite(dir, 'pnpm-lock.yaml', (t) =>
-        t
-          .replaceAll('  dep@1.0.0:', "  '@buf/x@1.0.0':")
-          .replace(RES, `    resolution: ${BUF}`)
-          .replace('      dep:\n', "      '@buf/x':\n"),
-      ),
-    );
-    assert.equal(buf.status, 0, buf.err);
-    for (const [name, text] of [
-      ['another host', BUF.replace('buf.build', 'buf.build.example.org')],
-      ['another scheme', BUF.replace('https:', 'http:')],
-      ["another package's path", BUF.replaceAll('/x', '/y')],
-      ['a path that climbs', BUF.replace('@buf/x/-/', '@buf/x/-/../../')],
-    ]) {
-      const r = step.run((dir) =>
-        rewrite(dir, 'pnpm-lock.yaml', (t) =>
-          t
-            .replaceAll('  dep@1.0.0:', "  '@buf/x@1.0.0':")
-            .replace(RES, `    resolution: ${text}`)
-            .replace('      dep:\n', "      '@buf/x':\n"),
-        ),
-      );
-      assert.notEqual(r.status, 0, name);
-      assert.match(r.err, SHAPE, name);
-      assert.equal(r.installed, false, name);
-    }
   } finally {
     step.cleanup();
   }
@@ -4214,28 +4173,16 @@ test("the install checker accepts this repository's own files, and they have the
   assert.ok(importers.length >= 20, `found ${importers.length} importers`);
 
   // THE RESOLUTION SHAPES IN THE LOCKFILE, counted: an integrity hash for
-  // every package but one. That one is the `@buf` package, which its
-  // registry serves without a hash — the exception the checker carries, and
-  // the reason it is one. A second shape appearing here is a decision to
-  // make, not a line to add.
+  // every package. A second shape appearing here is a decision to make, not
+  // a line to add.
   const shapes = new Map();
   for (const m of read('pnpm-lock.yaml').matchAll(
     /^ {4}resolution: \{(\w+): /gm,
   )) {
     shapes.set(m[1], (shapes.get(m[1]) ?? 0) + 1);
   }
-  assert.deepEqual([...shapes.keys()].sort(), ['integrity', 'tarball']);
-  assert.equal(shapes.get('tarball'), 1);
+  assert.deepEqual([...shapes.keys()], ['integrity']);
   assert.ok(shapes.get('integrity') > 1000);
-  assert.match(
-    read('pnpm-lock.yaml'),
-    /^ {2}'@buf\/[^']+':\n {4}resolution: \{tarball: https:\/\/buf\.build\/gen\/npm\/v1\/@buf\//m,
-  );
-  // ...on the registry the trusted `.npmrc` names for that scope.
-  assert.match(
-    readFileSync(path.join(ACTION_DIR, 'npmrc'), 'utf8'),
-    /^@buf:registry=https:\/\/buf\.build\/gen\/npm\/v1$/m,
-  );
 
   // The reader gives back what was written, and nothing cleverer.
   const doc = installInputs.readStrictYaml(
@@ -4410,10 +4357,6 @@ test("the toolchain action's pins are this repository's: pnpm, Node, .npmrc", ()
       `${file} beside the toolchain action is not a regular file`,
     );
   }
-  assert.match(
-    read('.npmrc'),
-    /^@buf:registry=https:\/\/buf\.build\/gen\/npm\/v1$/m,
-  );
   // Only these: anything else beside the action is checked out into the
   // fixer's workspace with it.
   assert.deepEqual(readdirSync(ACTION_DIR).sort(), ACTION_FILES);
