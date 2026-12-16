@@ -42,11 +42,11 @@ import { SetOperation } from '@yorkie-js/sdk/src/document/operation/set_operatio
  */
 export type ActorRestamps = {
   /**
-   * `executed` holds every queued operation on an array. An element records the operation
-   * that removed or placed it as its `removedAt` or `movedAt`, and a collection
-   * compares the former with the minimum synced vector: kept under the old
-   * actor, it is covered at another moment here than on the peers, and one side
-   * collects what the other may still name.
+   * `executed` holds every queued operation on an array. An element records the
+   * operation that removed or placed it as its `removedAt` or `movedAt`, and a
+   * collection compares the former with the minimum synced vector: kept under
+   * the old actor, it is covered at another moment here than on the peers, and
+   * one side collects what the other may still name.
    *
    * An operation on an object member is sent under the new actor too, but is
    * not followed here. Clients that created one container each before they had
