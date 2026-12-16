@@ -183,6 +183,11 @@ export function restampOperation(
  * or undefined when no queued move made that slot. The array of the operation
  * need not be the one the move ran in: undo of a set restores an array under a
  * new createdAt, with its slots.
+ *
+ * In the array the move ran in, the ticket always means the slot of the move.
+ * An operation made after an element with the same ticket arrived there would
+ * mean that element, but `Client` never hands a document remote changes while it
+ * has no actor.
  */
 function restampedSlot(
   op: Operation,

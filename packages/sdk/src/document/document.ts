@@ -4003,6 +4003,9 @@ export class Document<
     // so it can be taken off once the change has been applied — it closes
     // over this entry, which outlives nothing here.
     const splitOps: Array<TreeEditOperation> = [];
+    // The identity each operation replaces with its own ticket. Applied to the
+    // stacks only for the operations that ran, like `pending`.
+    const replaced = new Map<Operation, TimeTicket>();
     /**
      * `repointRest` re-points the operations that follow `op` in this entry
      * from `prev` to `curr`.
@@ -4056,15 +4059,13 @@ export class Document<
       // - Set: replaces the element value.
       // - Add: serves as UndoRemove, effectively restoring a deleted element.
       // In both cases, the history stack may point to the old createdAt,
-      // so we update it to the new createdAt.
+      // so we update it to the new createdAt once the operation has run.
       if (op instanceof ArraySetOperation) {
-        const prev = op.getCreatedAt();
+        replaced.set(op, op.getCreatedAt());
         op.getValue().renew(ticket);
-        this.internalHistory.reconcileCreatedAt(prev, ticket);
       } else if (op instanceof AddOperation) {
-        const prev = op.getValue().getCreatedAt();
+        replaced.set(op, op.getValue().getCreatedAt());
         op.getValue().renew(ticket);
-        this.internalHistory.reconcileCreatedAt(prev, ticket);
       } else if (op instanceof TreeEditOperation) {
         // A reverse that re-inserts a copy of removed nodes carries their
         // original ids; inserting them again would leave two nodes under one
@@ -4204,7 +4205,17 @@ export class Document<
         message: change.getMessage(),
       });
     }
+    // Re-point the stacks at what this entry placed. An operation that was
+    // skipped or declined placed nothing: its ticket names no element, and what
+    // it would have replaced is still where later replays can find its place.
     for (const op of operations) {
+      const prevCreatedAt = replaced.get(op);
+      if (prevCreatedAt) {
+        this.internalHistory.reconcileCreatedAt(
+          prevCreatedAt,
+          op.getExecutedAt(),
+        );
+      }
       if (op instanceof ArraySetOperation) {
         this.reconcileSetAnchor(op);
       }
@@ -4290,6 +4301,15 @@ export class Document<
     // out. What gets through instead is a change that ran and showed nothing,
     // which costs a redundant change on the wire and never a silent drop.
     if (!change.hasPresenceChange() && !operations.length) {
+      // The reverse of a declined operation names the ticket issued for it
+      // here. Were that ticket issued again, a later replay of the reverse would
+      // hit whatever element got it. Only the lamport moves: no change was
+      // queued, and the server rejects a gap in `clientSeq`.
+      if (reverseOps.length) {
+        this.changeID = ctx
+          .getNextID()
+          .setClientSeq(this.changeID.getClientSeq());
+      }
       return;
     }
 

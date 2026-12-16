@@ -55,6 +55,7 @@ import {
   expectSameState,
   queued,
   opsOf,
+  slots,
 } from '@yorkie-js/sdk/test/helper/array_state';
 
 const abc = () => ['a', 'b', 'c'];
@@ -389,6 +390,89 @@ describe('history anchors', () => {
     }
   });
 
+  // The undo of a set is declined once a peer removed the value, and its
+  // reverse waits on the redo stack under a ticket no element got. The next
+  // undo must not issue that ticket again: the last redo would then replace
+  // the element that got it.
+  it('a declined undo reserves the ticket its reverse names', () => {
+    const [srv, a, b, c] = trio(['A', 'B']);
+    update(a, (arr) => (arr[0] = 'a'));
+    update(a, (arr) => (arr[1] = 'b'));
+    sync(srv, false, a, b);
+    update(b, (arr) => arr.delete!(1));
+    sync(srv, false, b, a, a);
+    expect(json(a)).toBe('["a"]');
+
+    // Only the lamport moves. No change is queued, not even an empty one, and
+    // `clientSeq` has no gap.
+    const before = a.doc.getChangeID();
+    a.doc.history.undo();
+    const after = a.doc.getChangeID();
+    expect(a.doc.getPendingChangeStructs()).toHaveLength(0);
+    expect(after.getLamport()).toBe(before.getLamport() + 1n);
+    expect(after.getClientSeq()).toBe(before.getClientSeq());
+
+    a.doc.history.undo();
+    expect(json(a)).toBe('["A"]');
+    expect(queued(a.doc)[0].getID().getClientSeq()).toBe(
+      before.getClientSeq() + 1,
+    );
+    a.doc.history.redo();
+    a.doc.history.redo();
+    expect(json(a)).toBe('["a"]');
+    sync(srv, true, a, b, c, a, b, c);
+    for (const x of [b, c]) {
+      expect(json(x)).toBe('["a"]');
+    }
+  });
+
+  // A stacked undo is anchored on the value an undo of a set is about to
+  // replace. The peer removed that value, so the set does not run, and the
+  // anchor has to stay on it instead of following a value nobody inserted.
+  it('an undo that did not run leaves the stacked anchors alone', () => {
+    for (const gc of [false, true]) {
+      const [srv, a, b, c] = trio(['x', 'b', 'd', 'e']);
+      update(a, (arr) => arr.delete!(2));
+      update(a, (arr) => (arr[1] = 'c'));
+      sync(srv, gc, a, b, c);
+      update(b, (arr) => arr.delete!(1));
+      sync(srv, gc, b, a, c, b, a, c, b, a, c);
+      expect(json(a)).toBe('["x","e"]');
+      // With the value collected the set is skipped, otherwise declined.
+      expect(a.doc.getGarbageLen() === 0).toBe(gc);
+
+      a.doc.history.undo();
+      expect(json(a)).toBe('["x","e"]');
+      a.doc.history.undo();
+      sync(srv, true, a, b, c, a, b, c);
+      for (const x of [a, b, c]) {
+        expect(json(x), `gc=${gc}`).toBe('["x","d","e"]');
+      }
+    }
+  });
+
+  // The same for an undo that inserts: it is declined while a peer has the
+  // array removed, and the peer then takes the removal back.
+  it('a declined insert leaves the stacked anchors alone', () => {
+    const [srv, a, b, c] = trio(['x', 'c', 'd', 'e']);
+    update(a, (arr) => arr.delete!(2));
+    update(a, (arr) => arr.delete!(1));
+    sync(srv, false, a, b, c);
+    edit(b.doc, (r: any) => delete r.arr);
+    sync(srv, false, b, a, a);
+    a.doc.history.undo();
+    expect(a.doc.getPendingChangeStructs()).toHaveLength(0);
+
+    b.doc.history.undo();
+    sync(srv, false, b, a);
+    expect(json(a)).toBe('["x","e"]');
+    a.doc.history.undo();
+    sync(srv, false, a, b, c, a, b, c);
+    for (const x of [a, b, c]) {
+      expect(json(x)).toBe('["x","d","e"]');
+    }
+  });
+
   // A set an undo replays may replace an element a peer removed concurrently,
   // and its redo restores that element. The wire does not carry the removal,
   // so the copy must not bring it back on this replica alone.
@@ -465,6 +549,43 @@ describe('replays of an undo that resolved its anchor', () => {
     sync(srv, true, a, b, c, a, b, c);
     expect(json(b)).toBe(json(a));
     expect(json(c)).toBe(json(a));
+  });
+
+  // The set an undo replays removes its target even when a peer has removed the
+  // array around it. Replayed as Add and Remove, it has to do so again.
+  it('a snapshot repeats a set below an array a peer removed', () => {
+    const [srv, a, b] = trio([['x', 'y'], 'k']);
+    update(a, (arr) => (arr[0][0] = 'z'));
+    sync(srv, false, a, b);
+    update(b, (arr) => arr[0].moveLast(idAt(arr[0], 0)));
+    update(b, (arr) => arr.delete!(0));
+    sync(srv, false, b, a);
+    a.doc.history.undo();
+    expect(opsOf(queued(a.doc)).map((op) => op.constructor.name)).toEqual([
+      'AddOperation',
+      'RemoveOperation',
+    ]);
+
+    const inner = (doc: Document<Doc>) =>
+      slots(
+        crdtArr(doc)
+          .getAllRGANodes()
+          .map((node) => node.getElement())
+          .find((elem) => elem instanceof CRDTArray) as CRDTArray,
+      );
+    const [before, size] = [inner(a.doc), a.doc.getDocSize()];
+    const server = new Document<Doc>('adv-doc');
+    deliver(server, srv.log);
+    a.doc.applySnapshot(
+      BigInt(srv.log.length),
+      server.getVersionVector(),
+      converter.snapshotToBytes(server.getRootObject(), new Map()),
+    );
+    a.cursor = srv.log.length;
+    expect(inner(a.doc)).toEqual(before);
+    expect(a.doc.getDocSize()).toEqual(size);
+    sync(srv, false, a, b);
+    expect(inner(b.doc)).toEqual(before);
   });
 
   it('a pre-attach re-issue rebuilds the same array', () => {

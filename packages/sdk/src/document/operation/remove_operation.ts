@@ -28,6 +28,7 @@ import {
 } from '@yorkie-js/sdk/src/document/crdt/element';
 import { CRDTObject } from '@yorkie-js/sdk/src/document/crdt/object';
 import { CRDTArray } from '@yorkie-js/sdk/src/document/crdt/array';
+import type { VersionVector } from '@yorkie-js/sdk/src/document/time/version_vector';
 import { SetOperation } from '@yorkie-js/sdk/src/document/operation/set_operation';
 import { AddOperation } from '@yorkie-js/sdk/src/document/operation/add_operation';
 import { Code, YorkieError } from '@yorkie-js/sdk/src/util/error';
@@ -64,6 +65,8 @@ export class RemoveOperation extends Operation {
   public execute(
     root: CRDTRoot,
     source: OpSource,
+    _versionVector?: VersionVector,
+    replay?: boolean,
   ): ExecutionResult | undefined {
     const container = root.findByCreatedAt(
       this.getParentCreatedAt(),
@@ -107,7 +110,11 @@ export class RemoveOperation extends Operation {
       // has registered for the target. A container an undo restored shares the
       // createdAt of every member with the removed original, and the root
       // answers with the copy registered last.
-      let parent: CRDTElement | undefined = container;
+      //
+      // A replay of a queued change does not ask: the change holds what ran
+      // when it was issued, and the peers run all of it.
+      let parent: CRDTElement | undefined =
+        replay && target ? undefined : container;
       while (parent) {
         if (parent.getRemovedAt()) {
           return;

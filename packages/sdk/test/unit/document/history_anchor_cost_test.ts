@@ -25,6 +25,12 @@ import { Document } from '@yorkie-js/sdk/src/document/document';
 import { HistoryContext } from '@yorkie-js/sdk/src/document/crdt/history_anchor';
 import { JSONArray } from '@yorkie-js/sdk/src/document/json/array';
 import { TimeTicket } from '@yorkie-js/sdk/src/document/time/ticket';
+import {
+  actorOf,
+  deliver,
+  idAt,
+  queued,
+} from '@yorkie-js/sdk/test/helper/array_state';
 
 type Doc = { arr: JSONArray<number> };
 
@@ -100,6 +106,33 @@ describe('Array undo cost', () => {
       }
     });
   }
+
+  // Every restored element is anchored in front of one slot, whose element a
+  // peer has moved many times since. None of those moves is reported yet, so
+  // the slot itself answers none of the questions.
+  it('undo walks the moves of the element it is anchored on once', () => {
+    const [doc, peer] = [newDoc(), new Document<Doc>('history-cost')];
+    doc.setActor(actorOf(1));
+    peer.setActor(actorOf(2));
+    deliver(peer as any, queued(doc as any));
+    doc.update((r) => {
+      for (let i = 1; i < N; i++) {
+        r.arr.delete!(1);
+      }
+    });
+    const id = idAt((peer.getRoot() as any).arr, 0);
+    for (let i = 0; i < N; i++) {
+      peer.update((r) => (i % 2 ? r.arr.moveFront!(id) : r.arr.moveLast!(id)));
+    }
+    doc.createChangePack();
+    deliver(doc as any, queued(peer as any));
+
+    const covered = vi.spyOn(HistoryContext.prototype, 'covered');
+    doc.history.undo();
+    expect((doc.getRoot() as any).arr.length).toBe(N);
+    expect(covered.mock.calls.length).toBeGreaterThan(N);
+    expect(covered.mock.calls.length).toBeLessThanOrEqual(10 * N);
+  });
 
   it('undo of a removal does not order tickets to reconcile the stacks', () => {
     const doc = newDoc();

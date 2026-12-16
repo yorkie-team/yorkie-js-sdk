@@ -61,6 +61,22 @@ version vector of the last change pack sent, or by everything the document has
 seen once it is detached. A collected slot leaves a record of where it stood. A
 replay whose target is removed is neither run nor sent.
 
+Building a pack counts as sending it. A request that fails may still have
+reached the server, and a client cannot tell the two apart.
+
+An operation that did not run leaves two things behind:
+
+- The stacks keep the names they had. They move on to the new ticket only for
+  an operation that ran, since no element got the ticket otherwise.
+- Its ticket stays taken when its reverse went onto the other stack, because the
+  reverse names it. If nothing of the undo or redo ran and no change is queued,
+  the document advances its lamport and leaves `clientSeq` alone: the server
+  rejects a gap there.
+
+A queued undo or redo holds only what ran, and peers run all of it. So a
+`Remove` that is replayed on a snapshot runs even if a peer has removed the
+container around its target since.
+
 ### Text
 
 A restore of collected text names a node its issuer sees live, and the receiver

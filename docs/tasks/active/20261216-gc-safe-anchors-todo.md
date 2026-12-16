@@ -27,3 +27,6 @@ JS port of yorkie-team/yorkie#2458. Design:
 - The rest of `Text` undo with collection on
 - A delete of an object key that is already removed sends a `Remove` again. A
   peer that collected the member rejects it. Also on main before this change.
+- Undo of one change that set the same array index twice restores both values.
+  The second reverse still names the value the first one replaced. Also on main
+  before this change.

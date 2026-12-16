@@ -16,7 +16,10 @@
 
 import { TimeTicket } from '@yorkie-js/sdk/src/document/time/ticket';
 import type { CRDTElement } from '@yorkie-js/sdk/src/document/crdt/element';
-import type { RGATreeListNode } from '@yorkie-js/sdk/src/document/crdt/rga_tree_list';
+import type {
+  ElementEntry,
+  RGATreeListNode,
+} from '@yorkie-js/sdk/src/document/crdt/rga_tree_list';
 
 /**
  * `SlotForwarding` maps an anchor an undo or a redo can no longer name to the
@@ -122,6 +125,12 @@ export class HistoryContext {
    */
   public readonly runFronts: Map<RGATreeListNode, RGATreeListNode> = new Map();
 
+  // `coveredMoves` caches `newestCoveredMove`, so operations anchored on one
+  // slot do not each walk every move of its element. It stays valid for the
+  // same reason `runFronts` does.
+  private readonly coveredMoves: Map<ElementEntry, TimeTicket | undefined> =
+    new Map();
+
   constructor(
     forward: SlotForwarding,
     isCovered?: (removedAt: TimeTicket) => boolean,
@@ -171,20 +180,27 @@ export class HistoryContext {
     if (element || !owner) {
       return false;
     }
-    const createdAt = node.getPositionCreatedAt();
-    const newerMoveCovered = (slot: RGATreeListNode) => {
-      const movedAt = slot.getPositionCreatedAt();
-      return movedAt.after(createdAt) && this.covered(movedAt);
-    };
-    if (newerMoveCovered(owner.positionNode)) {
-      return true;
+    const movedAt = this.newestCoveredMove(owner);
+    return !!movedAt && movedAt.after(node.getPositionCreatedAt());
+  }
+
+  /**
+   * `newestCoveredMove` returns the ticket of the newest slot the given element
+   * has had that the context covers, or undefined when it covers none.
+   */
+  private newestCoveredMove(entry: ElementEntry): TimeTicket | undefined {
+    if (this.coveredMoves.has(entry)) {
+      return this.coveredMoves.get(entry);
     }
-    for (const slot of owner.deadSlots ?? []) {
-      if (newerMoveCovered(slot)) {
-        return true;
+    let newest: TimeTicket | undefined;
+    for (const slot of [entry.positionNode, ...(entry.deadSlots ?? [])]) {
+      const movedAt = slot.getPositionCreatedAt();
+      if ((!newest || movedAt.after(newest)) && this.covered(movedAt)) {
+        newest = movedAt;
       }
     }
-    return false;
+    this.coveredMoves.set(entry, newest);
+    return newest;
   }
 
   /**
