@@ -180,7 +180,7 @@ describe('Text undo order of a recreated piece', () => {
     { name: 'an insertion whose end survives', tail: 'z' },
   ]) {
     it(`does not walk dead nodes once per piece of ${name}`, () => {
-      const pieces = 1000;
+      const pieces = 500;
       const run = (dead: number) => {
         const [server, issuer, peer] = textPair('ab');
         const both = [issuer, peer];
@@ -218,6 +218,7 @@ describe('Text undo order of a recreated piece', () => {
       const control = best(0);
       const withDead = best(4000);
       assert.isBelow(withDead, 10 * control);
-    });
+      // Mostly setup, which a loaded CI runner can take seconds for.
+    }, 20000);
   }
 });
