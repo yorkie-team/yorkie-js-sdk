@@ -31,6 +31,7 @@ import type { CRDTRoot } from '@yorkie-js/sdk/src/document/crdt/root';
 import { AddOperation } from '@yorkie-js/sdk/src/document/operation/add_operation';
 import { ArraySetOperation } from '@yorkie-js/sdk/src/document/operation/array_set_operation';
 import { MoveOperation } from '@yorkie-js/sdk/src/document/operation/move_operation';
+import { RemoveOperation } from '@yorkie-js/sdk/src/document/operation/remove_operation';
 import { SetOperation } from '@yorkie-js/sdk/src/document/operation/set_operation';
 
 /**
@@ -41,11 +42,17 @@ import { SetOperation } from '@yorkie-js/sdk/src/document/operation/set_operatio
  */
 export type ActorRestamps = {
   /**
-   * `executed` holds every queued operation. An element records the operation
+   * `executed` holds every queued operation on an array. An element records the operation
    * that removed or placed it as its `removedAt` or `movedAt`, and a collection
    * compares the former with the minimum synced vector: kept under the old
    * actor, it is covered at another moment here than on the peers, and one side
    * collects what the other may still name.
+   *
+   * An operation on an object member is sent under the new actor too, but is
+   * not followed here. Clients that created one container each before they had
+   * an actor gave them one createdAt, and the ticket of the Set decides which of
+   * the two a later operation finds: restamped, the container that lost the key
+   * could take the place of the one that won it, and edits would vanish into it.
    */
   executed: Map<string, TimeTicket>;
 
@@ -76,6 +83,7 @@ export type ActorRestamps = {
 export function collectRestamps<P extends Indexable>(
   changes: Array<Change<P>>,
   actor: ActorID,
+  root: CRDTRoot,
 ): ActorRestamps {
   const restamps: ActorRestamps = {
     executed: new Map(),
@@ -91,6 +99,9 @@ export function collectRestamps<P extends Indexable>(
       if (ticket.getActorID() !== InitialActorID) {
         continue;
       }
+      if (!runsInArray(op, root)) {
+        continue;
+      }
       const restamped = ticket.setActor(actor);
       restamps.executed.set(ticket.toIDString(), restamped);
       if (op instanceof MoveOperation) {
@@ -100,6 +111,19 @@ export function collectRestamps<P extends Indexable>(
     }
   }
   return restamps;
+}
+
+/**
+ * `runsInArray` reports whether the given operation edits an array.
+ */
+function runsInArray(op: Operation, root: CRDTRoot): boolean {
+  return (
+    op instanceof AddOperation ||
+    op instanceof MoveOperation ||
+    op instanceof ArraySetOperation ||
+    (op instanceof RemoveOperation &&
+      root.findByCreatedAt(op.getParentCreatedAt()) instanceof CRDTArray)
+  );
 }
 
 /**

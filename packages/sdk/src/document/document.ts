@@ -2683,7 +2683,7 @@ export class Document<
    * changes the document has. It returns whether the tickets were re-issued.
    *
    * Without `reissue` it rewrites only the change IDs and each operation's
-   * `executedAt`, and what this document recorded under that `executedAt`
+   * `executedAt`, and what an array recorded under that `executedAt`
    * (`ActorRestamps`); the identity of every element keeps the actor it was
    * minted under. With `reissue`, a never-synced document
    * re-issues every ticket of its previous actor to the given one, so a
@@ -2706,7 +2706,7 @@ export class Document<
       return true;
     }
 
-    const restamps = collectRestamps(this.localChanges, actorID);
+    const restamps = collectRestamps(this.localChanges, actorID, this.root);
     for (const change of this.localChanges) {
       change.setActor(actorID);
     }

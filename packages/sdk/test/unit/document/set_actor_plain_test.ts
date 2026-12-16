@@ -17,8 +17,8 @@
 // A client that was given its own key attaches with a plain `setActor`: the
 // queued changes get the client's actor, but the elements they created keep
 // the initial one. These tests pin that everything else the document recorded
-// about those changes follows, so it names what its peers see: the slots
-// queued moves made, and what queued operations removed. An operation that ran
+// about its arrays follows, so it names what its peers see: the slots queued
+// moves made, and what queued operations removed. An operation that ran
 // under a real actor keeps its ticket.
 
 import { describe, it, expect, vi } from 'vitest';
@@ -222,7 +222,35 @@ describe('setActor without a re-issue', () => {
     }
   });
 
-  it('gives an object the removals its peers record', () => {
+  // Both documents give their container one createdAt, so each keeps the one
+  // its own tickets decide for. Restamping the Set would let the container that
+  // lost the key answer for that createdAt, and take the edits of the other.
+  for (const kind of ['object', 'array'] as const) {
+    it(`two documents that created the same ${kind} see their own edits`, () => {
+      const srv = new AdvServer();
+      const cs = [1, 2].map((n) => {
+        const doc = new Document<any>('adv-doc');
+        doc.update((r) => (r.o = kind === 'object' ? { x: n } : [n]));
+        doc.setActor(actorOf(n));
+        return { doc, id: actorOf(n), cursor: 0 };
+      });
+      for (const c of [...cs, ...cs]) {
+        srv.sync(c, true);
+      }
+      for (const { doc } of cs) {
+        doc.update((r) => {
+          if (kind === 'object') {
+            r.o.late = 'late';
+          } else {
+            r.o.push('late');
+          }
+        });
+        expect(doc.toJSON()).toContain('late');
+      }
+    });
+  }
+
+  it('leaves the members of an object under the ticket they were set with', () => {
     const doc = newDoc([1]);
     edit(doc, (r: any) => {
       r.a = 1;
@@ -232,10 +260,16 @@ describe('setActor without a re-issue', () => {
       r.a = 2;
       delete r.b;
     });
+    const bytes = () =>
+      converter.bytesToHex(converter.objectToBytes(doc.getRootObject()));
+    const before = bytes();
     doc.setActor(actorOf(1));
-    const bytes = (d: Document<Doc>) =>
-      converter.bytesToHex(converter.objectToBytes(d.getRootObject()));
-    expect(bytes(doc)).toBe(bytes(peerOf(doc)));
+    expect(bytes()).toBe(before);
+    expect(
+      opsOf(queued(doc)).every(
+        (op) => op.getExecutedAt().getActorID() === actorOf(1),
+      ),
+    ).toBe(true);
   });
 
   it('a move before the attach and a set after it', () => {

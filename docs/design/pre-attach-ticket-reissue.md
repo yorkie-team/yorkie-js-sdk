@@ -164,12 +164,12 @@ queued change IDs the new actor, and an operation's `executedAt` only when that
 names the initial actor. An operation that ran under a real actor keeps its
 ticket, also when a detach took the actor away in between.
 
-Peers see only the rewritten `executedAt`, so what this document recorded under
-the old one follows (`document/actor_restamp.ts`):
+Peers see only the rewritten `executedAt`, so what the arrays of this document
+recorded under the old one follows (`document/actor_restamp.ts`):
 
 - the slot a queued array move made, which is keyed by the move's `executedAt`,
   and every queued or stacked operation and forwarding record that names it
-- the `movedAt` and `removedAt` the queued operations left in the root
+- the `movedAt` and `removedAt` the queued array operations left in the root
 
 Without the first, the document and its peers call one slot by two names. A
 peer that sets an element moved before the attach sends an `Add` after the slot
@@ -182,7 +182,15 @@ renamed. A received element may carry the ticket of a queued move as its
 it is not the one its element was inserted in. The lamports stay, and so does
 the order of the slots.
 
-A document with nothing queued under the initial actor does no extra work.
+An operation on an object member is sent under the new actor, but the ticket it
+left in the root stays. Two clients that each created a container under one key
+before they had an actor gave both the same `createdAt`, and the ticket of the
+Set decides which of the two a later operation finds. Renamed, the container
+that lost the key could answer for the one that won it, and a client would no
+longer see its own edits.
+
+A document with no array operation queued under the initial actor does no extra
+work.
 
 Known limits:
 
@@ -193,7 +201,11 @@ Known limits:
   new one. When a peer inserts at the same place with the same lamport, the
   replicas can order the two values differently.
 - Two clients whose pre-attach elements carry equal tickets still share one
-  identity.
+  identity. Re-issuing for an explicit key would close this, see "One actor,
+  many sessions".
+- The local root holds a queued removal of an object member under the initial
+  actor and the peers hold it under the new one, so they collect it at different
+  moments.
 
 ### Detach
 
