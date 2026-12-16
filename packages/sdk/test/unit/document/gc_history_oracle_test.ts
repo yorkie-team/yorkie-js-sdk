@@ -230,7 +230,7 @@ describe.skipIf(!process.env.RGA_FUZZ)('Array undo oracle (opt-in)', () => {
           counts[kind] = (counts[kind] ?? 0) + 1;
           golden.add(`single ${cfg} gc=${gc} ${name}\t${seed}`, outcome);
         }
-        if (gc) {
+        if (gc && env('ADV_ORACLE_GC', 20) > 0) {
           expect(purged.count).toBeGreaterThan(0);
         }
         labels.push(`gc=${gc} ${name} ${JSON.stringify(counts)}`);

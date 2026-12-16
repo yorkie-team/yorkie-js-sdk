@@ -48,10 +48,11 @@ import {
   mulberry32,
   newAdvClients,
 } from '@yorkie-js/sdk/test/helper/adv_sync';
+import { env } from '@yorkie-js/sdk/test/helper/array_mix';
 
 type Root = { t: Text };
 
-const seeds = Number(process.env.TEXT_UNDO_FUZZ_SEEDS ?? 10);
+const seeds = env('TEXT_UNDO_FUZZ_SEEDS', 10, 1);
 const full = !!process.env.TEXT_UNDO_FUZZ_FULL;
 const paired = !!process.env.TEXT_UNDO_FUZZ_PAIRED;
 
@@ -251,8 +252,8 @@ describe.skipIf(paired)('Text undo fuzz', () => {
 
 // Port of Go's TestTextUndoPaired.
 describe.runIf(paired)('Text undo paired fuzz', () => {
-  const clients = Number(process.env.TEXT_UNDO_FUZZ_CLIENTS ?? 3);
-  const steps = Number(process.env.TEXT_UNDO_FUZZ_STEPS ?? 40);
+  const clients = env('TEXT_UNDO_FUZZ_CLIENTS', 3, 1);
+  const steps = env('TEXT_UNDO_FUZZ_STEPS', 40, 1);
 
   it(`clients=${clients} steps=${steps}`, { timeout: 600_000 }, () => {
     const onlyGC: Array<number> = [];

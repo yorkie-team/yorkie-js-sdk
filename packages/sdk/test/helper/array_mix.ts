@@ -51,10 +51,18 @@ export type Mix = {
 };
 
 /**
- * `env` reads a numeric knob from the environment.
+ * `env` reads a numeric knob from the environment. It throws on anything but an
+ * integer of at least `min`: a typo would become NaN, run no step and report no
+ * failure.
  */
-export function env(key: string, def: number): number {
-  return Number(process.env[key] ?? def);
+export function env(key: string, def: number, min = 0): number {
+  const value = Number(process.env[key] ?? def);
+  if (!Number.isSafeInteger(value) || value < min) {
+    throw new Error(
+      `${key}=${process.env[key]} is not an integer of at least ${min}`,
+    );
+  }
+  return value;
 }
 
 /**
