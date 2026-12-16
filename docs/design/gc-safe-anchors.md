@@ -84,8 +84,23 @@ An operation that did not run leaves two things behind:
   rejects a gap there.
 
 A queued undo or redo holds only what ran, and peers run all of it. So a
-`Remove` that is replayed on a snapshot runs even if a peer has removed the
-container around its target since.
+`Remove` that is replayed on a snapshot runs even if a peer has removed its
+target, or the container around it, since.
+
+A stacked operation anchors on a slot, not on an element. Bringing an element
+back puts it in a new slot, and the stacked operations anchored on the slot it
+held follow it there. Those anchored on a slot it had already left keep their
+anchor. The slot is the one a set was placed after (`getAnchorAt`), or the one
+the element held before the removal or the move that is undone
+(`getRestoredSlot`, which is local and never sent). With `[a, x, y, b]`, remove
+`y`, move `x` to the end and set it: the undo of the removal names the place `x`
+had before the move, so it follows the undo of the move and not the undo of the
+set.
+
+What is below a container an undo restored shares its `createdAt` with the
+removed original. A root built from a whole document, such as a rebuilt clone or
+a loaded snapshot, lets the live one win (`CRDTRoot.preferLiveCopies`), as the
+root that ran the undo does.
 
 ### Text
 

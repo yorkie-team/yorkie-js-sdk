@@ -132,43 +132,47 @@ describe('history anchors', () => {
     expect(json(doc)).toBe('["x1","p","x2","q","s"]');
   });
 
-  // movedThrice returns a document whose stacked undos anchor on a slot that
-  // is dead by the time they run, and that slot.
-  function movedThrice(): [Document<Doc>, TimeTicket] {
-    const doc = newDoc(abc());
-    doc.clearHistory();
-    let dead: TimeTicket;
-    update(doc, (arr) => {
-      dead = idAt(arr, 0);
-      arr.moveLast!(idAt(arr, 1));
-    });
-    update(doc, (arr) => arr.moveLast!(idAt(arr, 1)));
-    update(doc, (arr) => arr.moveLast!(idAt(arr, 0)));
-    return [doc, dead!];
-  }
-
   // Building a change pack makes a removal one a peer may collect, so the
   // replay has to stop naming the slot. It must still restore the states the
-  // replay that names it restores.
+  // replay that names it restores. A peer moved the anchor: had this document
+  // done it, undoing that move would have given the stacked undos its new slot.
   it('an undo that stops naming a dead anchor keeps the order', () => {
     const run = (sent: boolean) => {
-      const [doc, dead] = movedThrice();
+      const doc = newDoc(abc(), actorOf(1));
+      doc.clearHistory();
+      let dead: TimeTicket;
+      update(doc, (arr) => {
+        dead = idAt(arr, 0);
+        arr.moveLast!(idAt(arr, 1));
+      });
+      update(doc, (arr) => arr.moveLast!(idAt(arr, 1)));
+
+      const peer = new Document<Doc>('adv-doc');
+      peer.setActor(actorOf(2));
+      deliver(peer, queued(doc));
+      update(peer, (arr) => arr.moveLast!(idAt(arr, 0)));
+      deliver(doc, queued(peer));
+
       const before = sent ? queued(doc).length : 0;
       const states = [json(doc)];
-      for (const step of ['undo', 'undo', 'undo', 'redo', 'redo', 'redo']) {
+      for (const step of ['undo', 'undo', 'redo', 'redo']) {
         doc.history[step as 'undo' | 'redo']();
         states.push(json(doc));
       }
       const anchors = opsOf(queued(doc).slice(before))
         .filter((op) => op instanceof MoveOperation)
         .map((op) => (op as MoveOperation).getPrevCreatedAt().toIDString());
-      return { states, anchors, dead: dead.toIDString() };
+      return { states, anchors, dead: dead!.toIDString() };
     };
 
     const unsent = run(false);
     const sent = run(true);
     expect(sent.states).toEqual(unsent.states);
-    expect(sent.states[3]).toBe('["a","b","c"]');
+    expect(sent.states.slice(0, 3)).toEqual([
+      '["b","c","a"]',
+      '["c","b","a"]',
+      '["b","c","a"]',
+    ]);
     expect(unsent.anchors).toContain(unsent.dead);
     expect(sent.anchors).not.toContain(sent.dead);
   });
@@ -621,6 +625,36 @@ describe('replays of an undo that resolved its anchor', () => {
     expect(a.doc.getDocSize()).toEqual(size);
     sync(srv, false, a, b);
     expect(inner(b.doc)).toEqual(before);
+  });
+
+  // The undo of an insert removes the value. A peer removed it too, and the
+  // snapshot carries that removal: the queued one is later and wins everywhere.
+  it('a snapshot repeats a removal a peer made as well', () => {
+    const [srv, a, b] = trio(['x']);
+    update(a, (arr) => arr.push('v'));
+    sync(srv, false, a, b);
+    a.doc.clearHistory();
+    update(a, (arr) => arr.push('w'));
+    sync(srv, false, a, b);
+    for (let i = 0; i < 3; i++) {
+      update(a, (arr) => arr.push(i));
+    }
+    for (let i = 0; i < 4; i++) {
+      a.doc.history.undo();
+    }
+    update(b, (arr) => arr.delete!(2));
+    sync(srv, false, b);
+
+    const server = new Document<Doc>('adv-doc');
+    deliver(server, srv.log);
+    a.doc.applySnapshot(
+      BigInt(srv.log.length),
+      server.getVersionVector(),
+      converter.snapshotToBytes(server.getRootObject(), new Map()),
+    );
+    a.cursor = srv.log.length;
+    sync(srv, false, a, b);
+    expect(slots(crdtArr(a.doc))).toEqual(slots(crdtArr(b.doc)));
   });
 
   it('a pre-attach re-issue rebuilds the same array', () => {

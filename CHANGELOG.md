@@ -15,6 +15,7 @@ and Yorkie JS SDK adheres to [Semantic Versioning](https://semver.org/spec/v2.0.
 ### Fixed
 
 - Keep `Array` replicas converged when garbage collection runs during moves, sets, undo and redo by @hackerwins in https://github.com/yorkie-team/yorkie-js-sdk/pull/1606. Clients no longer send positions that a peer may already have collected. While clients on v0.7.33 or earlier share a document, their own edits can still diverge as before. `Text` undo diverges less often, but is not fully fixed.
+- Bring array elements back in their original order when several moves, sets and removals are undone one after another, and keep `getRoot()` in step with the document when an undo runs below a restored container, by @hackerwins in https://github.com/yorkie-team/yorkie-js-sdk/pull/1606.
 - Keep array edits made before `attach` applicable for other clients when the client is created with its own `key`, by @hackerwins in https://github.com/yorkie-team/yorkie-js-sdk/pull/1606.
 
 ## [v0.7.33] - 2026-12-14

@@ -98,6 +98,12 @@ export class CRDTRoot {
   private elementPairMapByCreatedAt: Map<string, CRDTElementPair>;
 
   /**
+   * `sharesCreatedAt` is whether two registered elements had one createdAt, as
+   * a container an undo restored and the removed original do.
+   */
+  private sharesCreatedAt = false;
+
+  /**
    * `gcElementSetByCreatedAt` is a hash set that contains the creation
    * time of the removed element. It is used to find the removed element when
    * executing garbage collection.
@@ -206,6 +212,32 @@ export class CRDTRoot {
     // registerElement books every one of them into gc, along with the
     // tombstones its elements carry inside themselves.
     this.registerElement(rootObject, undefined);
+    this.preferLiveCopies();
+  }
+
+  /**
+   * `preferLiveCopies` makes a createdAt that several elements share find the
+   * live one. A container an undo restored shares the createdAt of everything
+   * below it with the removed original. The root that ran the undo registered
+   * the restored copy last, so it finds that one; a root built from the whole
+   * document registers in document order, where the original can come last.
+   */
+  private preferLiveCopies(): void {
+    if (!this.sharesCreatedAt) {
+      return;
+    }
+    const dead = new Set<CRDTElement>();
+    this.rootObject.getDescendants((element, parent) => {
+      if (element.getRemovedAt() || dead.has(parent)) {
+        dead.add(element);
+      } else {
+        this.elementPairMapByCreatedAt.set(
+          element.getCreatedAt().toIDString(),
+          { element, parent },
+        );
+      }
+      return false;
+    });
   }
 
   /**
@@ -355,6 +387,8 @@ export class CRDTRoot {
    * map, and charges `docSize.live` for each.
    */
   private registerLive(element: CRDTElement, parent?: CRDTContainer): void {
+    const before = this.elementPairMapByCreatedAt.size;
+    let count = 1;
     this.elementPairMapByCreatedAt.set(element.getCreatedAt().toIDString(), {
       parent,
       element,
@@ -363,6 +397,7 @@ export class CRDTRoot {
 
     if (element instanceof CRDTContainer) {
       element.getDescendants((elem, par) => {
+        count += 1;
         this.elementPairMapByCreatedAt.set(elem.getCreatedAt().toIDString(), {
           parent: par,
           element: elem,
@@ -370,6 +405,9 @@ export class CRDTRoot {
         addDataSizes(this.docSize.live, elem.getDataSize());
         return false;
       });
+    }
+    if (this.elementPairMapByCreatedAt.size - before < count) {
+      this.sharesCreatedAt = true;
     }
   }
 

@@ -30,6 +30,9 @@ import { Code, YorkieError } from '@yorkie-js/sdk/src/util/error';
 export class MoveOperation extends Operation {
   private prevCreatedAt: TimeTicket;
   private createdAt: TimeTicket;
+  // The slot the element held when the operation this one reverses ran. It is
+  // local: peers get only the place this operation puts the element in.
+  private restoredSlot?: TimeTicket;
 
   constructor(
     parentCreatedAt: TimeTicket,
@@ -157,11 +160,29 @@ export class MoveOperation extends Operation {
     const preservePrevCreatedAt = array.getPrevCreatedAt(this.createdAt);
     // NOTE(KMSstudio): executedAt is assigned just before execution,
     // when Document.undo() is called.
-    return MoveOperation.create(
+    const reverseOp = MoveOperation.create(
       this.getParentCreatedAt(),
       preservePrevCreatedAt,
       this.createdAt,
     );
+    reverseOp.setRestoredSlot(array.posCreatedAt(this.createdAt));
+    return reverseOp;
+  }
+
+  /**
+   * `setRestoredSlot` records the slot the element held before the operation
+   * that this one reverses.
+   */
+  public setRestoredSlot(slot: TimeTicket): void {
+    this.restoredSlot = slot;
+  }
+
+  /**
+   * `getRestoredSlot` returns the slot this operation brings back, or undefined
+   * when it does not reverse another one.
+   */
+  public getRestoredSlot(): TimeTicket | undefined {
+    return this.restoredSlot;
   }
 
   /**

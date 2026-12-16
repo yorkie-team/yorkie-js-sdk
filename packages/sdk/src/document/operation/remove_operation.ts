@@ -97,7 +97,9 @@ export class RemoveOperation extends Operation {
         !container.holdsElement(this.createdAt)
           ? undefined
           : container.getByID(this.createdAt);
-      if (target?.getRemovedAt()) {
+      // A replay of a queued change runs a removal that lost the race all the
+      // same: the peers do, and the later removedAt has to win here too.
+      if (!replay && target?.getRemovedAt()) {
         return;
       }
       // A peer may have collected the target with an ancestor that the walk
@@ -163,11 +165,13 @@ export class RemoveOperation extends Operation {
           this.createdAt,
         );
         // NOTE(KMSstudio): executedAt is assigned just before execution, when Document.undo() is called.
-        return AddOperation.create(
+        const reverseOp = AddOperation.create(
           this.getParentCreatedAt(),
           prevCreatedAt,
           value.deepcopy(),
         );
+        reverseOp.setRestoredSlot(parentObject.posCreatedAt(this.createdAt));
+        return reverseOp;
       }
     }
     if (parentObject instanceof CRDTObject) {

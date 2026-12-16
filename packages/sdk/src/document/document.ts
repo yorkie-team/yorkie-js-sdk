@@ -72,6 +72,7 @@ import {
 } from '@yorkie-js/sdk/src/document/operation/operation';
 import { ArraySetOperation } from '@yorkie-js/sdk/src/document/operation/array_set_operation';
 import { AddOperation } from '@yorkie-js/sdk/src/document/operation/add_operation';
+import { MoveOperation } from '@yorkie-js/sdk/src/document/operation/move_operation';
 import { SetOperation } from '@yorkie-js/sdk/src/document/operation/set_operation';
 import { dropSplitLinksInElement } from '@yorkie-js/sdk/src/document/crdt/split_links';
 import {
@@ -1228,8 +1229,8 @@ export class Document<
           this.internalHistory.reconcileCreatedAt(
             op.getCreatedAt(),
             op.getValue().getCreatedAt(),
+            op.getAnchorAt(),
           );
-          this.reconcileSetAnchor(op);
         }
       }
 
@@ -3965,25 +3966,6 @@ export class Document<
   }
 
   /**
-   * `reconcileSetAnchor` follows a set on a moved element in the history
-   * stacks. The value is inserted after the slot the element held, whose
-   * identity is a move ticket rather than the element's createdAt, so
-   * reconciling the element alone misses the stacked operations that captured
-   * that slot as their anchor ("after the element"). They now mean "after the
-   * value that replaced it", as they do for an element that never moved, whose
-   * slot shares the element's identity.
-   */
-  private reconcileSetAnchor(op: ArraySetOperation): void {
-    const anchorAt = op.getAnchorAt();
-    if (anchorAt && !anchorAt.equals(op.getCreatedAt())) {
-      this.internalHistory.reconcileCreatedAt(
-        anchorAt,
-        op.getValue().getCreatedAt(),
-      );
-    }
-  }
-
-  /**
    * `executeUndoRedoInternal` pops the history entry and applies it to the
    * clone and the root.
    */
@@ -4234,10 +4216,18 @@ export class Document<
         this.internalHistory.reconcileCreatedAt(
           prevCreatedAt,
           op.getExecutedAt(),
+          op instanceof ArraySetOperation
+            ? op.getAnchorAt()
+            : op instanceof AddOperation
+              ? op.getRestoredSlot()
+              : undefined,
         );
       }
-      if (op instanceof ArraySetOperation) {
-        this.reconcileSetAnchor(op);
+      if (op instanceof MoveOperation) {
+        const slot = op.getRestoredSlot();
+        if (slot) {
+          this.internalHistory.reconcileSlot(slot, op.getExecutedAt());
+        }
       }
     }
 

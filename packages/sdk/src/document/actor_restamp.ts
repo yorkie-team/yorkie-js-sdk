@@ -168,6 +168,12 @@ export function restampOperation(
     if (prev) {
       op.setPrevCreatedAt(prev);
     }
+    const restored = op.getRestoredSlot();
+    if (restored) {
+      op.setRestoredSlot(
+        restampedSlot(op, restored, restamps, root) ?? restored,
+      );
+    }
   }
   if (
     op instanceof AddOperation ||

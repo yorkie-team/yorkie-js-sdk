@@ -222,10 +222,16 @@ export class History<P extends Indexable> {
    *
    * This method scans both undo/redo stacks and replaces any matching
    * createdAt/prevCreatedAt with the new one, ensuring consistency.
+   *
+   * A createdAt names an element and a prevCreatedAt names a slot. The two
+   * differ once the element has moved: `slot` is the one the replaced element
+   * held. An operation anchored on a slot the element has left keeps its
+   * anchor, since the new element is not there.
    */
   public reconcileCreatedAt(
     prevCreatedAt: TimeTicket,
     currCreatedAt: TimeTicket,
+    slot: TimeTicket = prevCreatedAt,
   ): void {
     const replace = (stack: Array<Array<HistoryOperation<P>>>) => {
       // TODO(hackerwins): Optimize by indexing operations.
@@ -239,18 +245,31 @@ export class History<P extends Indexable> {
           ) {
             op.setCreatedAt(currCreatedAt);
           }
-
-          if (
-            (op instanceof AddOperation || op instanceof MoveOperation) &&
-            op.getPrevCreatedAt().equals(prevCreatedAt)
-          ) {
-            op.setPrevCreatedAt(currCreatedAt);
-          }
         }
       }
     };
     replace(this.undoStack);
     replace(this.redoStack);
+    this.reconcileSlot(slot, currCreatedAt);
+  }
+
+  /**
+   * `reconcileSlot` re-points the operations anchored on a slot to the one that
+   * took its place: an undo of a move puts the element back in a new slot.
+   */
+  public reconcileSlot(prevSlot: TimeTicket, currSlot: TimeTicket): void {
+    for (const stack of [this.undoStack, this.redoStack]) {
+      for (const ops of stack) {
+        for (const op of ops) {
+          if (
+            (op instanceof AddOperation || op instanceof MoveOperation) &&
+            op.getPrevCreatedAt().equals(prevSlot)
+          ) {
+            op.setPrevCreatedAt(currSlot);
+          }
+        }
+      }
+    }
   }
 
   /**

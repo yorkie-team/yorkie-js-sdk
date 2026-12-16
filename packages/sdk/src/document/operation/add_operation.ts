@@ -31,6 +31,9 @@ import { Code, YorkieError } from '@yorkie-js/sdk/src/util/error';
 export class AddOperation extends Operation {
   private prevCreatedAt: TimeTicket;
   private value: CRDTElement;
+  // The slot the element held when the operation this one reverses ran. It is
+  // local: peers get only the place this operation puts the element in.
+  private restoredSlot?: TimeTicket;
 
   constructor(
     parentCreatedAt: TimeTicket,
@@ -133,6 +136,22 @@ export class AddOperation extends Operation {
     );
 
     return reverseOp;
+  }
+
+  /**
+   * `setRestoredSlot` records the slot the element held before the operation
+   * that this one reverses.
+   */
+  public setRestoredSlot(slot: TimeTicket): void {
+    this.restoredSlot = slot;
+  }
+
+  /**
+   * `getRestoredSlot` returns the slot this operation brings back, or undefined
+   * when it does not reverse another one.
+   */
+  public getRestoredSlot(): TimeTicket | undefined {
+    return this.restoredSlot;
   }
 
   /**
