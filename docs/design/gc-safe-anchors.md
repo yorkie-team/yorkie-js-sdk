@@ -110,6 +110,14 @@ The receiver puts the piece after it, or after an earlier piece of the same
 insertion if one comes later, and skips what the issuer had not seen. Each later
 piece of the same restore goes after the one before it.
 
+What the issuer had seen is read from the version vector of its change. A client
+attached with `disableGC` sends a vector that names only itself, whatever it has
+seen, so for such a vector the clock decides: a node counts as unseen only if
+its lamport is not below the restore's. Everything the client saw is below it. A
+node typed concurrently can be below it too, and the piece then lands on the
+wrong side of it. That includes the restore of a client with GC that has not
+heard from anyone yet, whose vector looks the same.
+
 ### Known limits
 
 - **`Text` undo.** With collection on and text inserted in between, some

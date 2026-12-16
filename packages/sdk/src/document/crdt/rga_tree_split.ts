@@ -794,19 +794,6 @@ export class RGATreeSplitNode<T extends RGATreeSplitValue>
   }
 
   /**
-   * `isLiveInView` tells whether the node existed and was not removed in the
-   * view of the given version vector.
-   */
-  public isLiveInView(vector?: VersionVector): boolean {
-    if (!vector?.size()) {
-      return !this.isRemoved();
-    }
-    return (
-      ticketKnown(vector, this.getCreatedAt()) && !this.isRemovedInView(vector)
-    );
-  }
-
-  /**
    * `getRemovalEvents` returns the ledger as one list: every removal and
    * every cancel's ticket except `removedAt`, in ticket order. Empty when
    * `removedAt` says it all. An actor's events alternate in ticket order --
@@ -1738,6 +1725,27 @@ export class RGATreeSplit<T extends RGATreeSplitValue> implements GCParent {
   }
 
   /**
+   * `seenByRestore` tells whether a restoring change had seen `createdAt`. A
+   * client attached with `disableGC` sends a vector that names only itself,
+   * whatever it has seen. Its lamport still passes that of everything it saw,
+   * so under such a vector a ticket counts as unseen only if the change's own
+   * lamport is not past it. That takes some tickets for seen that were not,
+   * among them those a client with GC missed before it heard from anyone, whose
+   * vector looks the same.
+   */
+  private seenByRestore(
+    createdAt: TimeTicket,
+    executedAt: TimeTicket,
+    versionVector?: VersionVector,
+  ): boolean {
+    return (
+      ticketKnown(versionVector, createdAt) ||
+      (versionVector!.size() === 1 &&
+        createdAt.getLamport() < executedAt.getLamport())
+    );
+  }
+
+  /**
    * `skipUnseenAfter` steps forward from `anchor` over the nodes the restoring
    * change had not seen created and that were created after the piece being
    * recreated. Such a node was inserted concurrently with the restore, and a
@@ -1747,11 +1755,12 @@ export class RGATreeSplit<T extends RGATreeSplitValue> implements GCParent {
   private skipUnseenAfter(
     anchor: RGATreeSplitNode<T>,
     createdAt: TimeTicket,
+    executedAt: TimeTicket,
     versionVector?: VersionVector,
   ): RGATreeSplitNode<T> {
     for (let next = anchor.getNext(); next; next = next.getNext()) {
       if (
-        ticketKnown(versionVector, next.getCreatedAt()) ||
+        this.seenByRestore(next.getCreatedAt(), executedAt, versionVector) ||
         !next.getCreatedAt().after(createdAt)
       ) {
         break;
@@ -1809,6 +1818,7 @@ export class RGATreeSplit<T extends RGATreeSplitValue> implements GCParent {
   private liveInViewBetween(
     left: RGATreeSplitNode<T>,
     right: RGATreeSplitNode<T>,
+    executedAt: TimeTicket,
     versionVector: VersionVector,
   ): boolean {
     for (
@@ -1816,7 +1826,10 @@ export class RGATreeSplit<T extends RGATreeSplitValue> implements GCParent {
       node && node !== right;
       node = node.getNext()
     ) {
-      if (node.isLiveInView(versionVector)) {
+      if (
+        this.seenByRestore(node.getCreatedAt(), executedAt, versionVector) &&
+        !node.isRemovedInView(versionVector)
+      ) {
         return true;
       }
     }
@@ -1837,6 +1850,7 @@ export class RGATreeSplit<T extends RGATreeSplitValue> implements GCParent {
     createdAt: TimeTicket,
     gapStart: number,
     gapEnd: number,
+    executedAt: TimeTicket,
     versionVector: VersionVector,
   ): RGATreeSplitNode<T> {
     const left = this.leftBound(last, createdAt, gapStart);
@@ -1844,12 +1858,12 @@ export class RGATreeSplit<T extends RGATreeSplitValue> implements GCParent {
       this.findPieceCovering(createdAt, gapEnd) ??
       this.findPieceAfter(createdAt, gapEnd);
     if (succ && succ !== chain.clearTo) {
-      if (this.liveInViewBetween(left, succ, versionVector)) {
+      if (this.liveInViewBetween(left, succ, executedAt, versionVector)) {
         return succ.getPrev()!;
       }
       chain.clearTo = succ;
     }
-    return this.skipUnseenAfter(left, createdAt, versionVector);
+    return this.skipUnseenAfter(left, createdAt, executedAt, versionVector);
   }
 
   /**
@@ -1992,6 +2006,7 @@ export class RGATreeSplit<T extends RGATreeSplitValue> implements GCParent {
         return this.skipUnseenAfter(
           this.leftBound(anchor, createdAt, gapStart),
           createdAt,
+          executedAt,
           versionVector,
         );
       }
@@ -2003,6 +2018,7 @@ export class RGATreeSplit<T extends RGATreeSplitValue> implements GCParent {
         createdAt,
         gapStart,
         gapEnd,
+        executedAt,
         versionVector,
       );
     }
@@ -2014,7 +2030,7 @@ export class RGATreeSplit<T extends RGATreeSplitValue> implements GCParent {
 
     const before = this.findPieceBefore(createdAt, gapStart);
     if (before) {
-      return this.skipUnseenAfter(before, createdAt, versionVector);
+      return this.skipUnseenAfter(before, createdAt, executedAt, versionVector);
     }
 
     // The nearest surviving piece of the insertion after the gap, not the
@@ -2036,7 +2052,8 @@ export class RGATreeSplit<T extends RGATreeSplitValue> implements GCParent {
     if (fromPos) {
       try {
         const refined = this.refinePos(fromPos);
-        const [left] = this.findNodeWithSplit(refined, executedAt);
+        const [left, diff] = this.findNodeWithSplit(refined, executedAt);
+        addDataSizes(liveDiff, diff);
         return left;
       } catch {
         // anchor fully purged — fall through to (e)

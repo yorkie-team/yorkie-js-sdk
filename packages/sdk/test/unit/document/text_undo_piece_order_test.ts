@@ -123,6 +123,54 @@ describe('Text undo order of a recreated piece', () => {
     });
   }
 
+  // The vector of a client attached with `disableGC` names only that client, so
+  // it says nothing about which nodes of others the undo had seen. "P" comes
+  // back in front of "N", which was typed after it, and not behind it as if "N"
+  // were concurrent with the undo.
+  it('keeps its side of a live neighbour under disableGC', () => {
+    const [server, a, b] = textPair('L');
+    const both = [a, b];
+    server.detach(a);
+    a.noRow = true;
+    a.doc.setDisableGC(true);
+    edit(a, 1, 1, 'P');
+    syncAll(server, both);
+    edit(b, 2, 2, 'N');
+    syncAll(server, both);
+    assert.equal(textOf(a), 'LPN');
+
+    edit(a, 1, 2, ''); // "P"
+    syncAll(server, both);
+    assert.equal(collect(b, both), 1);
+
+    a.doc.history.undo();
+    syncAll(server, both);
+    assert.deepEqual(both.map(textOf), ['LPN', 'LPN']);
+  });
+
+  // A node that is not older than the undo by the clock cannot have been seen
+  // by it, whatever the vector says. "N" was typed after "L" while the undo was
+  // under way, and goes in front of "P" where "P" is still held, so it does
+  // where "P" was purged.
+  it('goes behind a later insert under disableGC', () => {
+    const [server, a, b] = textPair('L');
+    server.detach(a);
+    a.noRow = true;
+    a.doc.setDisableGC(true);
+    edit(a, 1, 1, 'P');
+    edit(a, 1, 2, ''); // "P"
+    syncAll(server, [a, b]);
+    assert.equal(collect(b, [a, b]), 1);
+
+    a.doc.history.undo();
+    for (let i = 0; i < 5; i++) {
+      edit(b, 0, 0, 'x'); // moves b's clock past the undo
+    }
+    edit(b, 6, 6, 'N');
+    syncAll(server, [b, a]);
+    assert.deepEqual([a, b].map(textOf), ['xxxxxLNP', 'xxxxxLNP']);
+  });
+
   // A peer that purged an insertion of many pieces recreates them one by one.
   // Each one used to walk the same dead nodes behind the run, so applying the
   // undo cost pieces x dead nodes. The cost is measured against the same undo
