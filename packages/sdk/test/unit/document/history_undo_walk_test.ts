@@ -107,6 +107,22 @@ describe('undoing every change', () => {
   });
 });
 
+// A restored container shares the slots below it with the removed original. The
+// undo of the move runs in the original, where it gives c a new slot. The redo
+// of the insert anchors on the slot c still has in the restored one.
+it('a replay in a removed container leaves its restored copy alone', () => {
+  const doc = docOf([['a', 'b', 'c']] as any);
+  update(doc, (arr) => arr[0].moveLast(idAt(arr[0], 2)));
+  update(doc, (arr) => arr.delete!(0));
+  doc.history.undo();
+  update(doc, (arr) => arr[0].push('d'));
+  doc.history.undo();
+  doc.history.undo();
+  doc.history.redo();
+  doc.history.redo();
+  expect(json(doc)).toBe('[["a","b","c","d"]]');
+});
+
 // The clone serves getRoot() and runs every operation apart from the root. A
 // container an undo restored shares the createdAt of what is below it with the
 // removed original. A rebuilt clone has to find the restored one, as the root

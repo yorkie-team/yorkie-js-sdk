@@ -1227,6 +1227,7 @@ export class Document<
       for (const op of change.getOperations()) {
         if (op instanceof ArraySetOperation) {
           this.internalHistory.reconcileCreatedAt(
+            op.getParentCreatedAt(),
             op.getCreatedAt(),
             op.getValue().getCreatedAt(),
             op.getAnchorAt(),
@@ -4214,6 +4215,7 @@ export class Document<
       const prevCreatedAt = replaced.get(op);
       if (prevCreatedAt) {
         this.internalHistory.reconcileCreatedAt(
+          op.getParentCreatedAt(),
           prevCreatedAt,
           op.getExecutedAt(),
           op instanceof ArraySetOperation
@@ -4226,7 +4228,11 @@ export class Document<
       if (op instanceof MoveOperation) {
         const slot = op.getRestoredSlot();
         if (slot) {
-          this.internalHistory.reconcileSlot(slot, op.getExecutedAt());
+          this.internalHistory.reconcileSlot(
+            op.getParentCreatedAt(),
+            slot,
+            op.getExecutedAt(),
+          );
         }
       }
     }

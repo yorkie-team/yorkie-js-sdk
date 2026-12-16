@@ -28,10 +28,10 @@
 // `golden` runs the seed loop of gc_producer_fuzz_test.ts with collection off
 // and records every replica's final state.
 //
-// Neither is at 0 by itself: an Array element is named by identity, not by
-// slot, so an undo whose anchor element moved since it was captured does not
-// always land where the element was. Record a golden on the commit to compare
-// with, then run against it. `regress` counts the seeds that passed there and
+// \`single\` has no mismatch on a flat array. It has some on nested ones: a
+// container an undo restored has a new identity, and the stacked edits below it
+// still name the old one. Record a golden on the commit to compare with, then
+// run against it. `regress` counts the seeds that passed there and
 // fail now, and the gate is 0.
 //
 // Knobs (environment), besides those of gc_producer_fuzz_test.ts:

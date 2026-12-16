@@ -95,7 +95,8 @@ the element held before the removal or the move that is undone
 (`getRestoredSlot`, which is local and never sent). With `[a, x, y, b]`, remove
 `y`, move `x` to the end and set it: the undo of the removal names the place `x`
 had before the move, so it follows the undo of the move and not the undo of the
-set.
+set. Only operations on the same array follow, since a restored container and
+the removed original share the slots below them.
 
 What is below a container an undo restored shares its `createdAt` with the
 removed original. A root built from a whole document, such as a rebuilt clone or

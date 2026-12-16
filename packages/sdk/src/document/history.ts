@@ -227,8 +227,13 @@ export class History<P extends Indexable> {
    * differ once the element has moved: `slot` is the one the replaced element
    * held. An operation anchored on a slot the element has left keeps its
    * anchor, since the new element is not there.
+   *
+   * Only operations on the same `parent` are touched. A container an undo
+   * restored shares the identities below it with the removed original, and an
+   * operation that ran in one of the two says nothing about the other.
    */
   public reconcileCreatedAt(
+    parent: TimeTicket,
     prevCreatedAt: TimeTicket,
     currCreatedAt: TimeTicket,
     slot: TimeTicket = prevCreatedAt,
@@ -241,6 +246,7 @@ export class History<P extends Indexable> {
             (op instanceof ArraySetOperation ||
               op instanceof RemoveOperation ||
               op instanceof MoveOperation) &&
+            op.getParentCreatedAt().equals(parent) &&
             op.getCreatedAt().equals(prevCreatedAt)
           ) {
             op.setCreatedAt(currCreatedAt);
@@ -250,19 +256,25 @@ export class History<P extends Indexable> {
     };
     replace(this.undoStack);
     replace(this.redoStack);
-    this.reconcileSlot(slot, currCreatedAt);
+    this.reconcileSlot(parent, slot, currCreatedAt);
   }
 
   /**
    * `reconcileSlot` re-points the operations anchored on a slot to the one that
-   * took its place: an undo of a move puts the element back in a new slot.
+   * took its place in the array `parent`: an undo of a move puts the element
+   * back in a new slot.
    */
-  public reconcileSlot(prevSlot: TimeTicket, currSlot: TimeTicket): void {
+  public reconcileSlot(
+    parent: TimeTicket,
+    prevSlot: TimeTicket,
+    currSlot: TimeTicket,
+  ): void {
     for (const stack of [this.undoStack, this.redoStack]) {
       for (const ops of stack) {
         for (const op of ops) {
           if (
             (op instanceof AddOperation || op instanceof MoveOperation) &&
+            op.getParentCreatedAt().equals(parent) &&
             op.getPrevCreatedAt().equals(prevSlot)
           ) {
             op.setPrevCreatedAt(currSlot);
