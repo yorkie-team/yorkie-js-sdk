@@ -364,7 +364,7 @@ export class CRDTArray extends CRDTContainer {
           clone.elements.addDeadPosition(
             node.getPositionCreatedAt(),
             removedAt,
-            node.getOwner()?.elem.getCreatedAt(),
+            node.getOwner(),
           );
         }
         continue;

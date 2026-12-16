@@ -281,6 +281,41 @@ describe('history anchors', () => {
     expect(resolved.toIDString()).toBe(tB.toIDString());
   });
 
+  // The element can be collected before the slots it left. A copy of the list
+  // must judge those slots as the original does, and so must a copy of the copy.
+  it('a copy judges the slots of a collected element as the original', () => {
+    const ticket = (lamport: number, delimiter: number, actor: number) =>
+      TimeTicket.of(BigInt(lamport), delimiter, actorOf(actor));
+    const [tA, tB] = [1, 2].map((i) => ticket(1, i, 1));
+    const [m4, m5, m6] = [ticket(4, 1, 2), ticket(5, 1, 3), ticket(6, 1, 4)];
+
+    const original = CRDTArray.create(InitialTimeTicket);
+    const list = original.getElements();
+    for (const createdAt of [tA, tB]) {
+      list.insert(Primitive.of(createdAt.toIDString(), createdAt));
+    }
+    for (const move of [m5, m6, m4]) {
+      list.moveAfter(tB, tA, move);
+    }
+    list.purge(list.delete(tA, ticket(2, 1, 5)));
+
+    const copied = original.deepcopy();
+    for (const covered of [m5, m6]) {
+      const resolve = (arr: CRDTArray) =>
+        arr
+          .resolveHistoryAnchor(
+            m4,
+            new HistoryContext(new Map(), (at) => at.equals(covered)),
+            false,
+          )!
+          .toIDString();
+      const want = resolve(original);
+      expect(want).not.toBe(m4.toIDString());
+      expect(resolve(copied)).toBe(want);
+      expect(resolve(copied.deepcopy())).toBe(want);
+    }
+  });
+
   // Which slots a peer may have collected depends on the element each dead
   // slot belongs to, which a snapshot does not carry. A replica loaded from
   // one, and a deep copy, must resolve every slot as the original does under

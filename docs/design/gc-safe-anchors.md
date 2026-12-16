@@ -58,8 +58,18 @@ A stacked operation keeps the position it captured and resolves it when it is
 replayed (`crdt/history_anchor.ts`). A slot that a peer may have collected gives
 way to the nearest slot in front that none can have. "May have" is judged by the
 version vector of the last change pack sent, or by everything the document has
-seen once it is detached. A collected slot leaves a record of where it stood. A
-replay whose target is removed is neither run nor sent.
+seen once it is detached. A document attached with `disableGC` has no row on the
+server, so no peer waits for it: there every removal made by someone else counts
+as collected. A replay whose target is removed is neither run nor sent.
+
+A slot that gave way, or that this replica collected, leaves a record of where
+it stood: in front of the slot that was placed for it, or that followed it.
+Slots that stood next to each other are recorded one in front of the other, not
+all in front of the same slot. With `[P, K, x, B, y, Q]`, where a peer removed
+`K` and `B`, undoing the removals of `y` and then `x` puts `y` at the place of
+`B`. The place of `K` has to move in front of `y` with it, or `x` comes back
+behind `y`. Whether the removals were only reported or already collected must
+not change the order.
 
 Building a pack counts as sending it. A request that fails may still have
 reached the server, and a client cannot tell the two apart.
@@ -79,15 +89,24 @@ container around its target since.
 
 ### Text
 
-A restore of collected text names a node its issuer sees live, and the receiver
-skips what the issuer had not seen.
+A restore of collected text names the nearest earlier node that no peer can have
+collected: a live one, or a dead one whose removal the issuer has not sent yet.
+The receiver puts the piece after it, or after an earlier piece of the same
+insertion if one comes later, and skips what the issuer had not seen. Each later
+piece of the same restore goes after the one before it.
 
 ### Known limits
 
 - **`Text` undo.** With collection on and text inserted in between, some
   restores still land on different sides of a neighbour. In the paired fuzz
-  (`text_undo_fuzz_test.ts`, 4000 seeds, 3 clients) 13 seeds fail at 40 steps
-  and 47 at 80, against 42 and 155 before.
+  (`text_undo_fuzz_test.ts`, 4000 seeds, 3 clients) 10 seeds fail at 40 steps
+  and 37 at 80, against 42 and 155 before. Two known causes are left: a dead
+  neighbour whose removal was already sent cannot be named, and only the first
+  piece of a restore has an anchor of its own.
+- **Anchors collected one after the other, the later one first.** With
+  `[P, A, x, B, y, Q]`, if this replica collects `B` before `A`, both records
+  name `Q`, and undoing the removals of `y` and then `x` gives `[P, y, x, Q]`.
+  The replicas still agree. The Go SDK does the same.
 - **Old SDKs.** A client that predates this still names dead slots, and its
   peers can diverge on that, whatever version they run. Mixed sessions get
   better, not clean, until those clients are gone.

@@ -73,6 +73,12 @@ export type AdvClient<T> = {
   doc: Document<T>;
   id: string;
   cursor: number;
+
+  /**
+   * `noRow` models an attachment with `disableGC`: the server keeps no row for
+   * it, so minVV does not wait for it, and its replies carry no vector.
+   */
+  noRow?: boolean;
 };
 
 /**
@@ -149,7 +155,9 @@ export class AdvServer {
     const p = c.doc.createChangePack();
     const pushed = p.getChanges();
     this.log.push(...wireChanges(pushed));
-    this.rows.set(c.id, p.getVersionVector()!.deepcopy());
+    if (!c.noRow) {
+      this.rows.set(c.id, p.getVersionVector()!.deepcopy());
+    }
     const lastSeq = pushed.length
       ? pushed[pushed.length - 1].getID().getClientSeq()
       : 0;
@@ -172,7 +180,7 @@ export class AdvServer {
         Checkpoint.of(0n, r.lastSeq),
         false,
         r.pulled,
-        gc ? r.minVV : InitialVersionVector,
+        gc && !r.client.noRow ? r.minVV : InitialVersionVector,
       ),
     );
   }

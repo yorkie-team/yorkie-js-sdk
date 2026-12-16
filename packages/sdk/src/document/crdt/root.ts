@@ -28,8 +28,15 @@ import { GCPair, GCParent } from '@yorkie-js/sdk/src/document/crdt/gc';
 import { CRDTText } from '@yorkie-js/sdk/src/document/crdt/text';
 import { CRDTTree } from '@yorkie-js/sdk/src/document/crdt/tree';
 import { CRDTArray } from '@yorkie-js/sdk/src/document/crdt/array';
-import { RGATreeListNode } from '@yorkie-js/sdk/src/document/crdt/rga_tree_list';
-import type { HistoryContext } from '@yorkie-js/sdk/src/document/crdt/history_anchor';
+import {
+  RGATreeList,
+  RGATreeListNode,
+} from '@yorkie-js/sdk/src/document/crdt/rga_tree_list';
+import {
+  HistoryContext,
+  PurgeRecorder,
+  SlotForwarding,
+} from '@yorkie-js/sdk/src/document/crdt/history_anchor';
 import { Code, YorkieError } from '@yorkie-js/sdk/src/util/error';
 import { VersionVector } from '../time/version_vector';
 import {
@@ -39,13 +46,6 @@ import {
   DocSize,
 } from '@yorkie-js/sdk/src/util/resource';
 import { RHTNode } from '@yorkie-js/sdk/src/document/crdt/rht';
-
-/**
- * `PurgeObserver` receives the position identity of every array slot a
- * collection purges and the identity of the slot that followed it, undefined
- * at the tail.
- */
-export type PurgeObserver = (slot: TimeTicket, next?: TimeTicket) => void;
 
 /**
  * `CRDTElementPair` is a structure that represents a pair of element and its
@@ -186,10 +186,10 @@ export class CRDTRoot {
    */
   private ledgerHolders: Set<CRDTText>;
 
-  // `historyContext` and `purgeObserver` serve the undo and redo of a local
+  // `historyContext` and `purgeRecorder` serve the undo and redo of a local
   // document. Both are undefined on every other root.
   private historyContext?: HistoryContext;
-  private purgeObserver?: PurgeObserver;
+  private purgeRecorder?: PurgeRecorder;
 
   constructor(rootObject: CRDTObject) {
     this.rootObject = rootObject;
@@ -750,21 +750,11 @@ export class CRDTRoot {
   }
 
   /**
-   * `setPurgeObserver` installs, or with undefined removes, the function
-   * `garbageCollect` calls for every array slot it purges.
+   * `recordPurges` makes `garbageCollect` add a forwarding record for every
+   * array slot it purges. Undefined stops it.
    */
-  public setPurgeObserver(observer: PurgeObserver | undefined): void {
-    this.purgeObserver = observer;
-  }
-
-  /**
-   * `observeSlotPurge` reports an array slot about to be purged.
-   */
-  private observeSlotPurge(slot: RGATreeListNode): void {
-    this.purgeObserver?.(
-      slot.getPositionCreatedAt(),
-      slot.getNext()?.getPositionCreatedAt(),
-    );
+  public recordPurges(forward: SlotForwarding | undefined): void {
+    this.purgeRecorder = forward && new PurgeRecorder(forward);
   }
 
   /**
@@ -973,12 +963,11 @@ export class CRDTRoot {
         continue;
       }
 
-      if (this.purgeObserver && pair.parent instanceof CRDTArray) {
-        const slot = pair.parent
-          .getElements()
-          .getByID(pair.element.getCreatedAt());
+      if (this.purgeRecorder && pair.parent instanceof CRDTArray) {
+        const list = pair.parent.getElements();
+        const slot = list.getByID(pair.element.getCreatedAt());
         if (slot?.getElement() === pair.element) {
-          this.observeSlotPurge(slot);
+          this.purgeRecorder.record(list, slot);
         }
       }
       pair.parent.purge(pair.element);
@@ -1011,8 +1000,11 @@ export class CRDTRoot {
         continue;
       }
 
-      if (this.purgeObserver && pair.child instanceof RGATreeListNode) {
-        this.observeSlotPurge(pair.child);
+      if (
+        pair.parent instanceof RGATreeList &&
+        pair.child instanceof RGATreeListNode
+      ) {
+        this.purgeRecorder?.record(pair.parent, pair.child);
       }
       pair.parent.purge(pair.child);
 

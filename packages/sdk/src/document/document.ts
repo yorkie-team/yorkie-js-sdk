@@ -3076,11 +3076,11 @@ export class Document<
     if (!history.hasUndo() && !history.hasRedo()) {
       return this.root.garbageCollect(minSyncedVersionVector);
     }
-    this.root.setPurgeObserver((slot, next) => history.recordPurge(slot, next));
+    this.root.recordPurges(history.getForward());
     try {
       return this.root.garbageCollect(minSyncedVersionVector);
     } finally {
-      this.root.setPurgeObserver(undefined);
+      this.root.recordPurges(undefined);
       history.pruneForward();
     }
   }
@@ -3937,11 +3937,31 @@ export class Document<
    */
   private installHistoryContext(): void {
     const forward = this.internalHistory.getForward();
-    const sentVector = this.sentVector;
     const covered =
-      sentVector && ((at: TimeTicket) => sentVector.afterOrEqual(at));
+      this.sentVector || this.disableGC
+        ? (at: TimeTicket) => this.mayBeCollected(at)
+        : undefined;
     this.clone!.root.setHistoryContext(new HistoryContext(forward, covered));
     this.root.setHistoryContext(new HistoryContext(forward, covered));
+  }
+
+  /**
+   * `mayBeCollected` reports whether a peer may already have collected what was
+   * removed at the given time: whether the vector of the last pack this
+   * document built covers it.
+   *
+   * A document attached with `disableGC` has no row on the server, so the
+   * minimum synced vector does not wait for it, and its vector names no other
+   * actor. A peer may have collected any removal such a document received.
+   */
+  private mayBeCollected(removedAt: TimeTicket): boolean {
+    if (
+      this.disableGC &&
+      removedAt.getActorID() !== this.changeID.getActorID()
+    ) {
+      return true;
+    }
+    return this.sentVector?.afterOrEqual(removedAt) ?? false;
   }
 
   /**
@@ -4283,7 +4303,7 @@ export class Document<
         this.internalHistory.pushUndo(reverseOps);
       }
     }
-    this.internalHistory.dropUnnamedForward();
+    this.internalHistory.pruneForward();
 
     // NOTE(chacha912): When there is no applied operation or presence
     // during undo/redo, skip propagating change remotely.

@@ -123,7 +123,7 @@ export class History<P extends Indexable> {
    */
   public clearRedo(): void {
     this.redoStack = [];
-    this.dropUnnamedForward();
+    this.pruneForward();
   }
 
   /**
@@ -132,7 +132,7 @@ export class History<P extends Indexable> {
    */
   public clearUndo(): void {
     this.undoStack = [];
-    this.dropUnnamedForward();
+    this.pruneForward();
   }
 
   /**
@@ -144,47 +144,16 @@ export class History<P extends Indexable> {
   }
 
   /**
-   * `recordPurge` records the slot that followed a purged slot, undefined at
-   * the tail. `Document` installs it as the purge observer of the root while a
-   * stack holds anything a purge could strand.
-   */
-  public recordPurge(slot: TimeTicket, next?: TimeTicket): void {
-    // A record an undo or a redo left is more precise: it names the newest
-    // slot placed at this anchor, which is where the anchor's place now ends.
-    const key = slot.toIDString();
-    if (!this.forward.has(key)) {
-      this.forward.set(key, next);
-    }
-  }
-
-  /**
-   * `pruneForward` drops every forwarding record no stacked anchor names,
-   * after pointing the ones that stay at the end of their chains. Run after
-   * each collection, it keeps the records bounded by the anchors the stacks
-   * hold, not by how many slots were ever purged.
+   * `pruneForward` drops every forwarding record no stacked anchor names and
+   * points the ones that stay past the dropped ones. It runs whenever a
+   * collection adds records and whenever the stacks lose operations, so the
+   * records are bounded by the anchors the stacks hold, not by how many slots
+   * were ever purged. A record no stacked anchor names is never needed again:
+   * an anchor pushed later names a slot the document holds at that point.
    */
   public pruneForward(): void {
     if (this.forward.size > 0) {
       compressForwarding(this.forward, this.namedAnchors());
-    }
-  }
-
-  /**
-   * `dropUnnamedForward` drops every forwarding record no stacked anchor
-   * names, leaving the others as they are. It runs whenever the stacks lose
-   * operations, so records do not pile up between collections, or without any.
-   * A record no stacked anchor names is never needed again: an anchor pushed
-   * later names a slot the document holds at that point.
-   */
-  public dropUnnamedForward(): void {
-    if (this.forward.size === 0) {
-      return;
-    }
-    const keep = this.namedAnchors();
-    for (const key of this.forward.keys()) {
-      if (!keep.has(key)) {
-        this.forward.delete(key);
-      }
     }
   }
 

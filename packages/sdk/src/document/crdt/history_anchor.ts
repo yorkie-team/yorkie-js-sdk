@@ -18,6 +18,7 @@ import { TimeTicket } from '@yorkie-js/sdk/src/document/time/ticket';
 import type { CRDTElement } from '@yorkie-js/sdk/src/document/crdt/element';
 import type {
   ElementEntry,
+  RGATreeList,
   RGATreeListNode,
 } from '@yorkie-js/sdk/src/document/crdt/rga_tree_list';
 
@@ -35,11 +36,15 @@ import type {
  *   An insert after a slot lands right behind it, in front of what earlier
  *   inserts after the same slot placed, so the anchor's place is now in front
  *   of the newest one.
- * - For every other unnameable slot that resolution walked back over, the same
- *   placed slot, unless the slot already has a record. Those slots stand in
- *   front of the anchor, so their places are in front of what was placed for
- *   it, even though it now stands in front of them; an older record names a
- *   slot that stands in front of this one already.
+ *
+ * The named slot can be one that is gone or unnameable itself. Then it has a
+ * record of its own, and the place is found by following the records. That is
+ * what keeps the order of such slots: when one of them gets a newer record,
+ * everything recorded in front of it moves along. So the unnameable slots an
+ * undo or a redo walked back over are recorded one in front of the other, and a
+ * purged slot in front of the purged ones behind it. The records never form a
+ * cycle: a new one names a slot that has no record, or one recorded by the same
+ * undo, redo or collection.
  *
  * Keys are `TimeTicket.toIDString`, unique across a document, so one map
  * serves every array. See `RGATreeList.resolveHistoryAnchor`.
@@ -47,37 +52,99 @@ import type {
 export type SlotForwarding = Map<string, TimeTicket | undefined>;
 
 /**
- * `compressForwarding` rewrites every record a key in `keep` names so it
- * points straight at the end of its chain, and drops every other record. It
- * runs right after a collection, while the records that collection added are
- * still present. The end of a chain is the first successor that is not itself
- * forwarded (a slot still present) or undefined (the tail): the same place the
- * chain resolves to, since nothing can sit between two slots that were
- * adjacent at purge time except what was inserted in front of both.
+ * `followForwarding` returns the slot the records lead to from the slot of the
+ * given key, which must have a record: the first slot that has none or that
+ * `keep` holds, or undefined for the tail.
+ */
+export function followForwarding(
+  forward: SlotForwarding,
+  key: string,
+  keep?: Set<string>,
+): TimeTicket | undefined {
+  let next = forward.get(key);
+  // Bounded by the number of records, so a cycle could not hang the walk.
+  for (let i = 0; next && i < forward.size; i++) {
+    const nextKey = next.toIDString();
+    if (keep?.has(nextKey) || !forward.has(nextKey)) {
+      break;
+    }
+    next = forward.get(nextKey);
+  }
+  return next;
+}
+
+/**
+ * `compressForwarding` drops every record whose key is not in `keep`, and
+ * points the others past the dropped ones. It stops at the next record in
+ * `keep` rather than at the end, so that the ones that stay still move along
+ * with each other.
  */
 export function compressForwarding(
   forward: SlotForwarding,
   keep: Set<string>,
 ): void {
-  const ends: SlotForwarding = new Map();
   for (const key of keep) {
-    if (!forward.has(key)) {
-      continue;
+    if (forward.has(key)) {
+      forward.set(key, followForwarding(forward, key, keep));
     }
-    let next = forward.get(key);
-    // Bounded by the number of records, so a cycle cannot hang the walk.
-    for (let i = 0; next && i < forward.size; i++) {
-      const nextKey = next.toIDString();
-      if (!forward.has(nextKey)) {
+  }
+  for (const key of forward.keys()) {
+    if (!keep.has(key)) {
+      forward.delete(key);
+    }
+  }
+}
+
+/**
+ * `PurgeRecorder` records where the array slots one collection purges stood.
+ * `CRDTRoot.recordPurges` installs it.
+ */
+export class PurgeRecorder {
+  private readonly forward: SlotForwarding;
+
+  // `front` holds, for a slot that is still linked, the first of the slots
+  // purged in front of it. A collection does not purge in list order, so a slot
+  // is recorded in front of the ones that followed it and are gone already. The
+  // list itself stands for its tail.
+  private readonly front: Map<RGATreeListNode | RGATreeList, TimeTicket> =
+    new Map();
+
+  constructor(forward: SlotForwarding) {
+    this.forward = forward;
+  }
+
+  /**
+   * `record` records the given slot of the list, which is about to be purged.
+   */
+  public record(list: RGATreeList, slot: RGATreeListNode): void {
+    const createdAt = slot.getPositionCreatedAt();
+    const key = createdAt.toIDString();
+    // A record an undo or a redo left is more precise: it names the newest
+    // slot placed at this anchor, which is where the anchor's place now ends.
+    if (this.forward.has(key)) {
+      return;
+    }
+
+    // An undo or a redo places a slot in front of the dead ones it stands for,
+    // so a recorded slot that follows this one belongs in front of it. Skip
+    // those. The one this slot was placed for has nothing in front of it any
+    // more.
+    let next = slot.getNext();
+    while (next) {
+      const nextKey = next.getPositionCreatedAt().toIDString();
+      if (!this.forward.has(nextKey)) {
         break;
       }
-      next = forward.get(nextKey);
+      if (this.forward.get(nextKey)?.equals(createdAt)) {
+        this.forward.delete(nextKey);
+      }
+      next = next.getNext();
     }
-    ends.set(key, next);
-  }
-  forward.clear();
-  for (const [key, next] of ends) {
-    forward.set(key, next);
+
+    const end = next ?? list;
+    this.forward.set(key, this.front.get(end) ?? next?.getPositionCreatedAt());
+    this.front.set(end, this.front.get(slot) ?? createdAt);
+    this.front.delete(slot);
   }
 }
 
@@ -99,7 +166,8 @@ export class HistoryContext {
   // covers it. A removal it does not cover cannot be in any minimum synced
   // vector yet, because that includes this replica's row, and the row only
   // advances with a pack that also carries everything this replica produced
-  // before it. Undefined means nothing is.
+  // before it. A document attached with `disableGC` has no such row, so there
+  // every removal made by someone else is covered. Undefined means nothing is.
   private readonly isCovered?: (removedAt: TimeTicket) => boolean;
 
   /**
@@ -206,17 +274,20 @@ export class HistoryContext {
   /**
    * `recordPlacement` records that an undo or a redo resolved `anchor` and
    * placed the slot `placed` for it, so the anchor's place is now in front of
-   * that slot, and so is the place of every slot the resolution walked back
-   * over that has no record yet. Without the latter, a later operation
-   * anchored on one of those slots walks back onto `placed` and lands behind
-   * it, although its anchor stands in front of this one. See `SlotForwarding`.
+   * that slot. Every slot the resolution walked back over that has no record
+   * yet is recorded in front of the one behind it, the last one in front of the
+   * anchor. Without that, a later operation anchored on one of those slots
+   * walks back onto `placed` and lands behind it, although its anchor stands in
+   * front of this one. See `SlotForwarding`.
    */
   public recordPlacement(anchor: TimeTicket, placed: TimeTicket): void {
     this.forward.set(anchor.toIDString(), placed);
+    let behind = anchor;
     for (const slot of this.passed) {
       const key = slot.toIDString();
       if (!this.forward.has(key)) {
-        this.forward.set(key, placed);
+        this.forward.set(key, behind);
+        behind = slot;
       }
     }
     this.passed = [];

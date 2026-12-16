@@ -27,7 +27,8 @@ import {
 import { CRDTElement } from '@yorkie-js/sdk/src/document/crdt/element';
 import { GCChild, GCParent } from '@yorkie-js/sdk/src/document/crdt/gc';
 import { Primitive } from '@yorkie-js/sdk/src/document/crdt/primitive';
-import type {
+import {
+  followForwarding,
   HistoryContext,
   SlotForwarding,
 } from '@yorkie-js/sdk/src/document/crdt/history_anchor';
@@ -366,9 +367,9 @@ export class RGATreeList implements GCParent {
   private nodeMapByCreatedAt: Map<string, RGATreeListNode>;
   private elementMapByCreatedAt: Map<string, ElementEntry>;
 
-  // `pendingOwners` carries the owner createdAt of dead slots appended by
-  // `addDeadPosition` until `linkDeadSlots` resolves them.
-  private pendingOwners?: Map<RGATreeListNode, TimeTicket>;
+  // `pendingOwners` carries the owner, in the list being copied, of dead slots
+  // appended by `addDeadPosition` until `linkDeadSlots` resolves them.
+  private pendingOwners?: Map<RGATreeListNode, ElementEntry>;
 
   constructor() {
     const dummyValue = Primitive.of(0, InitialTimeTicket);
@@ -910,20 +911,21 @@ export class RGATreeList implements GCParent {
 
   /**
    * `addDeadPosition` appends a dead position node during snapshot
-   * restoration. `ownerCreatedAt` names the element the slot belongs to when
-   * the caller knows it (`CRDTArray.deepcopy`); that element may be appended
-   * later. Call `linkDeadSlots` once the list is complete.
+   * restoration. `owner` is the entry of the list being copied that the slot
+   * belongs to, when the caller knows it (`CRDTArray.deepcopy`); the copy of
+   * that element may be appended later. Call `linkDeadSlots` once the list is
+   * complete.
    */
   public addDeadPosition(
     posCreatedAt: TimeTicket,
     removedAt: TimeTicket,
-    ownerCreatedAt?: TimeTicket,
+    owner?: ElementEntry,
   ): void {
     const node = RGATreeListNode.createBarePosition(posCreatedAt);
     node.setRemovedAt(removedAt);
-    if (ownerCreatedAt) {
+    if (owner) {
       this.pendingOwners ??= new Map();
-      this.pendingOwners.set(node, ownerCreatedAt);
+      this.pendingOwners.set(node, owner);
     }
     const prevNode = this.last;
     RGATreeListNode.insertNodeAfter(prevNode, node);
@@ -949,6 +951,7 @@ export class RGATreeList implements GCParent {
    * deepen the stack.
    */
   public linkDeadSlots(): void {
+    this.copyPendingOwners();
     const resolved = new Map<RGATreeListNode, ElementEntry | undefined>();
     for (const node of this) {
       if (node.getElementEntry() || node.getOwner()) {
@@ -960,6 +963,28 @@ export class RGATreeList implements GCParent {
       }
     }
     this.pendingOwners = undefined;
+  }
+
+  /**
+   * `copyPendingOwners` replaces each pending owner with its counterpart in
+   * this list. An owner can be collected before the slots it left, and then has
+   * none. Its slots still tell each other which moves killed them
+   * (`HistoryContext.slotCovered`), so they share one copy of the old entry.
+   */
+  private copyPendingOwners(): void {
+    const purged = new Map<ElementEntry, ElementEntry>();
+    for (const [node, owner] of this.pendingOwners ?? []) {
+      let entry =
+        this.elementMapByCreatedAt.get(
+          owner.elem.getCreatedAt().toIDString(),
+        ) ?? purged.get(owner);
+      if (!entry) {
+        entry = new ElementEntry(owner.elem);
+        entry.positionNode = owner.positionNode;
+        purged.set(owner, entry);
+      }
+      this.pendingOwners!.set(node, entry);
+    }
   }
 
   /**
@@ -1002,13 +1027,12 @@ export class RGATreeList implements GCParent {
    * itself tells it, without following its removedAt.
    */
   private deadSlotOwnerHint(node: RGATreeListNode): ElementEntry | undefined {
-    const known = node.getElementEntry() ?? node.getOwner();
-    if (known) {
-      return known;
-    }
-    const ownerCreatedAt =
-      this.pendingOwners?.get(node) ?? node.getPositionCreatedAt();
-    return this.elementMapByCreatedAt.get(ownerCreatedAt.toIDString());
+    return (
+      node.getElementEntry() ??
+      node.getOwner() ??
+      this.pendingOwners?.get(node) ??
+      this.elementMapByCreatedAt.get(node.getPositionCreatedAt().toIDString())
+    );
   }
 
   /**
@@ -1151,28 +1175,23 @@ export class RGATreeList implements GCParent {
 
   /**
    * `forwardedPlace` returns the node a forwarded anchor's place now follows,
-   * or undefined when there is no forwarding record for it.
+   * or undefined when there is no forwarding record for it. A slot that is
+   * still linked but has a record is followed too: what an undo or a redo
+   * placed for it stands in front of it, and so does the place of everything
+   * recorded in front of it.
    */
   private forwardedPlace(
     slot: TimeTicket,
     forward: SlotForwarding,
   ): RGATreeListNode | undefined {
-    let key = slot.toIDString();
-    // Bounded by the number of records, so a cycle cannot hang the walk.
-    for (let i = 0; i <= forward.size; i++) {
-      if (!forward.has(key)) {
-        return;
-      }
-      const next = forward.get(key);
-      if (!next) {
-        return this.last;
-      }
-      key = next.toIDString();
-      const node = this.nodeMapByCreatedAt.get(key);
-      if (node) {
-        return node.getPrev();
-      }
+    const key = slot.toIDString();
+    if (!forward.has(key)) {
+      return;
     }
+    const next = followForwarding(forward, key);
+    return next
+      ? this.nodeMapByCreatedAt.get(next.toIDString())?.getPrev()
+      : this.last;
   }
 
   /**
