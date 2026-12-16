@@ -266,14 +266,17 @@ export class EditOperation extends Operation {
           opInfos.push(toOpInfo(c));
         }
 
-        // Anchor the op that goes out on the node before the first revived
-        // piece. Read after both halves ran, so a node this op re-removed is
-        // not taken for a live one: a peer may purge it before a later replay
-        // of the same entry arrives.
+        // Anchor the op that goes out on the nearest node before the first
+        // revived piece that no peer can have purged. Read after both halves
+        // ran, as peers read it.
         if (issuing) {
           const anchor = text
             .getRGATreeSplit()
-            .restoreAnchorPos(toRestore[0].createdAt, toRestore[0].start);
+            .restoreAnchorPos(
+              toRestore[0].createdAt,
+              toRestore[0].start,
+              root.getHistoryContext(),
+            );
           if (anchor) {
             this.fromPos = anchor;
             this.toPos = anchor;

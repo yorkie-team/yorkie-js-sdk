@@ -252,8 +252,8 @@ describe('Text undo placement of a recreated piece', () => {
 describe('Text undo anchors on the wire', () => {
   // Released SDKs resolve from and to of every remote edit against their own
   // chain and reject the change when one names a node they purged. The piece
-  // right before "c" is the dead "b", which a peer may no longer hold, so the
-  // issuer names "a".
+  // right before "c" is the dead "b". Its removal was reported, so a peer may
+  // no longer hold it, and the issuer names "a".
   it('names a node that is live for the issuer', () => {
     const [server, clients] = start(2, 'a');
     const [c1, c2] = clients;
