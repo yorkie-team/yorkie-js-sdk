@@ -82,7 +82,9 @@ skips what the issuer had not seen.
 
 - Re-issue for clients with an explicit key.
 - Keep the real actor on detach. Resetting it is what lets an offline insert tie
-  differently on the peers.
+  differently on the peers, and what makes them reject later edits of text typed
+  offline. In a fuzz of 2000 runs that detach, edit and attach again, keeping it
+  took the failures from 115 to 0 for `Array` and from 1902 to 54 for `Text`.
 
 ### Design Decisions
 

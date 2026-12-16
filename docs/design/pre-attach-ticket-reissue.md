@@ -195,7 +195,9 @@ work.
 Known limits:
 
 - Text filled before the attach: its nodes are keyed by the Edit's `executedAt`
-  and are not renamed, so a later edit of it is rejected by the peers.
+  and are not renamed, so a later edit of it is rejected by the peers. The same
+  goes for text typed offline after a detach and edited again before or after
+  the next attach.
 - A synced document that is detached, edited offline and attached again: an
   inserted value's `createdAt` names the initial actor and its `executedAt` the
   new one. When a peer inserts at the same place with the same lamport, the

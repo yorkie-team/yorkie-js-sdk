@@ -2731,9 +2731,15 @@ export class Document<
       }
     }
     this.internalHistory.restamp(restamps, this.root);
-    restampElement(this.root.getObject(), restamps);
-    this.root.rekeyGCPairs();
-    this.clone = undefined;
+    // The clone is restamped, not dropped. The root can hold the members of a
+    // removed container that an undo restored under the same createdAt. A
+    // rebuilt clone does not, and a peer's next operation on one would throw.
+    for (const root of [this.root, this.clone?.root]) {
+      if (root) {
+        restampElement(root.getObject(), restamps);
+        root.rekeyGCPairs();
+      }
+    }
 
     // The recording holds the moves as they were minted, and the changes that
     // follow name their slots by the new tickets. See `reissueActor`.

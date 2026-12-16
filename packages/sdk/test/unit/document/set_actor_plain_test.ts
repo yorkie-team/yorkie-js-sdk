@@ -24,6 +24,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { converter } from '@yorkie-js/sdk/src/api/converter';
 import { DocStatus, Document } from '@yorkie-js/sdk/src/document/document';
+import { CRDTArray } from '@yorkie-js/sdk/src/document/crdt/array';
 import { JSONArray } from '@yorkie-js/sdk/src/document/json/array';
 import { InitialActorID } from '@yorkie-js/sdk/src/document/time/actor_id';
 import { AdvServer, newAdvClients } from '@yorkie-js/sdk/test/helper/adv_sync';
@@ -550,6 +551,32 @@ describe('setActor without a re-issue', () => {
     for (const x of [a, b, c]) {
       expect(json(x)).toBe('["x","y"]');
     }
+  });
+
+  // The root can find members of a removed container that a clone rebuilt from
+  // it does not hold, and an operation of a peer on one would throw in the
+  // clone, on every redelivery. So the clone has to stay, and to follow.
+  it('restamps the clone instead of dropping it', () => {
+    const doc = newDoc([1, 2, 3]);
+    update(doc, moveLastToFront);
+    update(doc, (arr) => arr.delete!(1));
+    doc.getRoot();
+    const clone = doc.getClone()!;
+    const before = slots(crdtArr(doc));
+    doc.setActor(actorOf(1));
+    expect(doc.getClone()).toBe(clone);
+    expect(slots(crdtArr(doc))).not.toEqual(before);
+    const list = clone.root.getObject().get('arr') as CRDTArray;
+    expect(slots(list)).toEqual(slots(crdtArr(doc)));
+
+    // Both roots collect under the new tickets.
+    const garbage = doc.getGarbageLen();
+    expect(garbage).toBeGreaterThan(0);
+    const vector = doc.getVersionVector().deepcopy();
+    vector.set(actorOf(1), doc.getChangeID().getLamport());
+    expect(doc.garbageCollect(vector)).toBe(garbage);
+    expect(doc.getGarbageLen()).toBe(0);
+    expect(clone.root.getGarbageLen()).toBe(0);
   });
 
   it('survives the envelope and the round trip to no actor', () => {
