@@ -202,6 +202,13 @@ export class ObjectProxy {
     target: CRDTObject,
     key: string,
   ): void {
+    // A removed key is not deleted again, as Go's `Object.Delete` does. A
+    // removal of a removed member changes nothing here, but a peer may have
+    // collected the member already, and that peer could not apply it.
+    if (!target.has(key)) {
+      return;
+    }
+
     const ticket = context.issueTimeTicket();
     const deleted = target.deleteByKey(key, ticket);
     if (!deleted) {
