@@ -3759,9 +3759,13 @@ export class CRDTTree extends CRDTElement implements GCParent {
         leftInChildren = content;
         traverseAll(content, (node) => {
           // If insertion happens during concurrent editing and parent node has been removed,
-          // make new nodes as tombstone immediately.
+          // make new nodes as tombstone immediately. They take the parent's
+          // `removedAt`, the ticket a replica that had the insert first gives
+          // them when the removal reaches it. `editedAt` would let GC purge
+          // them before the author of the insert has seen the removal, while
+          // it can still name them in an edit (yorkie#2327).
           if (fromParent.isRemoved) {
-            node.remove(editedAt);
+            node.remove(fromParent.removedAt!);
 
             // The node is born dead: this branch adds nothing to `diff`, so
             // its bytes never entered docSize.live. A pair without
