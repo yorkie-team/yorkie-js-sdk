@@ -2204,19 +2204,38 @@ export class RGATreeSplit<T extends RGATreeSplitValue> implements GCParent {
     let node = this.head.getNext();
 
     let prev = clone.head;
-    let current;
     while (node) {
-      current = clone.insertAfter(prev, node.deepcopy());
-      if (node.hasInsPrev()) {
-        const insPrevNode = clone.findNode(node.getInsPrevID());
-        current.setInsPrev(insPrevNode);
-      }
-
-      prev = current;
+      prev = clone.insertAfter(prev, node.deepcopy());
       node = node.getNext();
     }
+    clone.linkPieces();
 
     return clone;
+  }
+
+  /**
+   * `linkPieces` links every piece to the one before it in its insertion. Call
+   * it on a split whose nodes were just read from another one or from a
+   * snapshot.
+   *
+   * The link is the nearest lower offset of the same insertion, so the IDs
+   * alone give it. Looking up a stored link while reading does not: an undo can
+   * bring a purged piece back behind a later piece of its insertion, so a piece
+   * can be read before the one it links to.
+   */
+  public linkPieces(): void {
+    for (let node = this.head.getNext(); node; node = node.getNext()) {
+      const id = node.getID();
+      if (id.getOffset() === 0) {
+        continue;
+      }
+      const prev = this.findFloorNode(
+        RGATreeSplitNodeID.of(id.getCreatedAt(), id.getOffset() - 1),
+      );
+      if (prev) {
+        node.setInsPrev(prev);
+      }
+    }
   }
 
   /**
