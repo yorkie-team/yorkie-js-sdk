@@ -778,14 +778,10 @@ function toTextNodes(
   rgaTreeSplit: RGATreeSplit<CRDTTextValue>,
 ): Array<PbTextNode> {
   const pbTextNodes = [];
-  // The decoders resolve `insPrevId` against the nodes they have already
-  // decoded -- the Go one rejects a link it cannot find, and a JS decoder
-  // that floor-matched would link the wrong node -- so a link is written
-  // only when its target has already been emitted in this very iteration.
-  // A split product's `insPrev` always precedes it here, so this drops
-  // nothing the re-issue or a snapshot needs; what it does drop is a
-  // dangling link into a node that is no longer in this split (a purged
-  // tombstone), which no decoder could have resolved.
+  // `insPrevId` is for older readers: this SDK links the pieces by their IDs.
+  // Those readers look the link up among the nodes they have already read, and
+  // the Go one refuses a link it cannot find, so a link is written only when its
+  // target was emitted before.
   const emitted = new Set<string>();
 
   for (const textNode of rgaTreeSplit) {
@@ -1951,43 +1947,16 @@ function fromText<A extends Indexable>(
 ): CRDTText<A> {
   const rgaTreeSplit = new RGATreeSplit<CRDTTextValue>();
 
-  // A Text can arrive inside a client-supplied Set/Add/ArraySet payload, where
-  // its split links are as untrusted as the tree links `dropSplitLinksInElement`
-  // strips from the same payloads. They are kept rather than dropped -- such a
-  // payload can be a copy of real document state, the Text a reverse of Remove
-  // restores, whose nodes a later Edit still targets -- so each link is
-  // resolved by EXACT id against the nodes already decoded. `findNode` is
-  // `findFloorNode`, which answers a missing id with whatever node sorts below
-  // it: a dangling or forward link would silently become a link to the wrong
-  // node. An unresolvable link is dropped instead, which is what a Text with no
-  // links at all already looks like.
-  //
-  // Being decoded earlier is not enough. Every producer of a link points it at
-  // an earlier piece of the SAME insertion -- `splitNode` links a split product
-  // to its left half and relinks the following piece, and the restore path
-  // links a recreated fragment to the piece covering the offset below it -- so
-  // a link naming another insertion, or an offset at or above this node's own,
-  // is one no local edit could have made. Accepting it would let a forged
-  // payload mis-link a node, and a later Edit resolving through
-  // `findFloorNodePreferToLeft` would then compute an out-of-range offset.
-  const decoded = new Map<string, RGATreeSplitNode<CRDTTextValue>>();
+  // `insPrevId` is written for older readers and not read here. The IDs give the
+  // same link, and unlike a stored one they cannot name a piece of another
+  // insertion or a higher offset. A Text can arrive inside a client-supplied
+  // Set/Add/ArraySet payload, and a forged link would make a later Edit that
+  // resolves through `findFloorNodePreferToLeft` compute an out-of-range offset.
   let prev = rgaTreeSplit.getHead();
   for (const pbNode of pbText.nodes) {
-    const current = rgaTreeSplit.insertAfter(prev, fromTextNode(pbNode));
-    if (pbNode.insPrevId) {
-      const id = current.getID();
-      const insPrevID = fromTextNodeID(pbNode.insPrevId);
-      const insPrev =
-        insPrevID.hasSameCreatedAt(id) && insPrevID.getOffset() < id.getOffset()
-          ? decoded.get(insPrevID.toIDString())
-          : undefined;
-      if (insPrev) {
-        current.setInsPrev(insPrev);
-      }
-    }
-    decoded.set(current.getID().toIDString(), current);
-    prev = current;
+    prev = rgaTreeSplit.insertAfter(prev, fromTextNode(pbNode));
   }
+  rgaTreeSplit.linkPieces();
   const text = new CRDTText<A>(rgaTreeSplit, fromTimeTicket(pbText.createdAt)!);
   text.setMovedAt(fromTimeTicket(pbText.movedAt));
   text.setRemovedAt(fromTimeTicket(pbText.removedAt));
