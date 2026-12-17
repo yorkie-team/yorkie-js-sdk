@@ -38,6 +38,7 @@ import {
   InitialActorID,
 } from '@yorkie-js/sdk/src/document/time/actor_id';
 import { Attachable } from '@yorkie-js/sdk/src/client/attachable';
+import { TimeTicket } from '@yorkie-js/sdk/src/document/time/ticket';
 import { VersionVector } from '@yorkie-js/sdk/src/document/time/version_vector';
 import {
   Change,
@@ -71,6 +72,7 @@ import {
 } from '@yorkie-js/sdk/src/document/operation/operation';
 import { ArraySetOperation } from '@yorkie-js/sdk/src/document/operation/array_set_operation';
 import { AddOperation } from '@yorkie-js/sdk/src/document/operation/add_operation';
+import { MoveOperation } from '@yorkie-js/sdk/src/document/operation/move_operation';
 import { SetOperation } from '@yorkie-js/sdk/src/document/operation/set_operation';
 import { dropSplitLinksInElement } from '@yorkie-js/sdk/src/document/crdt/split_links';
 import {
@@ -84,6 +86,13 @@ import { Text } from '@yorkie-js/sdk/src/document/json/text';
 import { Tree } from '@yorkie-js/sdk/src/document/json/tree';
 import { CRDTRoot, RootStats } from '@yorkie-js/sdk/src/document/crdt/root';
 import { CRDTObject } from '@yorkie-js/sdk/src/document/crdt/object';
+import { HistoryContext } from '@yorkie-js/sdk/src/document/crdt/history_anchor';
+import {
+  ActorRestamps,
+  collectRestamps,
+  restampElement,
+  restampOperation,
+} from '@yorkie-js/sdk/src/document/actor_restamp';
 import { Channel } from '@yorkie-js/sdk/src/document/presence/presence';
 import {
   PresenceChangeType,
@@ -813,6 +822,31 @@ function replaySourceOf<P extends Indexable>(
 }
 
 /**
+ * `lowerArraySets` returns the given change with every `ArraySetOperation`
+ * replaced by the operations that put it on the wire
+ * (`ArraySetOperation.lower`), or the change itself when they are the same.
+ * It runs after the change executed, and the result is what is queued, pushed
+ * and replayed.
+ */
+function lowerArraySets<P extends Indexable>(change: Change<P>): Change<P> {
+  const ops = change.getOperations();
+  const lowered = ops.flatMap((op) =>
+    op instanceof ArraySetOperation ? op.lower() : [op],
+  );
+  if (lowered.length === ops.length) {
+    return change;
+  }
+  return Change.create<P>({
+    id: change.getID(),
+    operations: lowered,
+    presenceChange: change.getPresenceChange(),
+    message: change.getMessage(),
+    undoRedo: change.isUndoRedo(),
+    events: change.getEvents(),
+  });
+}
+
+/**
  * `Document` is a CRDT-based data type. We can represent the model
  * of the application and edit it even while offline.
  * It implements Attachable interface to be managed by Attachment.
@@ -897,6 +931,12 @@ export class Document<
   private presences: Map<ActorID, P>;
   private clone?: { root: CRDTRoot; presences: Map<ActorID, P> };
   private internalHistory: History<P>;
+
+  // `sentVector` is the version vector of the last change pack this document
+  // built. Once the pack reaches the server, the minimum synced vector may
+  // cover any removal this vector covers, so a peer may collect it and an undo
+  // or a redo must stop naming it (`HistoryContext.covered`).
+  private sentVector?: VersionVector;
   private isUpdating: boolean;
   private onlineClients: Set<ActorID>;
 
@@ -1187,8 +1227,10 @@ export class Document<
       for (const op of change.getOperations()) {
         if (op instanceof ArraySetOperation) {
           this.internalHistory.reconcileCreatedAt(
+            op.getParentCreatedAt(),
             op.getCreatedAt(),
             op.getValue().getCreatedAt(),
+            op.getAnchorAt(),
           );
         }
       }
@@ -1218,8 +1260,9 @@ export class Document<
         });
       }
 
-      this.localChanges.push(change);
-      this.trackPresenceBase(change);
+      const queued = lowerArraySets(change);
+      this.localChanges.push(queued);
+      this.trackPresenceBase(queued);
       this.mintedOperations ||= operations.length > 0;
       if (reverseOps.length) {
         this.internalHistory.pushUndo(reverseOps);
@@ -1251,7 +1294,7 @@ export class Document<
             clientSeq: change.getID().getClientSeq(),
             serverSeq: change.getID().getServerSeq(),
           },
-          rawChange: this.isEnableDevtools() ? change.toStruct() : undefined,
+          rawChange: this.isEnableDevtools() ? queued.toStruct() : undefined,
         });
       }
       if (change.hasPresenceChange()) {
@@ -2594,6 +2637,7 @@ export class Document<
     this.presenceBaseSent = false;
     this.presencePatchSent = false;
     this.docID = '';
+    this.sentVector = undefined;
     this.root = CRDTRoot.create();
     this.presences = new Map();
     this.clone = undefined;
@@ -2624,6 +2668,7 @@ export class Document<
   public createChangePack(): ChangePack<P> {
     const changes = Array.from(this.localChanges);
     const checkpoint = this.checkpoint.increaseClientSeq(changes.length);
+    this.sentVector = this.getVersionVector().deepcopy();
     return ChangePack.create(
       this.key,
       checkpoint,
@@ -2640,8 +2685,9 @@ export class Document<
    * changes the document has. It returns whether the tickets were re-issued.
    *
    * Without `reissue` it rewrites only the change IDs and each operation's
-   * `executedAt`; the root and the tickets inside the operations keep the
-   * actor they were minted under. With `reissue`, a never-synced document
+   * `executedAt`, and what an array recorded under that `executedAt`
+   * (`ActorRestamps`); the identity of every element keeps the actor it was
+   * minted under. With `reissue`, a never-synced document
    * re-issues every ticket of its previous actor to the given one, so a
    * position or element ID taken from it before then no longer resolves. See
    * docs/design/pre-attach-ticket-reissue.md.
@@ -2662,11 +2708,49 @@ export class Document<
       return true;
     }
 
+    const restamps = collectRestamps(this.localChanges, actorID, this.root);
     for (const change of this.localChanges) {
       change.setActor(actorID);
     }
     this.changeID = this.changeID.setActor(actorID);
+    if (restamps.executed.size > 0) {
+      this.restamp(restamps);
+    }
     return false;
+  }
+
+  /**
+   * `restamp` follows the tickets `setActor` just rewrote through everything
+   * that names them: the rest of the queue, the root and the history stacks.
+   * Peers key the slot of a queued move by the rewritten ticket, so an
+   * operation that names the old one, queued or made later, could not be
+   * applied by any of them.
+   */
+  private restamp(restamps: ActorRestamps): void {
+    for (const change of this.localChanges) {
+      for (const op of change.getOperations()) {
+        restampOperation(op, restamps, this.root);
+      }
+    }
+    this.internalHistory.restamp(restamps, this.root);
+    // The clone is restamped, not dropped. The root can hold the members of a
+    // removed container that an undo restored under the same createdAt. A
+    // rebuilt clone does not, and a peer's next operation on one would throw.
+    for (const root of [this.root, this.clone?.root]) {
+      if (root) {
+        restampElement(root.getObject(), restamps);
+        root.rekeyGCPairs();
+      }
+    }
+
+    // The recording holds the moves as they were minted, and the changes that
+    // follow name their slots by the new tickets. See `reissueActor`.
+    if (restamps.moves.size > 0) {
+      resetDevtoolsRecording(
+        this,
+        this.isEnableDevtools() ? this.toReplayBaselineBatch() : undefined,
+      );
+    }
   }
 
   /**
@@ -2987,7 +3071,20 @@ export class Document<
     if (this.clone) {
       this.clone.root.garbageCollect(minSyncedVersionVector);
     }
-    return this.root.garbageCollect(minSyncedVersionVector);
+
+    // A stacked undo or redo operation may anchor on a slot this pass purges.
+    // Record where each purged slot stood so it can find the place again.
+    const history = this.internalHistory;
+    if (!history.hasUndo() && !history.hasRedo()) {
+      return this.root.garbageCollect(minSyncedVersionVector);
+    }
+    this.root.recordPurges(history.getForward());
+    try {
+      return this.root.garbageCollect(minSyncedVersionVector);
+    } finally {
+      this.root.recordPurges(undefined);
+      history.pruneForward();
+    }
   }
 
   /**
@@ -3408,6 +3505,12 @@ export class Document<
 
     if (status === DocStatus.Detached) {
       this.setActor(InitialActorID);
+      // The server drops this client's row from the minimum synced vector, so
+      // peers may now collect every removal this document has seen, reported
+      // or not. The history outlives the detach.
+      if (this.sentVector) {
+        this.sentVector = this.getVersionVector().deepcopy();
+      }
     }
 
     const event = this.reconcilePresence(actorID, prev, OpSource.Local);
@@ -3828,6 +3931,42 @@ export class Document<
   }
 
   /**
+   * `installHistoryContext` gives both roots the context an undo or a redo
+   * resolves its anchors with. Each root gets its own, because the elements
+   * below covered removals that it gathers are that root's own. Both share the
+   * forwarding records. The clone runs first and rewrites each anchor it
+   * resolves on the operation itself, so the root names the same slots.
+   */
+  private installHistoryContext(): void {
+    const forward = this.internalHistory.getForward();
+    const covered =
+      this.sentVector || this.disableGC
+        ? (at: TimeTicket) => this.mayBeCollected(at)
+        : undefined;
+    this.clone!.root.setHistoryContext(new HistoryContext(forward, covered));
+    this.root.setHistoryContext(new HistoryContext(forward, covered));
+  }
+
+  /**
+   * `mayBeCollected` reports whether a peer may already have collected what was
+   * removed at the given time: whether the vector of the last pack this
+   * document built covers it.
+   *
+   * A document attached with `disableGC` has no row on the server, so the
+   * minimum synced vector does not wait for it, and its vector names no other
+   * actor. A peer may have collected any removal such a document received.
+   */
+  private mayBeCollected(removedAt: TimeTicket): boolean {
+    if (
+      this.disableGC &&
+      removedAt.getActorID() !== this.changeID.getActorID()
+    ) {
+      return true;
+    }
+    return this.sentVector?.afterOrEqual(removedAt) ?? false;
+  }
+
+  /**
    * `executeUndoRedoInternal` pops the history entry and applies it to the
    * clone and the root.
    */
@@ -3867,6 +4006,9 @@ export class Document<
     // so it can be taken off once the change has been applied — it closes
     // over this entry, which outlives nothing here.
     const splitOps: Array<TreeEditOperation> = [];
+    // The identity each operation replaces with its own ticket. Applied to the
+    // stacks only for the operations that ran, like `pending`.
+    const replaced = new Map<Operation, TimeTicket>();
     /**
      * `repointRest` re-points the operations that follow `op` in this entry
      * from `prev` to `curr`.
@@ -3920,15 +4062,13 @@ export class Document<
       // - Set: replaces the element value.
       // - Add: serves as UndoRemove, effectively restoring a deleted element.
       // In both cases, the history stack may point to the old createdAt,
-      // so we update it to the new createdAt.
+      // so we update it to the new createdAt once the operation has run.
       if (op instanceof ArraySetOperation) {
-        const prev = op.getCreatedAt();
-        op.getValue().setCreatedAt(ticket);
-        this.internalHistory.reconcileCreatedAt(prev, ticket);
+        replaced.set(op, op.getCreatedAt());
+        op.getValue().renew(ticket);
       } else if (op instanceof AddOperation) {
-        const prev = op.getValue().getCreatedAt();
-        op.getValue().setCreatedAt(ticket);
-        this.internalHistory.reconcileCreatedAt(prev, ticket);
+        replaced.set(op, op.getValue().getCreatedAt());
+        op.getValue().renew(ticket);
       } else if (op instanceof TreeEditOperation) {
         // A reverse that re-inserts a copy of removed nodes carries their
         // original ids; inserting them again would leave two nodes under one
@@ -4012,7 +4152,7 @@ export class Document<
       ctx.push(op);
     }
 
-    const change = ctx.toChange();
+    let change = ctx.toChange();
     const actorID = this.changeID.getActorID();
     const prev = {
       hadPresence: this.presences.has(actorID),
@@ -4022,6 +4162,7 @@ export class Document<
         : undefined,
     };
     let executed;
+    this.installHistoryContext();
     try {
       change.execute(
         this.clone!.root,
@@ -4050,8 +4191,52 @@ export class Document<
       for (const splitOp of splitOps) {
         splitOp.onSplitTicketConsumed();
       }
+      this.clone!.root.setHistoryContext(undefined);
+      this.root.setHistoryContext(undefined);
     }
     const { operations, opInfos, reverseOps } = executed;
+
+    // Only what ran is sent: an operation that was skipped or declined names
+    // something this replica has seen removed, and a peer that collected it
+    // could not apply it. The change is rebuilt here, before it is queued, so
+    // every later replay of the queue repeats what was sent.
+    if (operations.length !== change.getOperations().length) {
+      change = Change.create<P>({
+        id: change.getID(),
+        operations,
+        presenceChange: change.getPresenceChange(),
+        message: change.getMessage(),
+      });
+    }
+    // Re-point the stacks at what this entry placed. An operation that was
+    // skipped or declined placed nothing: its ticket names no element, and what
+    // it would have replaced is still where later replays can find its place.
+    for (const op of operations) {
+      const prevCreatedAt = replaced.get(op);
+      if (prevCreatedAt) {
+        this.internalHistory.reconcileCreatedAt(
+          op.getParentCreatedAt(),
+          prevCreatedAt,
+          op.getExecutedAt(),
+          op instanceof ArraySetOperation
+            ? op.getAnchorAt()
+            : op instanceof AddOperation
+              ? op.getRestoredSlot()
+              : undefined,
+        );
+      }
+      if (op instanceof MoveOperation) {
+        const slot = op.getRestoredSlot();
+        if (slot) {
+          this.internalHistory.reconcileSlot(
+            op.getParentCreatedAt(),
+            slot,
+            op.getExecutedAt(),
+          );
+        }
+      }
+    }
+
     const reverse = ctx.getReversePresence();
     if (reverse) {
       reverseOps.push({ type: 'presence', value: reverse });
@@ -4114,6 +4299,7 @@ export class Document<
         this.internalHistory.pushUndo(reverseOps);
       }
     }
+    this.internalHistory.pruneForward();
 
     // NOTE(chacha912): When there is no applied operation or presence
     // during undo/redo, skip propagating change remotely.
@@ -4131,15 +4317,25 @@ export class Document<
     // out. What gets through instead is a change that ran and showed nothing,
     // which costs a redundant change on the wire and never a silent drop.
     if (!change.hasPresenceChange() && !operations.length) {
+      // The reverse of a declined operation names the ticket issued for it
+      // here. Were that ticket issued again, a later replay of the reverse would
+      // hit whatever element got it. Only the lamport moves: no change was
+      // queued, and the server rejects a gap in `clientSeq`.
+      if (reverseOps.length) {
+        this.changeID = ctx
+          .getNextID()
+          .setClientSeq(this.changeID.getClientSeq());
+      }
       return;
     }
 
-    this.localChanges.push(change);
-    this.trackPresenceBase(change);
+    const queued = lowerArraySets(change);
+    this.localChanges.push(queued);
+    this.trackPresenceBase(queued);
     this.mintedOperations ||= operations.length > 0;
     // Remember the source this change ran under: a replay of the queue has to
     // use it again. See `Change.isUndoRedo`.
-    change.markAsUndoRedo();
+    queued.markAsUndoRedo();
     this.changeID = ctx.getNextID();
     this.localChangeObserver.next();
     const events: DocEvents<P> = [];
@@ -4159,7 +4355,7 @@ export class Document<
           clientSeq: change.getID().getClientSeq(),
           serverSeq: change.getID().getServerSeq(),
         },
-        rawChange: this.isEnableDevtools() ? change.toStruct() : undefined,
+        rawChange: this.isEnableDevtools() ? queued.toStruct() : undefined,
       });
     }
     if (change.hasPresenceChange()) {

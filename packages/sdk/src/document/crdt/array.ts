@@ -24,6 +24,7 @@ import {
   RGATreeListMove,
   RGATreeListNode,
 } from '@yorkie-js/sdk/src/document/crdt/rga_tree_list';
+import type { HistoryContext } from '@yorkie-js/sdk/src/document/crdt/history_anchor';
 import * as Devtools from '@yorkie-js/sdk/src/devtools/types';
 import { DataSize } from '@yorkie-js/sdk/src/util/resource';
 
@@ -167,15 +168,44 @@ export class CRDTArray extends CRDTContainer {
   }
 
   /**
-   * `set` sets the given element at the given position of the
-   * creation time.
+   * `setAnchor` returns the position identity that a set this replica is
+   * producing on the given element inserts after. See `RGATreeList.setAnchor`.
+   */
+  public setAnchor(createdAt: TimeTicket, executedAt: TimeTicket): TimeTicket {
+    return this.elements.setAnchor(createdAt, executedAt);
+  }
+
+  /**
+   * `set` replaces the element of the given creation time with the given
+   * value, inserted after the slot `anchorAt` keys.
    */
   public set(
     createdAt: TimeTicket,
+    anchorAt: TimeTicket,
     value: CRDTElement,
     executedAt: TimeTicket,
   ): CRDTElement {
-    return this.elements.set(createdAt, value, executedAt);
+    return this.elements.set(createdAt, anchorAt, value, executedAt);
+  }
+
+  /**
+   * `holdsElement` reports whether this array holds the element of the given
+   * creation time, removed or not.
+   */
+  public holdsElement(createdAt: TimeTicket): boolean {
+    return this.elements.holdsElement(createdAt);
+  }
+
+  /**
+   * `resolveHistoryAnchor` returns the position identity an undo or a redo
+   * anchors on in place of `prev`. See `RGATreeList.resolveHistoryAnchor`.
+   */
+  public resolveHistoryAnchor(
+    prev: TimeTicket,
+    ctx: HistoryContext,
+    elementFirst: boolean,
+  ): TimeTicket | undefined {
+    return this.elements.resolveHistoryAnchor(prev, ctx, elementFirst);
   }
 
   /**
@@ -334,6 +364,7 @@ export class CRDTArray extends CRDTContainer {
           clone.elements.addDeadPosition(
             node.getPositionCreatedAt(),
             removedAt,
+            node.getOwner(),
           );
         }
         continue;
@@ -351,6 +382,7 @@ export class CRDTArray extends CRDTContainer {
         clone.elements.insertAfter(clone.getLastCreatedAt(), value);
       }
     }
+    clone.elements.linkDeadSlots();
     clone.setRemovedAt(this.getRemovedAt());
     clone.setMovedAt(this.getMovedAt());
     return clone;

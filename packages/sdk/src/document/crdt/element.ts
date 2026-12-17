@@ -100,6 +100,32 @@ export abstract class CRDTElement {
   }
 
   /**
+   * `renew` makes this copy the new element that every peer decodes when an
+   * undo or a redo restores it into an array: created at the given time, never
+   * moved and not removed. A copy keeps both times of the element it was taken
+   * from, and the wire carries neither for a primitive or a counter, so the
+   * replica that restored a value a peer had already removed would otherwise
+   * be the only one to hold it as removed.
+   */
+  public renew(createdAt: TimeTicket): void {
+    this.createdAt = createdAt;
+    this.movedAt = undefined;
+    this.removedAt = undefined;
+  }
+
+  /**
+   * `restamp` replaces the removal and the move this element recorded with
+   * what the given tickets map them to. `setMovedAt` would keep the later of
+   * the two, and the new one need not be later. See `ActorRestamps`.
+   */
+  public restamp(executed: ReadonlyMap<string, TimeTicket>): void {
+    const of = (ticket?: TimeTicket) =>
+      ticket && (executed.get(ticket.toIDString()) ?? ticket);
+    this.movedAt = of(this.movedAt);
+    this.removedAt = of(this.removedAt);
+  }
+
+  /**
    * `remove` removes this element.
    */
   public remove(removedAt?: TimeTicket): boolean {

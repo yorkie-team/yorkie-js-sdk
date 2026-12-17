@@ -28,6 +28,7 @@ import {
 } from '@yorkie-js/sdk/src/document/crdt/element';
 import { CRDTObject } from '@yorkie-js/sdk/src/document/crdt/object';
 import { CRDTArray } from '@yorkie-js/sdk/src/document/crdt/array';
+import type { VersionVector } from '@yorkie-js/sdk/src/document/time/version_vector';
 import { SetOperation } from '@yorkie-js/sdk/src/document/operation/set_operation';
 import { AddOperation } from '@yorkie-js/sdk/src/document/operation/add_operation';
 import { Code, YorkieError } from '@yorkie-js/sdk/src/util/error';
@@ -64,11 +65,18 @@ export class RemoveOperation extends Operation {
   public execute(
     root: CRDTRoot,
     source: OpSource,
+    _versionVector?: VersionVector,
+    replay?: boolean,
   ): ExecutionResult | undefined {
     const container = root.findByCreatedAt(
       this.getParentCreatedAt(),
     ) as CRDTContainer;
+    const ctx = root.getHistoryContext();
     if (!container) {
+      // An undo or a redo skips a container this replica collected.
+      if (ctx) {
+        return;
+      }
       throw new YorkieError(
         Code.ErrInvalidArgument,
         `fail to find ${this.getParentCreatedAt()}`,
@@ -83,7 +91,32 @@ export class RemoveOperation extends Operation {
 
     // NOTE(chacha912): Handle cases where operation cannot be executed during undo and redo.
     if (source === OpSource.UndoRedo) {
-      let parent: CRDTElement | undefined = container.getByID(this.createdAt);
+      // An array can still hold the slot of an element it collected.
+      const target =
+        container instanceof CRDTArray &&
+        !container.holdsElement(this.createdAt)
+          ? undefined
+          : container.getByID(this.createdAt);
+      // A replay of a queued change runs a removal that lost the race all the
+      // same: the peers do, and the later removedAt has to win here too.
+      if (!replay && target?.getRemovedAt()) {
+        return;
+      }
+      // A peer may have collected the target with an ancestor that the walk
+      // below cannot tell from its restored copy (`HistoryContext`).
+      if (ctx && (!target || root.removedInReplay(target))) {
+        return;
+      }
+
+      // The walk starts at this container rather than at the parent the root
+      // has registered for the target. A container an undo restored shares the
+      // createdAt of every member with the removed original, and the root
+      // answers with the copy registered last.
+      //
+      // A replay of a queued change does not ask: the change holds what ran
+      // when it was issued, and the peers run all of it.
+      let parent: CRDTElement | undefined =
+        replay && target ? undefined : container;
       while (parent) {
         if (parent.getRemovedAt()) {
           return;
@@ -132,11 +165,13 @@ export class RemoveOperation extends Operation {
           this.createdAt,
         );
         // NOTE(KMSstudio): executedAt is assigned just before execution, when Document.undo() is called.
-        return AddOperation.create(
+        const reverseOp = AddOperation.create(
           this.getParentCreatedAt(),
           prevCreatedAt,
           value.deepcopy(),
         );
+        reverseOp.setRestoredSlot(parentObject.posCreatedAt(this.createdAt));
+        return reverseOp;
       }
     }
     if (parentObject instanceof CRDTObject) {

@@ -23,11 +23,16 @@
 //   TEXT_UNDO_FUZZ_SEEDS=1000 TEXT_UNDO_FUZZ_FULL=1 \
 //     pnpm sdk exec vitest run test/unit/document/text_undo_fuzz_test.ts
 //
+// TEXT_UNDO_FUZZ_PAIRED=1 runs every seed with GC off and on instead and
+// counts the seeds where only the GC run fails, which attributes a failure to
+// collection. It only reports; TEXT_UNDO_FUZZ_STEPS and _CLIENTS size it, and
+// TEXT_UNDO_FUZZ_DISABLEGC=1 attaches the first client with `disableGC`.
+//
 // It requires convergence with GC off, and with GC on when nothing is
 // inserted, and that every replica's removal ledger survives a snapshot.
-// With GC on and inserts, a recreated piece can still land after text
-// inserted between the gap and the following piece of its insertion (see
-// "Known limits" in the task doc), so that setting is only reported. The
+// With GC on and inserts, a recreated piece can still land on the wrong side
+// of a live node that sits between two pieces of one restore, or of a dead one
+// right before it, so that setting is only reported. The
 // PRNG is not Go's, so seed-for-seed results differ from Go's; the settings
 // and what each requires are the same.
 
@@ -40,15 +45,18 @@ import { Checkpoint } from '@yorkie-js/sdk/src/document/change/checkpoint';
 import { CRDTText } from '@yorkie-js/sdk/src/document/crdt/text';
 import { LogLevel, setLogLevel } from '@yorkie-js/sdk/src/util/logger';
 import {
+  AdvClient,
   AdvServer,
   mulberry32,
   newAdvClients,
 } from '@yorkie-js/sdk/test/helper/adv_sync';
+import { env } from '@yorkie-js/sdk/test/helper/array_mix';
 
 type Root = { t: Text };
 
-const seeds = Number(process.env.TEXT_UNDO_FUZZ_SEEDS ?? 10);
+const seeds = env('TEXT_UNDO_FUZZ_SEEDS', 10, 1);
 const full = !!process.env.TEXT_UNDO_FUZZ_FULL;
+const paired = !!process.env.TEXT_UNDO_FUZZ_PAIRED;
 
 /**
  * `wire` passes the server log through protobuf.
@@ -110,7 +118,28 @@ function snapshotMismatch(d: Document<Root>): string {
 }
 
 /**
+ * `ownsRange` tells whether `c` wrote every live character in [from, to).
+ */
+function ownsRange(c: AdvClient<Root>, from: number, to: number): boolean {
+  let at = 0;
+  for (const n of textOf(c.doc).getRGATreeSplit()) {
+    const end = at + n.getLength();
+    if (at < to && from < end && n.getCreatedAt().getActorID() !== c.id) {
+      return false;
+    }
+    at = end;
+  }
+  return true;
+}
+
+/**
  * `runSeed` runs one seed and returns '' on convergence, or the failure.
+ *
+ * With `disableGC` the first client is attached with `disableGC`. The model
+ * then leaves out what such a client cannot do safely with or without undo:
+ * peers collect without waiting for it, so it hears from them before it acts,
+ * and they ignore what it does to the text of others, so it deletes only its
+ * own, and nobody else removes anything.
  */
 function runSeed(
   seed: number,
@@ -118,6 +147,7 @@ function runSeed(
   insertPct: number,
   clients: number,
   steps: number,
+  disableGC = false,
 ): string {
   const rnd = mulberry32(seed);
   const pick = (n: number) => Math.floor(rnd() * n);
@@ -132,6 +162,11 @@ function runSeed(
   }
   s.sync(cs[0], gc);
   cs[0].doc.clearHistory();
+  if (disableGC) {
+    s.detach(cs[0]);
+    cs[0].noRow = true;
+    cs[0].doc.setDisableGC(true);
+  }
 
   for (let step = 0; step < steps; step++) {
     const c = cs[pick(cs.length)];
@@ -139,7 +174,13 @@ function runSeed(
     if (k < 2 && pick(100) >= insertPct) {
       k = 2;
     }
+    if (disableGC && !c.noRow && k >= 2 && k < 8) {
+      k = 8 * pick(2);
+    }
     try {
+      if (c.noRow) {
+        s.sync(c, gc);
+      }
       if (k < 2) {
         const pos = pick(c.doc.getRoot().t.length + 1);
         const ch = String.fromCharCode(65 + pick(26));
@@ -151,6 +192,9 @@ function runSeed(
         }
         const from = pick(l);
         const to = from + 1 + pick(Math.min(3, l - from));
+        if (c.noRow && !ownsRange(c, from, to)) {
+          continue;
+        }
         c.doc.update((root) => root.t.edit(from, to, ''));
       } else if (k < 7) {
         c.doc.history.undo();
@@ -202,7 +246,7 @@ function quietly<T>(fn: () => T): T {
   }
 }
 
-describe('Text undo fuzz', () => {
+describe.skipIf(paired)('Text undo fuzz', () => {
   const settings = [
     { gc: false, insertPct: 0, clients: 3, required: true },
     { gc: false, insertPct: 100, clients: 3, required: true },
@@ -242,4 +286,35 @@ describe('Text undo fuzz', () => {
       }
     });
   }
+});
+
+// Port of Go's TestTextUndoPaired.
+describe.runIf(paired)('Text undo paired fuzz', () => {
+  const clients = env('TEXT_UNDO_FUZZ_CLIENTS', 3, 1);
+  const steps = env('TEXT_UNDO_FUZZ_STEPS', 40, 1);
+  const disableGC = !!process.env.TEXT_UNDO_FUZZ_DISABLEGC;
+
+  it(`clients=${clients} steps=${steps}`, { timeout: 600_000 }, () => {
+    const onlyGC: Array<number> = [];
+    const onlyControl: Array<number> = [];
+    const both: Array<number> = [];
+    quietly(() => {
+      for (let seed = 0; seed < seeds; seed++) {
+        const control = runSeed(seed, false, 100, clients, steps, disableGC);
+        const collected = runSeed(seed, true, 100, clients, steps, disableGC);
+        if (control && collected) {
+          both.push(seed);
+        } else if (control) {
+          onlyControl.push(seed);
+        } else if (collected) {
+          onlyGC.push(seed);
+        }
+      }
+    });
+    process.stderr.write(
+      `paired clients=${clients} steps=${steps} seeds=${seeds} ` +
+        `onlyGCFails=${onlyGC.length} onlyControlFails=${onlyControl.length} ` +
+        `bothFail=${both.length} [${onlyGC.slice(0, 20)}]\n`,
+    );
+  });
 });

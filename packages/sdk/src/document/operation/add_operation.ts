@@ -31,6 +31,9 @@ import { Code, YorkieError } from '@yorkie-js/sdk/src/util/error';
 export class AddOperation extends Operation {
   private prevCreatedAt: TimeTicket;
   private value: CRDTElement;
+  // The slot the element held when the operation this one reverses ran. It is
+  // local: peers get only the place this operation puts the element in.
+  private restoredSlot?: TimeTicket;
 
   constructor(
     parentCreatedAt: TimeTicket,
@@ -58,9 +61,14 @@ export class AddOperation extends Operation {
   /**
    * `execute` executes this operation on the given `CRDTRoot`.
    */
-  public execute(root: CRDTRoot): ExecutionResult {
+  public execute(root: CRDTRoot): ExecutionResult | undefined {
+    const ctx = root.getHistoryContext();
     const parentObject = root.findByCreatedAt(this.getParentCreatedAt());
     if (!parentObject) {
+      // An undo or a redo skips an array this replica collected.
+      if (ctx) {
+        return;
+      }
       throw new YorkieError(
         Code.ErrInvalidArgument,
         `fail to find ${this.getParentCreatedAt()}`,
@@ -73,8 +81,39 @@ export class AddOperation extends Operation {
       );
     }
     const array = parentObject as CRDTArray;
+
+    // An undo or a redo must not name what a peer may have collected
+    // (`HistoryContext`). An insert into such an array is declined, and such
+    // an anchor is resolved to the place it stood. The clone runs first and
+    // rewrites the anchor, so the root names the same slot.
+    let anchor: TimeTicket | undefined;
+    if (ctx) {
+      if (root.removedInReplay(array)) {
+        return {
+          opInfos: [],
+          reverseOp: this.toReverseOperation(),
+          declined: true,
+        };
+      }
+      const resolved = array.resolveHistoryAnchor(
+        this.prevCreatedAt,
+        ctx,
+        true,
+      );
+      if (!resolved) {
+        return;
+      }
+      if (!resolved.equals(this.prevCreatedAt)) {
+        anchor = this.prevCreatedAt;
+        this.prevCreatedAt = resolved;
+      }
+    }
+
     const value = this.value.deepcopy();
     array.insertAfter(this.prevCreatedAt, value, this.getExecutedAt());
+    if (anchor) {
+      ctx!.recordPlacement(anchor, value.getCreatedAt());
+    }
     root.registerElement(value, array);
 
     return {
@@ -97,6 +136,22 @@ export class AddOperation extends Operation {
     );
 
     return reverseOp;
+  }
+
+  /**
+   * `setRestoredSlot` records the slot the element held before the operation
+   * that this one reverses.
+   */
+  public setRestoredSlot(slot: TimeTicket): void {
+    this.restoredSlot = slot;
+  }
+
+  /**
+   * `getRestoredSlot` returns the slot this operation brings back, or undefined
+   * when it does not reverse another one.
+   */
+  public getRestoredSlot(): TimeTicket | undefined {
+    return this.restoredSlot;
   }
 
   /**

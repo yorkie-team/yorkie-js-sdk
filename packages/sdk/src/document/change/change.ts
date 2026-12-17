@@ -14,7 +14,10 @@
  * limitations under the License.
  */
 
-import { ActorID } from '@yorkie-js/sdk/src/document/time/actor_id';
+import {
+  ActorID,
+  InitialActorID,
+} from '@yorkie-js/sdk/src/document/time/actor_id';
 import {
   OpSource,
   Operation,
@@ -175,11 +178,16 @@ export class Change<P extends Indexable> {
   }
 
   /**
-   * `setActor` sets the given actor.
+   * `setActor` sets the given actor. An operation takes it only when it was
+   * executed under the initial actor. One executed under a real actor keeps
+   * its ticket: the tickets of two clients have already been compared with it,
+   * and it is unique as it is.
    */
   public setActor(actorID: ActorID): void {
     for (const operation of this.operations) {
-      operation.setActor(actorID);
+      if (operation.getExecutedAt().getActorID() === InitialActorID) {
+        operation.setActor(actorID);
+      }
     }
 
     this.id = this.id.setActor(actorID);
@@ -248,6 +256,9 @@ export class Change<P extends Indexable> {
           root,
           source,
           this.id.getVersionVector(),
+          // Marked only once the undo or redo has run, so this is a replay of
+          // a queued change, not the execution that issues it.
+          this.undoRedo,
         );
       } catch (cause) {
         // NOTE: only a remote change is named. The wedged-document problem is
@@ -281,7 +292,13 @@ export class Change<P extends Indexable> {
       // NOTE(hackerwins): If the element was removed while executing undo/redo,
       // the operation is not executed and executionResult is undefined.
       if (!executionResult) continue;
-      const { opInfos, reverseOp } = executionResult;
+      const { opInfos, reverseOp, declined } = executionResult;
+      if (declined) {
+        if (reverseOp) {
+          reverseOps.unshift(reverseOp);
+        }
+        continue;
+      }
       changeOpInfos.push(...opInfos);
       changeOperations.push(operation);
       // TODO(hackerwins): This condition should be removed after implementing

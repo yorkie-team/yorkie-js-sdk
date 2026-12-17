@@ -27,6 +27,11 @@ import {
 import { CRDTElement } from '@yorkie-js/sdk/src/document/crdt/element';
 import { GCChild, GCParent } from '@yorkie-js/sdk/src/document/crdt/gc';
 import { Primitive } from '@yorkie-js/sdk/src/document/crdt/primitive';
+import {
+  followForwarding,
+  HistoryContext,
+  SlotForwarding,
+} from '@yorkie-js/sdk/src/document/crdt/history_anchor';
 import { Code, YorkieError } from '@yorkie-js/sdk/src/util/error';
 import { DataSize } from '@yorkie-js/sdk/src/util/resource';
 
@@ -39,6 +44,19 @@ export class ElementEntry {
   public elem: CRDTElement;
   public positionNode!: RGATreeListNode;
   public posMovedAt?: TimeTicket;
+
+  /**
+   * `deadSlots` are the still-linked dead position nodes that belong to this
+   * element: the slots it was moved off, and the slots of moves that lost the
+   * position register to a later one. Only a producer reads them: an undo or a
+   * redo to tell which slots a peer may have collected
+   * (`HistoryContext.slotCovered`), and `RGATreeList.setAnchor` to find the
+   * slot the element stood in before a move in the same change. They never
+   * decide where a received operation lands. A slot leaves this list when it
+   * is purged, so the list is bounded by the garbage the array already holds.
+   * Undefined until the element has one.
+   */
+  public deadSlots?: Set<RGATreeListNode>;
 
   constructor(elem: CRDTElement) {
     this.elem = elem;
@@ -74,6 +92,11 @@ export class RGATreeListNode implements GCChild, TreeListValue {
   private _elementEntry?: ElementEntry;
   private _createdAt: TimeTicket;
   private _removedAt?: TimeTicket;
+
+  // `owner` is the element a dead slot belongs to (`ElementEntry.deadSlots`).
+  // Undefined for a live slot, and for a dead slot whose element could not be
+  // determined after a snapshot restore.
+  private _owner?: ElementEntry;
 
   private prev?: RGATreeListNode;
   private next?: RGATreeListNode;
@@ -249,10 +272,41 @@ export class RGATreeListNode implements GCChild, TreeListValue {
   }
 
   /**
+   * `getOwner` returns the element this dead slot belongs to, if known.
+   */
+  public getOwner(): ElementEntry | undefined {
+    return this._owner;
+  }
+
+  /**
+   * `setOwner` sets the element this dead slot belongs to.
+   */
+  public setOwner(owner: ElementEntry | undefined): void {
+    this._owner = owner;
+  }
+
+  /**
    * `getPositionCreatedAt` returns the position node's own createdAt.
    */
   public getPositionCreatedAt(): TimeTicket {
     return this._createdAt;
+  }
+
+  /**
+   * `isFirstSlot` reports whether this is the slot the insert of its element
+   * made, as opposed to one a move made.
+   */
+  public isFirstSlot(): boolean {
+    const entry = this._elementEntry ?? this._owner;
+    return !!entry?.elem.getCreatedAt().equals(this._createdAt);
+  }
+
+  /**
+   * `setPositionCreatedAt` changes the position node's own createdAt. Only
+   * `RGATreeList.restampMoves` may call it, which re-keys the node.
+   */
+  public setPositionCreatedAt(createdAt: TimeTicket): void {
+    this._createdAt = createdAt;
   }
 
   /**
@@ -313,6 +367,10 @@ export class RGATreeList implements GCParent {
   private nodeMapByCreatedAt: Map<string, RGATreeListNode>;
   private elementMapByCreatedAt: Map<string, ElementEntry>;
 
+  // `pendingOwners` carries the owner, in the list being copied, of dead slots
+  // appended by `addDeadPosition` until `linkDeadSlots` resolves them.
+  private pendingOwners?: Map<RGATreeListNode, ElementEntry>;
+
   constructor() {
     const dummyValue = Primitive.of(0, InitialTimeTicket);
     dummyValue.setRemovedAt(InitialTimeTicket);
@@ -367,6 +425,10 @@ export class RGATreeList implements GCParent {
     }
 
     node.release();
+
+    node.getOwner()?.deadSlots?.delete(node);
+    node.setOwner(undefined);
+
     this.nodeMapByIndex.delete(node.indexNode);
     this.nodeMapByCreatedAt.delete(node.getPositionCreatedAt().toIDString());
   }
@@ -484,6 +546,7 @@ export class RGATreeList implements GCParent {
       // replica that had not seen the winner still anchored on it, and made
       // replicas disagree on the slot's removedAt.
       deadPosNode.setRemovedAt(entry.posMovedAt);
+      this.adoptDeadSlot(entry, deadPosNode);
       this.nodeMapByIndex.updateWeight(deadPosNode.indexNode);
       return { deadNode: deadPosNode, movedDiff: { data: 0, meta: 0 } };
     }
@@ -501,6 +564,7 @@ export class RGATreeList implements GCParent {
     const oldPosNode = entry.positionNode;
     oldPosNode.setElementEntry(undefined);
     oldPosNode.setRemovedAt(executedAt);
+    this.adoptDeadSlot(entry, oldPosNode);
     this.nodeMapByIndex.updateWeight(oldPosNode.indexNode);
 
     // Attach element to new position.
@@ -518,6 +582,15 @@ export class RGATreeList implements GCParent {
         meta: firstStamp ? TimeTicketSize : 0,
       },
     };
+  }
+
+  /**
+   * `adoptDeadSlot` records that the given dead slot belongs to the entry.
+   */
+  private adoptDeadSlot(entry: ElementEntry, node: RGATreeListNode): void {
+    node.setOwner(entry);
+    entry.deadSlots ??= new Set();
+    entry.deadSlots.add(node);
   }
 
   /**
@@ -700,10 +773,53 @@ export class RGATreeList implements GCParent {
   }
 
   /**
-   * `set` sets the given element at the given creation time.
+   * `setAnchor` returns the position identity that a set this replica is
+   * producing on the element of the given creation time inserts after: the
+   * slot this replica sees the element in. Only the producer of a set may ask.
+   * A received `ArraySet` always inserts after the element's first slot, the
+   * one `createdAt` keys, because stored changes depend on it.
+   *
+   * Once the element moved, its first slot is one the producer has seen dead,
+   * and naming it breaks "seen implies never referenced again": a replica that
+   * already collected it resolves the set through the element's current slot
+   * instead, and the replicas diverge. The slot returned here is live to the
+   * producer, so no replica collects it before applying this set.
+   *
+   * Slots made earlier in the same change as the set (same actor and lamport
+   * as `executedAt`) do not count: a change applies atomically, so the slot
+   * such a move kills is still linked when the set runs on every replica, and
+   * undo of a move and a set in one change relies on the old value returning
+   * to that slot.
+   */
+  public setAnchor(createdAt: TimeTicket, executedAt: TimeTicket): TimeTicket {
+    const entry = this.elementMapByCreatedAt.get(createdAt.toIDString());
+    if (!entry || (!entry.posMovedAt && !entry.deadSlots?.size)) {
+      return createdAt;
+    }
+
+    let newest: TimeTicket | undefined;
+    for (const node of [entry.positionNode, ...(entry.deadSlots ?? [])]) {
+      const ticket = node.getPositionCreatedAt();
+      if (
+        ticket.getLamport() === executedAt.getLamport() &&
+        ticket.getActorID() === executedAt.getActorID()
+      ) {
+        continue;
+      }
+      if (!newest || ticket.after(newest)) {
+        newest = ticket;
+      }
+    }
+    return newest ?? createdAt;
+  }
+
+  /**
+   * `set` replaces the element of the given creation time with the given
+   * element, inserted after the slot `anchorAt` keys (see `setAnchor`).
    */
   public set(
     createdAt: TimeTicket,
+    anchorAt: TimeTicket,
     element: CRDTElement,
     executedAt: TimeTicket,
   ): CRDTElement {
@@ -714,7 +830,7 @@ export class RGATreeList implements GCParent {
       );
     }
 
-    this.insertAfter(createdAt, element, executedAt);
+    this.insertAfter(anchorAt, element, executedAt);
     return this.delete(createdAt, executedAt);
   }
 
@@ -795,19 +911,287 @@ export class RGATreeList implements GCParent {
 
   /**
    * `addDeadPosition` appends a dead position node during snapshot
-   * restoration.
+   * restoration. `owner` is the entry of the list being copied that the slot
+   * belongs to, when the caller knows it (`CRDTArray.deepcopy`); the copy of
+   * that element may be appended later. Call `linkDeadSlots` once the list is
+   * complete.
    */
   public addDeadPosition(
     posCreatedAt: TimeTicket,
     removedAt: TimeTicket,
+    owner?: ElementEntry,
   ): void {
     const node = RGATreeListNode.createBarePosition(posCreatedAt);
     node.setRemovedAt(removedAt);
+    if (owner) {
+      this.pendingOwners ??= new Map();
+      this.pendingOwners.set(node, owner);
+    }
     const prevNode = this.last;
     RGATreeListNode.insertNodeAfter(prevNode, node);
     this.last = node;
     this.nodeMapByIndex.insertAfter(prevNode.indexNode, node.indexNode);
     this.nodeMapByCreatedAt.set(posCreatedAt.toIDString(), node);
+  }
+
+  /**
+   * `linkDeadSlots` attaches every dead slot appended by `addDeadPosition` to
+   * the element it belongs to, once all elements are in the list. A slot with
+   * a known owner is linked to it. Otherwise the owner is inferred: a slot
+   * keyed by an element's createdAt is that element's first slot, and a dead
+   * slot's removedAt is the move that took the element off it (or, for a
+   * losing move's slot, the move that held the register), which is the
+   * createdAt of another slot of the same element. A slot whose chain reaches
+   * a purged slot stays unowned, and an undo or a redo then judges it by its
+   * own removedAt alone.
+   *
+   * Every slot on a walked chain resolves to the same owner, so the walk
+   * records it for each of them and no chain is walked twice: linking is
+   * linear in the number of slots, and iterative so a long chain does not
+   * deepen the stack.
+   */
+  public linkDeadSlots(): void {
+    this.copyPendingOwners();
+    const resolved = new Map<RGATreeListNode, ElementEntry | undefined>();
+    for (const node of this) {
+      if (node.getElementEntry() || node.getOwner()) {
+        continue;
+      }
+      const entry = this.resolveDeadSlotOwner(node, resolved);
+      if (entry) {
+        this.adoptDeadSlot(entry, node);
+      }
+    }
+    this.pendingOwners = undefined;
+  }
+
+  /**
+   * `copyPendingOwners` replaces each pending owner with its counterpart in
+   * this list. An owner can be collected before the slots it left, and then has
+   * none. Its slots still tell each other which moves killed them
+   * (`HistoryContext.slotCovered`), so they share one copy of the old entry.
+   */
+  private copyPendingOwners(): void {
+    const purged = new Map<ElementEntry, ElementEntry>();
+    for (const [node, owner] of this.pendingOwners ?? []) {
+      let entry =
+        this.elementMapByCreatedAt.get(
+          owner.elem.getCreatedAt().toIDString(),
+        ) ?? purged.get(owner);
+      if (!entry) {
+        entry = new ElementEntry(owner.elem);
+        entry.positionNode = owner.positionNode;
+        purged.set(owner, entry);
+      }
+      this.pendingOwners!.set(node, entry);
+    }
+  }
+
+  /**
+   * `resolveDeadSlotOwner` follows the removedAt chain from the given slot
+   * until a slot whose owner is known, and records the result in `resolved`
+   * for every slot it passed. A slot already on the walk is recorded as
+   * unowned before the walk leaves it, so a cycle ends at the first revisit
+   * with no owner.
+   */
+  private resolveDeadSlotOwner(
+    start: RGATreeListNode,
+    resolved: Map<RGATreeListNode, ElementEntry | undefined>,
+  ): ElementEntry | undefined {
+    const path: Array<RGATreeListNode> = [];
+    let entry: ElementEntry | undefined;
+    let node: RGATreeListNode | undefined = start;
+    while (node) {
+      if (resolved.has(node)) {
+        entry = resolved.get(node);
+        break;
+      }
+      entry = this.deadSlotOwnerHint(node);
+      if (entry) {
+        break;
+      }
+      resolved.set(node, undefined);
+      path.push(node);
+
+      const removedAt = node.getRemovedAt();
+      node = removedAt && this.nodeMapByCreatedAt.get(removedAt.toIDString());
+    }
+    for (const passed of path) {
+      resolved.set(passed, entry);
+    }
+    return entry;
+  }
+
+  /**
+   * `deadSlotOwnerHint` returns the owner of the given slot when the slot
+   * itself tells it, without following its removedAt.
+   */
+  private deadSlotOwnerHint(node: RGATreeListNode): ElementEntry | undefined {
+    return (
+      node.getElementEntry() ??
+      node.getOwner() ??
+      this.pendingOwners?.get(node) ??
+      this.elementMapByCreatedAt.get(node.getPositionCreatedAt().toIDString())
+    );
+  }
+
+  /**
+   * `restampMoves` gives every slot a restamped move created its new identity,
+   * along with what names the move in this list: the register of the element it
+   * placed and the removal of the slots it left dead. The new ticket has the
+   * lamport of the old one, so the order of the slots stands. See
+   * `ActorRestamps`.
+   */
+  public restampMoves(moves: ReadonlyMap<string, TimeTicket>): void {
+    const of = (ticket?: TimeTicket) =>
+      ticket && moves.get(ticket.toIDString());
+    const first: Array<RGATreeListNode> = [];
+    for (const node of this) {
+      const createdAt = of(node.getPositionCreatedAt());
+      if (createdAt && node.isFirstSlot()) {
+        first.push(node);
+      } else if (createdAt) {
+        this.nodeMapByCreatedAt.delete(
+          node.getPositionCreatedAt().toIDString(),
+        );
+        node.setPositionCreatedAt(createdAt);
+        this.nodeMapByCreatedAt.set(createdAt.toIDString(), node);
+      }
+      const removedAt = of(node.getRemovedAt());
+      if (removedAt) {
+        node.setRemovedAt(removedAt);
+      }
+      const entry = node.getElementEntry();
+      const movedAt = of(entry?.posMovedAt);
+      if (entry && movedAt) {
+        entry.posMovedAt = movedAt;
+      }
+    }
+    // A slot that shared its ticket with one of the moves is alone under it
+    // now.
+    for (const node of first) {
+      this.nodeMapByCreatedAt.set(
+        node.getPositionCreatedAt().toIDString(),
+        node,
+      );
+    }
+  }
+
+  /**
+   * `isFirstSlot` reports whether the given ticket keys a slot that an insert
+   * made. See `RGATreeListNode.isFirstSlot`.
+   */
+  public isFirstSlot(createdAt: TimeTicket): boolean {
+    return !!this.nodeMapByCreatedAt.get(createdAt.toIDString())?.isFirstSlot();
+  }
+
+  /**
+   * `holdsElement` reports whether this list holds the element of the given
+   * creation time, removed or not. Unlike `getByID` it does not answer with a
+   * slot another element was moved into.
+   */
+  public holdsElement(createdAt: TimeTicket): boolean {
+    return this.elementMapByCreatedAt.has(createdAt.toIDString());
+  }
+
+  /**
+   * `resolveHistoryAnchor` returns the position identity an undo or a redo
+   * anchors on in place of `prev`, the anchor the operation captured when it
+   * was pushed, or undefined when `prev` cannot be located at all. When the
+   * result is not `prev`, the caller records the slot it places with
+   * `HistoryContext.recordPlacement`.
+   *
+   * `prev` is returned unchanged unless it is a slot a peer may have
+   * collected: one this replica purged, or one it holds dead under a removal
+   * the context covers. Everything else is named as it was captured, so a
+   * replica that has sent nothing and collected nothing undoes exactly what it
+   * did. A collected or covered `prev` resolves to its place: through its
+   * forwarding record when it has one, else, for a slot still held, the slot
+   * itself. From there the result is the nearest slot in front that may be
+   * named, or the head. The new ticket is newer than every slot here, so
+   * "after the nearest nameable slot in front of a dead run" and "after the
+   * dead slot" are the same visible place.
+   *
+   * `elementFirst` mirrors the operation's own call for a purged `prev`:
+   * `insertAfter` falls back to an element identity, so an insert lands after
+   * the element's current slot; `moveAfter` has no such fallback, so a move
+   * tries the forwarding record first.
+   */
+  public resolveHistoryAnchor(
+    prev: TimeTicket,
+    ctx: HistoryContext,
+    elementFirst: boolean,
+  ): TimeTicket | undefined {
+    const forward = ctx.getForward();
+    const held = this.nodeMapByCreatedAt.get(prev.toIDString());
+
+    let node: RGATreeListNode | undefined;
+    if (held) {
+      if (
+        held === this.dummyHead ||
+        !held.isRemoved() ||
+        !ctx.slotCovered(held)
+      ) {
+        return prev;
+      }
+      node = this.forwardedPlace(prev, forward) ?? held;
+    } else {
+      // Either way the element's slot is named by its own identity: a replica
+      // still holding the purged slot `prev` would resolve `prev` to that slot
+      // instead and land somewhere else.
+      const current = this.elementMapByCreatedAt.get(
+        prev.toIDString(),
+      )?.positionNode;
+      node = elementFirst
+        ? (current ?? this.forwardedPlace(prev, forward))
+        : (this.forwardedPlace(prev, forward) ?? current);
+      if (!node) {
+        return;
+      }
+    }
+
+    // A slot an earlier operation of this undo or redo walked over leads
+    // straight to the front of its run. The slots this jumps over are left out
+    // of `passed`: that operation recorded a placement for each of them.
+    const walked: Array<RGATreeListNode> = [];
+    let front: RGATreeListNode | undefined;
+    while (node !== this.dummyHead) {
+      const known = ctx.runFronts.get(node);
+      if (!known) {
+        if (!node.isRemoved() || !ctx.slotCovered(node)) {
+          break;
+        }
+        walked.push(node);
+      }
+      front = known ?? node;
+      node = front.getPrev()!;
+    }
+    for (const slot of walked) {
+      ctx.runFronts.set(slot, front!);
+    }
+    ctx.passed = walked.map((slot) => slot.getPositionCreatedAt());
+    return node.getPositionCreatedAt();
+  }
+
+  /**
+   * `forwardedPlace` returns the node a forwarded anchor's place now follows,
+   * or undefined when there is no forwarding record for it. A slot that is
+   * still linked but has a record is followed too: what an undo or a redo
+   * placed for it stands in front of it, and so does the place of everything
+   * recorded in front of it.
+   */
+  private forwardedPlace(
+    slot: TimeTicket,
+    forward: SlotForwarding,
+  ): RGATreeListNode | undefined {
+    const key = slot.toIDString();
+    if (!forward.has(key)) {
+      return;
+    }
+    const next = followForwarding(forward, key);
+    return next
+      ? this.nodeMapByCreatedAt.get(next.toIDString())?.getPrev()
+      : this.last;
   }
 
   /**

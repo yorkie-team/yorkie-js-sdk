@@ -22,6 +22,8 @@ import {
   Operation,
   ExecutionResult,
 } from '@yorkie-js/sdk/src/document/operation/operation';
+import { AddOperation } from '@yorkie-js/sdk/src/document/operation/add_operation';
+import { RemoveOperation } from '@yorkie-js/sdk/src/document/operation/remove_operation';
 import { Code, YorkieError } from '@yorkie-js/sdk/src/util/error';
 
 /**
@@ -30,6 +32,12 @@ import { Code, YorkieError } from '@yorkie-js/sdk/src/util/error';
 export class ArraySetOperation extends Operation {
   private createdAt: TimeTicket;
   private value: CRDTElement;
+
+  // `anchorAt` is the slot the producer of this set inserts the value after,
+  // undefined for the element's first slot. Local only, never encoded: a
+  // received or stored `ArraySet` always means the first slot, so a set
+  // anchored elsewhere reaches other replicas through `lower`.
+  private anchorAt?: TimeTicket;
 
   constructor(
     parentCreatedAt: TimeTicket,
@@ -57,9 +65,14 @@ export class ArraySetOperation extends Operation {
   /**
    * `execute` executes this operation on the given `CRDTRoot`.
    */
-  public execute(root: CRDTRoot): ExecutionResult {
+  public execute(root: CRDTRoot): ExecutionResult | undefined {
+    const ctx = root.getHistoryContext();
     const parentObject = root.findByCreatedAt(this.getParentCreatedAt());
     if (!parentObject) {
+      // An undo or a redo skips an array this replica collected.
+      if (ctx) {
+        return;
+      }
       throw new YorkieError(
         Code.ErrInvalidArgument,
         `fail to find ${this.getParentCreatedAt()}`,
@@ -72,11 +85,34 @@ export class ArraySetOperation extends Operation {
       );
     }
 
-    const previousValue = parentObject.getByID(this.createdAt)!.deepcopy();
-    const reverseOp = this.toReverseOperation(this.value, previousValue);
+    // An undo or a redo skips a target this replica does not hold: one it
+    // collected, or one an earlier declined operation never restored.
+    if (ctx && !parentObject.holdsElement(this.createdAt)) {
+      return;
+    }
+
+    const previous = parentObject.getByID(this.createdAt)!;
+    const reverseOp = this.toReverseOperation(this.value, previous.deepcopy());
+
+    // It declines a target that a peer may have collected (`HistoryContext`).
+    if (ctx && root.removedInReplay(previous)) {
+      return { opInfos: [], reverseOp, declined: true };
+    }
 
     const value = this.value.deepcopy();
-    parentObject.insertAfter(this.createdAt, value, this.getExecutedAt());
+    if (ctx && !this.anchorAt) {
+      // An undo or a redo picks the slot as `Document.update` does. It runs on
+      // the clone first, and the root then reuses the slot the clone chose.
+      this.anchorAt = parentObject.setAnchor(
+        this.createdAt,
+        this.getExecutedAt(),
+      );
+    }
+    parentObject.insertAfter(
+      this.anchorAt ?? this.createdAt,
+      value,
+      this.getExecutedAt(),
+    );
     const removed = parentObject.delete(this.createdAt, this.getExecutedAt());
 
     // NOTE(hackerwins): The parent has to be passed. `garbageCollect` reaches
@@ -126,6 +162,54 @@ export class ArraySetOperation extends Operation {
     );
 
     return reverseOp;
+  }
+
+  /**
+   * `setAnchorAt` pins the slot the value is inserted after. Only the producer
+   * of this set may call it, with `CRDTArray.setAnchor`.
+   */
+  public setAnchorAt(anchorAt: TimeTicket): void {
+    this.anchorAt = anchorAt;
+  }
+
+  /**
+   * `getAnchorAt` returns the slot the producer of this set pinned, or
+   * undefined when the value is inserted after the element's first slot.
+   */
+  public getAnchorAt(): TimeTicket | undefined {
+    return this.anchorAt;
+  }
+
+  /**
+   * `lower` returns the operations that put this set on the wire. A set on the
+   * element's first slot is sent as it is. One anchored elsewhere is sent as
+   * the insert and the removal `execute` performs, with the ticket of the set,
+   * which every version of every SDK places the same way.
+   */
+  public lower(): Array<Operation> {
+    const executedAt = this.getExecutedAt();
+    if (
+      !this.anchorAt ||
+      this.anchorAt.equals(this.createdAt) ||
+      // Some SDKs order an insert by the value's createdAt, so the two forms
+      // are equal only when it is the ticket of the set.
+      !this.value.getCreatedAt().equals(executedAt)
+    ) {
+      return [this];
+    }
+    return [
+      AddOperation.create(
+        this.getParentCreatedAt(),
+        this.anchorAt,
+        this.value,
+        executedAt,
+      ),
+      RemoveOperation.create(
+        this.getParentCreatedAt(),
+        this.createdAt,
+        executedAt,
+      ),
+    ];
   }
 
   /**

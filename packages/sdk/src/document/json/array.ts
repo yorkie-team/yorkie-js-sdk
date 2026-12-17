@@ -814,16 +814,17 @@ export class ArrayProxy {
 
     const copiedValue = element.deepcopy();
 
-    context.push(
-      ArraySetOperation.create(
-        target.getCreatedAt(),
-        createdAt,
-        copiedValue,
-        ticket,
-      ),
+    const anchorAt = target.setAnchor(createdAt, ticket);
+    const op = ArraySetOperation.create(
+      target.getCreatedAt(),
+      createdAt,
+      copiedValue,
+      ticket,
     );
+    op.setAnchorAt(anchorAt);
+    context.push(op);
 
-    const removed = target.set(createdAt, element, ticket);
+    const removed = target.set(createdAt, anchorAt, element, ticket);
     context.registerElement(element, target);
 
     // NOTE(hackerwins): The displaced element has to be registered here too,

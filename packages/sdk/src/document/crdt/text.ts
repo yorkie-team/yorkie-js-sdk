@@ -359,12 +359,16 @@ export class CRDTText<A extends Indexable = Indexable> extends CRDTElement {
 
   /**
    * `restore` re-establishes removed characters under their original
-   * identities (identity-preserving undo of a deletion).
+   * identities (identity-preserving undo of a deletion). The positions and
+   * the version vector place a piece that has to be recreated; see
+   * `RGATreeSplit.restore`.
    */
   public restore(
     spans: Array<RestoreSpan<CRDTTextValue>>,
     executedAt: TimeTicket,
-    fallbackAnchor?: RGATreeSplitPos,
+    fromPos?: RGATreeSplitPos,
+    toPos?: RGATreeSplitPos,
+    versionVector?: VersionVector,
   ): [
     Array<RGATreeSplitNode<CRDTTextValue>>,
     Array<RGATreeSplitNode<CRDTTextValue>>,
@@ -373,7 +377,13 @@ export class CRDTText<A extends Indexable = Indexable> extends CRDTElement {
     Array<GCPair>,
   ] {
     const [untombstoned, recreated, valueChanges, liveDiff, pendingGCPairs] =
-      this.rgaTreeSplit.restore(spans, executedAt, fallbackAnchor);
+      this.rgaTreeSplit.restore(
+        spans,
+        executedAt,
+        fromPos,
+        toPos,
+        versionVector,
+      );
     return [
       untombstoned,
       recreated,

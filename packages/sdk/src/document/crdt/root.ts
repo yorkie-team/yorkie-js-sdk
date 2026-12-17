@@ -28,6 +28,15 @@ import { GCPair, GCParent } from '@yorkie-js/sdk/src/document/crdt/gc';
 import { CRDTText } from '@yorkie-js/sdk/src/document/crdt/text';
 import { CRDTTree } from '@yorkie-js/sdk/src/document/crdt/tree';
 import { CRDTArray } from '@yorkie-js/sdk/src/document/crdt/array';
+import {
+  RGATreeList,
+  RGATreeListNode,
+} from '@yorkie-js/sdk/src/document/crdt/rga_tree_list';
+import {
+  HistoryContext,
+  PurgeRecorder,
+  SlotForwarding,
+} from '@yorkie-js/sdk/src/document/crdt/history_anchor';
 import { Code, YorkieError } from '@yorkie-js/sdk/src/util/error';
 import { VersionVector } from '../time/version_vector';
 import {
@@ -87,6 +96,12 @@ export class CRDTRoot {
    * an element to the element itself and its parent.
    */
   private elementPairMapByCreatedAt: Map<string, CRDTElementPair>;
+
+  /**
+   * `sharesCreatedAt` is whether two registered elements had one createdAt, as
+   * a container an undo restored and the removed original do.
+   */
+  private sharesCreatedAt = false;
 
   /**
    * `gcElementSetByCreatedAt` is a hash set that contains the creation
@@ -177,6 +192,11 @@ export class CRDTRoot {
    */
   private ledgerHolders: Set<CRDTText>;
 
+  // `historyContext` and `purgeRecorder` serve the undo and redo of a local
+  // document. Both are undefined on every other root.
+  private historyContext?: HistoryContext;
+  private purgeRecorder?: PurgeRecorder;
+
   constructor(rootObject: CRDTObject) {
     this.rootObject = rootObject;
     this.elementPairMapByCreatedAt = new Map();
@@ -192,6 +212,32 @@ export class CRDTRoot {
     // registerElement books every one of them into gc, along with the
     // tombstones its elements carry inside themselves.
     this.registerElement(rootObject, undefined);
+    this.preferLiveCopies();
+  }
+
+  /**
+   * `preferLiveCopies` makes a createdAt that several elements share find the
+   * live one. A container an undo restored shares the createdAt of everything
+   * below it with the removed original. The root that ran the undo registered
+   * the restored copy last, so it finds that one; a root built from the whole
+   * document registers in document order, where the original can come last.
+   */
+  private preferLiveCopies(): void {
+    if (!this.sharesCreatedAt) {
+      return;
+    }
+    const dead = new Set<CRDTElement>();
+    this.rootObject.getDescendants((element, parent) => {
+      if (element.getRemovedAt() || dead.has(parent)) {
+        dead.add(element);
+      } else {
+        this.elementPairMapByCreatedAt.set(
+          element.getCreatedAt().toIDString(),
+          { element, parent },
+        );
+      }
+      return false;
+    });
   }
 
   /**
@@ -341,6 +387,8 @@ export class CRDTRoot {
    * map, and charges `docSize.live` for each.
    */
   private registerLive(element: CRDTElement, parent?: CRDTContainer): void {
+    const before = this.elementPairMapByCreatedAt.size;
+    let count = 1;
     this.elementPairMapByCreatedAt.set(element.getCreatedAt().toIDString(), {
       parent,
       element,
@@ -349,6 +397,7 @@ export class CRDTRoot {
 
     if (element instanceof CRDTContainer) {
       element.getDescendants((elem, par) => {
+        count += 1;
         this.elementPairMapByCreatedAt.set(elem.getCreatedAt().toIDString(), {
           parent: par,
           element: elem,
@@ -356,6 +405,9 @@ export class CRDTRoot {
         addDataSizes(this.docSize.live, elem.getDataSize());
         return false;
       });
+    }
+    if (this.elementPairMapByCreatedAt.size - before < count) {
+      this.sharesCreatedAt = true;
     }
   }
 
@@ -720,6 +772,89 @@ export class CRDTRoot {
   }
 
   /**
+   * `setHistoryContext` installs, or with undefined removes, the context the
+   * operations of an undo or a redo read. See `HistoryContext`.
+   */
+  public setHistoryContext(ctx: HistoryContext | undefined): void {
+    this.historyContext = ctx;
+  }
+
+  /**
+   * `getHistoryContext` returns the context `setHistoryContext` installed. It
+   * is defined only while an undo or a redo is being produced.
+   */
+  public getHistoryContext(): HistoryContext | undefined {
+    return this.historyContext;
+  }
+
+  /**
+   * `recordPurges` makes `garbageCollect` add a forwarding record for every
+   * array slot it purges. Undefined stops it.
+   */
+  public recordPurges(forward: SlotForwarding | undefined): void {
+    this.purgeRecorder = forward && new PurgeRecorder(forward);
+  }
+
+  /**
+   * `rekeyGCPairs` files every registered pair under the identity its child
+   * has now. `Document.setActor` calls it after it restamped array slots.
+   */
+  public rekeyGCPairs(): void {
+    const pairs = [...this.gcPairMap.values()];
+    this.gcPairMap.clear();
+    for (const pair of pairs) {
+      this.gcPairMap.set(this.keyOf(pair), pair);
+    }
+  }
+
+  /**
+   * `removedInReplay` reports whether an undo or a redo must not name the
+   * given element: it, or one of its ancestors, is removed and a peer may
+   * already have collected it (`HistoryContext.covered`). Removed but not
+   * covered is safe to name.
+   *
+   * The ancestors are not walked. A removed container is one the collection
+   * worklist holds, so the elements below a covered one are gathered once per
+   * context from those containers alone, not from the whole document. An undo
+   * or a redo cannot add to that set: what it removes carries its own ticket,
+   * which no vector this replica has sent covers, and what it restores is a
+   * new element. The set holds the elements themselves, not their createdAt: a
+   * restored copy shares the createdAt of every member with the tombstoned
+   * original.
+   */
+  public removedInReplay(element: CRDTElement): boolean {
+    const ctx = this.historyContext;
+    if (!ctx) {
+      return false;
+    }
+    const removedAt = element.getRemovedAt();
+    if (removedAt && ctx.covered(removedAt)) {
+      return true;
+    }
+
+    if (!ctx.underCovered) {
+      const underCovered = new Set<CRDTElement>();
+      for (const createdAt of this.gcElementSetByCreatedAt) {
+        const container =
+          this.elementPairMapByCreatedAt.get(createdAt)?.element;
+        if (!(container instanceof CRDTContainer)) {
+          continue;
+        }
+        const removedAt = container.getRemovedAt();
+        if (!removedAt || !ctx.covered(removedAt)) {
+          continue;
+        }
+        container.getDescendants((child) => {
+          underCovered.add(child);
+          return false;
+        });
+      }
+      ctx.underCovered = underCovered;
+    }
+    return ctx.underCovered.has(element);
+  }
+
+  /**
    * `getElementMapSize` returns the size of element map.
    */
   public getElementMapSize(): number {
@@ -866,6 +1001,13 @@ export class CRDTRoot {
         continue;
       }
 
+      if (this.purgeRecorder && pair.parent instanceof CRDTArray) {
+        const list = pair.parent.getElements();
+        const slot = list.getByID(pair.element.getCreatedAt());
+        if (slot?.getElement() === pair.element) {
+          this.purgeRecorder.record(list, slot);
+        }
+      }
       pair.parent.purge(pair.element);
       count += this.deregisterElement(pair.element);
     }
@@ -896,6 +1038,12 @@ export class CRDTRoot {
         continue;
       }
 
+      if (
+        pair.parent instanceof RGATreeList &&
+        pair.child instanceof RGATreeListNode
+      ) {
+        this.purgeRecorder?.record(pair.parent, pair.child);
+      }
       pair.parent.purge(pair.child);
 
       subDataSize(this.docSize.gc, pair.child.getDataSize());

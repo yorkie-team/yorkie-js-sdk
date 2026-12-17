@@ -152,10 +152,19 @@ export class TimeTicket {
   }
 
   /**
-   * `equals` returns whether the given ticket was created.
+   * `equals` returns whether the given ticket is the same as this one. It does
+   * not go through `compare`, which orders the actors with `localeCompare`
+   * before it looks at the delimiter: the tickets of one change differ only in
+   * the delimiter, and `History.reconcileCreatedAt` compares against every
+   * stacked operation.
    */
   public equals(other: TimeTicket): boolean {
-    return this.compare(other) === 0;
+    return (
+      this === other ||
+      (this.delimiter === other.delimiter &&
+        this.lamport === other.lamport &&
+        this.actorID === other.actorID)
+    );
   }
 
   /**

@@ -23,6 +23,12 @@ import { CRDTRoot } from '@yorkie-js/sdk/src/document/crdt/root';
 import { ChangePack } from '@yorkie-js/sdk/src/document/change/change_pack';
 import { Checkpoint } from '@yorkie-js/sdk/src/document/change/checkpoint';
 import { InitialVersionVector } from '@yorkie-js/sdk/src/document/time/version_vector';
+import { converter } from '@yorkie-js/sdk/src/api/converter';
+import {
+  AdvClient,
+  AdvServer,
+  newAdvClients,
+} from '@yorkie-js/sdk/test/helper/adv_sync';
 import { maxVectorOf } from '@yorkie-js/sdk/test/helper/helper';
 
 const A1 = '000000000000000000000001';
@@ -365,4 +371,78 @@ describe('docSize rebuild drift', function () {
     assertMatchesRebuild(d1, 'edit applied before removeStyle');
     assertMatchesRebuild(d2, 'removeStyle applied before edit');
   });
+
+  // A replica that recreated a purged run as one node splits it when a later
+  // restore is anchored in the middle. The split adds metadata to a live node,
+  // and dropping it left live short. `head offset` sends the undo the way an
+  // older issuer does, with an offset from the head instead of its anchor. In
+  // the last case the node was removed again before the undo arrives, so the
+  // split adds to gc instead.
+  for (const { form, want } of [
+    { form: 'issuer anchor', want: 'abcWdef' },
+    { form: 'head offset', want: 'abcWdef' },
+    { form: 'issuer anchor in a dead node', want: 'W' },
+  ]) {
+    it(`agrees with a rebuild after a restore splits at its ${form}`, () => {
+      const server = new AdvServer();
+      const clients = newAdvClients<TextDoc>(3);
+      const [a, b, p] = clients;
+      const sync = () => {
+        for (const c of [...clients, ...clients]) {
+          server.sync(c, false);
+        }
+      };
+      const textOf = (c: AdvClient<TextDoc>) => c.doc.getRoot().k.toString();
+      a.doc.update((root) => {
+        root.k = new Text();
+        root.k.edit(0, 0, 'abcdef');
+      });
+      sync();
+
+      a.doc.update((root) => root.k.edit(0, 6, ''));
+      b.doc.update((root) => root.k.edit(3, 3, 'W'));
+      sync();
+      assert.equal(textOf(p), 'W');
+      b.doc.update((root) => root.k.edit(0, 1, ''));
+      sync();
+      const vector = maxVectorOf(clients.map(({ id }) => id));
+      for (const c of [a, p]) {
+        assert.equal(c.doc.garbageCollect(vector), 3);
+      }
+
+      // p recreates "abcdef" as one node. b still holds "abc" and "def", and
+      // anchors "W" at the end of "abc".
+      a.doc.history.undo();
+      sync();
+      b.doc.history.undo();
+      if (want === 'W') {
+        a.doc.update((root) => root.k.edit(0, 6, ''));
+        server.sync(a, false);
+        server.sync(p, false);
+      }
+      server.sync(b, false);
+      if (form === 'head offset') {
+        // The first change typed at the head, so its from names the head.
+        const pack = converter.toChangePack(
+          ChangePack.create('k', Checkpoint.of(0n, 0), false, [
+            server.log[0],
+            server.log.pop()!,
+          ]),
+        );
+        const typed = pack.changes[0].operations[1].body;
+        const undo = pack.changes[1].operations[0].body;
+        assert(typed.case === 'edit' && undo.case === 'edit');
+        undo.value.from = undo.value.to = {
+          ...typed.value.from!,
+          relativeOffset: 3,
+        };
+        server.log.push(converter.fromChangePack(pack).getChanges()[1]);
+      }
+      sync();
+      for (const c of clients) {
+        assert.equal(textOf(c), want);
+        assertMatchesRebuild(c.doc, 'after a split at the anchor');
+      }
+    });
+  }
 });
