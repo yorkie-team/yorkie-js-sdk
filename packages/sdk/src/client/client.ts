@@ -5012,13 +5012,14 @@ export class Client {
 
     // NOTE(emplam27): If the error is 'ErrTooManySubscribers' it means,
     // that the document has reached the maximum number of allowed subscriptions.
-    // In this case, the client should retry the connection.
+    // In this case, the client should retry the connection. It is not logged
+    // here: the Watch stream reconnects about every second while the document
+    // is over the limit, and each attempt would log again.
     //
     // The server sends the project limit errors as `ResourceExhausted`, so they
     // are checked ahead of the generic retry block below; otherwise its retry
     // answer would hide the attachment limit's non-retry answer.
     if (errorCodeOf(err) === Code.ErrTooManySubscribers) {
-      logger.error(`[WD] c:"${this.getKey()}" err :`, err.rawMessage);
       return true;
     }
 

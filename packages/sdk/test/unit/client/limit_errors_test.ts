@@ -44,7 +44,7 @@ describe('handleConnectError for project limit errors', () => {
     ).toBe(false);
   });
 
-  it('retries ErrTooManySubscribers sent as ResourceExhausted and logs it', async () => {
+  it('retries ErrTooManySubscribers sent as ResourceExhausted without logging an error', async () => {
     const client = new yorkie.Client({ rpcAddr: 'http://localhost' });
     const spy = vi.spyOn(logger, 'error').mockImplementation(() => {});
 
@@ -54,7 +54,9 @@ describe('handleConnectError for project limit errors', () => {
           limitError(Code.ErrTooManySubscribers),
         ),
       ).toBe(true);
-      expect(spy).toHaveBeenCalled();
+      // The Watch stream reconnects about every second while the document is
+      // over the limit, so an error here would repeat for as long.
+      expect(spy).not.toHaveBeenCalled();
     } finally {
       spy.mockRestore();
     }
