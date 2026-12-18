@@ -184,6 +184,118 @@ describe('annotations model', () => {
     expect(readNotes(root)).toEqual([]);
   });
 
+  it('records who resolved a note and when, and forgets both on reopen', () => {
+    const root = post({});
+    const at = 1_700_000_100_000;
+    expect(
+      setResolved(
+        root,
+        'note-1',
+        true,
+        { id: 'you-1', name: ' Bo\u202e ' },
+        at,
+      ),
+    ).toBe(true);
+    const stored = root['n_note-1'];
+    expect(stored.resolvedBy).toEqual({ id: 'you-1', name: 'Bo' });
+    expect(stored.resolvedAt).toBe(BigInt(at));
+    let [note] = readNotes(root);
+    expect(note.resolvedBy).toEqual({ name: 'Bo' });
+    expect(note.resolvedAt).toBe(at);
+
+    expect(setResolved(root, 'note-1', false)).toBe(true);
+    expect('resolvedBy' in stored).toBe(false);
+    expect('resolvedAt' in stored).toBe(false);
+    [note] = readNotes(root);
+    expect(note.resolved).toBe(false);
+    expect('resolvedBy' in note).toBe(false);
+    expect('resolvedAt' in note).toBe(false);
+
+    // A resolver that is not a visitor is left out, and does not leave an
+    // earlier one standing; the time is still kept.
+    setResolved(root, 'note-1', true, { id: 'you-1', name: 'Bo' }, at);
+    setResolved(root, 'note-1', true, { id: 'a.b', name: 'Eve' }, at + 1);
+    [note] = readNotes(root);
+    expect('resolvedBy' in note).toBe(false);
+    expect(note.resolvedAt).toBe(at + 1);
+
+    // An unnamed resolver reads like an unnamed author.
+    setResolved(root, 'note-1', true, { id: 'you-1', name: '' }, at);
+    expect(readNotes(root)[0].resolvedBy).toEqual({ name: 'Anonymous' });
+    expect(setResolved(root, 'missing', true, { id: 'you-1', name: 'B' })).toBe(
+      false,
+    );
+  });
+
+  it('reads hostile resolvers and times without hiding the note', () => {
+    const note = (over: Record<string, unknown>) => ({
+      n_a: {
+        author: 'a',
+        name: 'Ada',
+        text: 'hello',
+        createdAt: 5,
+        x: 1,
+        y: 1,
+        strokes: [],
+        resolved: true,
+        ...over,
+      },
+    });
+    const throwing = {
+      get name(): string {
+        throw new Error('boom');
+      },
+    };
+    const cases: Array<[unknown, unknown]> = [
+      ['Ana', 'yesterday'],
+      [['Ana'], 1e20],
+      [{ name: 7 }, -Infinity],
+      [{ id: 'x' }, { valueOf: () => 5 }],
+      [null, BigInt('99999999999999999999')],
+      [throwing, NaN],
+    ];
+    for (const [resolvedBy, resolvedAt] of cases) {
+      const [view] = readNotes(note({ resolvedBy, resolvedAt }));
+      expect(view).toMatchObject({ text: 'hello', resolved: true });
+      expect('resolvedBy' in view).toBe(false);
+      expect('resolvedAt' in view).toBe(false);
+    }
+
+    const [long] = readNotes(
+      note({ resolvedBy: { name: '\u202e' + 'N'.repeat(500) }, resolvedAt: 9 }),
+    );
+    expect(long.resolvedBy!.name).toBe('N'.repeat(40));
+    expect(long.resolvedAt).toBe(9);
+
+    // A stale resolver on an open note is not read.
+    const [open] = readNotes(
+      note({ resolved: false, resolvedBy: { name: 'Ana' }, resolvedAt: 9 }),
+    );
+    expect('resolvedBy' in open).toBe(false);
+    expect('resolvedAt' in open).toBe(false);
+  });
+
+  it('cleans reply names like note names', () => {
+    const root = post({});
+    addReply(root, 'note-1', {
+      id: 'r1',
+      author: 'you-1',
+      name: '\u202eBo\u200b',
+      text: 'one',
+      createdAt: 5,
+    });
+    const replies = root['n_note-1'].replies as Record<string, unknown>;
+    replies.r2 = { author: 'b', name: 7, text: 'two', createdAt: 6 };
+    replies.r3 = {
+      author: 'c',
+      name: 'Z'.repeat(500),
+      text: 'three',
+      createdAt: 7,
+    };
+    const names = readNotes(root)[0].replies.map((r) => r.name);
+    expect(names).toEqual(['Bo', 'Anonymous', 'Z'.repeat(40)]);
+  });
+
   it('renders only the newest notes and replies, keeping their numbers', () => {
     const root = {} as AnnotationsRoot;
     for (let i = 0; i < maxNotes + 3; i++) {

@@ -78,7 +78,17 @@ export type NoteData = {
   strokes: Array<StoredStroke>;
   replies: Record<string, ReplyData>;
   resolved: boolean;
+  // Who resolved the note and when (epoch ms, a bigint), while it is
+  // resolved; reopening deletes both.
+  resolvedBy?: Resolver;
+  resolvedAt?: number | bigint;
 };
+
+/**
+ * `Resolver` is the visitor who resolved a note: their id and the name
+ * they went by then.
+ */
+export type Resolver = { id: string; name: string };
 
 export type ReplyData = {
   author: string;
@@ -132,6 +142,11 @@ export type NoteView = {
   // Replies past `maxReplies`, the oldest, left out.
   earlier: number;
   resolved: boolean;
+  // Who resolved the note and when, read only while it is resolved; absent
+  // when unknown (a note resolved by an older client, or a malformed
+  // value).
+  resolvedBy?: { name: string };
+  resolvedAt?: number;
   mine: boolean;
 };
 
@@ -420,15 +435,34 @@ export function addReply(
 
 /**
  * `setResolved` resolves or reopens a note. Anyone can, as in the example.
+ * Resolving records `by`, when it is a valid visitor, and the time `at`;
+ * reopening deletes both, so a later resolve never shows an earlier
+ * resolver.
  */
 export function setResolved(
   root: AnnotationsRoot,
   noteId: string,
   resolved: boolean,
+  by?: Resolver,
+  at: number = Date.now(),
 ): boolean {
   const note = entryOf(root, noteId);
   if (!note) return false;
   note.resolved = resolved;
+  if (!resolved) {
+    if (note.resolvedBy !== undefined) delete note.resolvedBy;
+    if (note.resolvedAt !== undefined) delete note.resolvedAt;
+    return true;
+  }
+  if (by && typeof by.id === 'string' && idPattern.test(by.id)) {
+    note.resolvedBy = {
+      id: by.id,
+      name: typeof by.name === 'string' ? cleanName(by.name) : '',
+    };
+  } else if (note.resolvedBy !== undefined) {
+    delete note.resolvedBy;
+  }
+  note.resolvedAt = BigInt(Number.isFinite(at) ? Math.floor(at) : Date.now());
   return true;
 }
 
@@ -552,6 +586,7 @@ function toView(
         ? Math.min(scale, Math.round(note.w))
         : 0,
     resolved: note.resolved === true,
+    ...(note.resolved === true ? readResolution(note) : {}),
     mine: !!viewerId && note.author === viewerId,
   };
   if (light) {
@@ -563,6 +598,32 @@ function toView(
   if (!text && strokes.length === 0) return undefined;
   const { replies, earlier } = readReplies(note.replies);
   return { ...base, strokes, replies, earlier };
+}
+
+/**
+ * `readResolution` reads who resolved a note and when. A field that is
+ * missing, malformed or throws on read is left out rather than hiding the
+ * note; the name gets the write-time cleaning.
+ */
+function readResolution(
+  note: Record<string, any>,
+): Pick<NoteView, 'resolvedBy' | 'resolvedAt'> {
+  const out: Pick<NoteView, 'resolvedBy' | 'resolvedAt'> = {};
+  try {
+    const by = note.resolvedBy;
+    if (isRecord(by) && typeof by.name === 'string') {
+      out.resolvedBy = { name: displayName(cleanName(by.name)) };
+    }
+  } catch {
+    // Left out.
+  }
+  try {
+    const at = toMillis(note.resolvedAt);
+    if (!Number.isNaN(at)) out.resolvedAt = at;
+  } catch {
+    // Left out.
+  }
+  return out;
 }
 
 /**
