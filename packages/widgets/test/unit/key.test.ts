@@ -15,6 +15,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
+  annotationsKeyPrefix,
   channelKeyFor,
   deriveDocumentKey,
   documentKeyMax,
@@ -256,5 +257,28 @@ describe('deriveDocumentKey with the presence prefix', () => {
     expect(isValidDocumentKey(key)).toBe(true);
     expect(key.slice(9)).toBe(deriveDocumentKey(page).slice(9));
     expect(key.slice(9)).toBe(deriveDocumentKey(page, viewsKeyPrefix).slice(6));
+  });
+});
+
+describe('deriveDocumentKey with the annotations prefix', () => {
+  it('differs from the other keys of the page only in the prefix', () => {
+    const page = { host: 'blog.example.com', pathname: '/posts/hello world' };
+    const key = deriveDocumentKey(page, annotationsKeyPrefix);
+    expect(key).toBe(
+      'annotations-blog.example.com-posts-hello-world' +
+        '-' +
+        hash32('blog.example.com/posts/hello world'),
+    );
+    expect(isValidDocumentKey(key)).toBe(true);
+    expect(key.slice(12)).toBe(
+      deriveDocumentKey(page, presenceKeyPrefix).slice(9),
+    );
+  });
+
+  it('still fits 120 characters for a long path', () => {
+    const page = { host: 'example.com', pathname: '/' + 'a'.repeat(300) };
+    const key = deriveDocumentKey(page, annotationsKeyPrefix);
+    expect(key.length).toBe(documentKeyMax);
+    expect(key.startsWith('annotations-example.com-aaa')).toBe(true);
   });
 });
