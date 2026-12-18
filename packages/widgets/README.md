@@ -259,9 +259,9 @@ note onto the next one. Anyone with the API key can write a selector, so the
 widget only looks up selectors of the shape it writes.
 
 Give landmark sections an `id`: an `id` anchor survives anything but
-removing the element or its `id`. A note with no anchor, or whose element is gone, stays at
-fractions of `area`'s width and height, plus the width `area` had when it
-was drawn; when a viewer's `area` is more than 10% narrower or wider, that
+removing the element or its `id`. A note with no anchor, or whose element
+is gone, stays at fractions of `area`'s width and height, plus the width
+`area` had when it was drawn; when a viewer's `area` is more than 10% narrower or wider, that
 marker is dashed and the card says the sketch may not line up. Anchored
 notes are never dashed. Like presence, pick an `area` that scrolls with the
 page itself, not inside a nested scroller. If `area` matches nothing yet,

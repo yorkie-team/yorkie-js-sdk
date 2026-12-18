@@ -85,6 +85,13 @@ that others watch grow live and can replay stroke by stroke. Ported from
       fractions as the fallback (9e19549ad)
 - [x] Path anchors carry a hash of the element's opening text and find their
       own element when siblings are inserted or removed before it (a75522989)
+- [x] One review pass on the merged code: a selector of ambiguous hex
+      escapes hung the id pattern (now an escape ends in a space and a
+      selector starts with `:scope` or `#id`), hashes past int32 came back
+      from Yorkie as bigints (now 31 bits), every scroll frame re-ran every
+      selector (now kept until the area's children change), and a spot that
+      scrolled away before Post lost its anchor (now taken when set)
+      (5a860370c)
 - [x] Browser check at 1280, 600 and 390 px: each anchored marker within
       0.1 px of its paragraph, where area fractions alone were off by up to
       39 px at 390; a paragraph inserted live kept the marker on its own
