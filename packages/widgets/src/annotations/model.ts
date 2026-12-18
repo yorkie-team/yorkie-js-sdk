@@ -34,6 +34,8 @@ export const scale = 100000;
 export const textMax = bodyMax;
 export const maxStrokes = 40;
 export const maxPoints = 4000;
+// The longest an anchor's selector is, written or read (anchor.ts builds it).
+export const maxSelector = 300;
 // The most notes, and replies on one note, that are rendered: the newest.
 export const maxNotes = 200;
 export const maxReplies = 100;
@@ -63,6 +65,18 @@ export type StoredStroke = {
 };
 
 /**
+ * `Anchor` ties a note to the page element it was pinned on: `sel` finds the
+ * element inside `area` (see `anchor.ts`), and (`fx`, `fy`) is the note's
+ * point as a fraction of that element's box, in `scale` units. `h` is the
+ * area's height in pixels when the note was posted, like the note's `w` for
+ * its width: a sketch is stored as fractions of the area, so with both it is
+ * drawn at the size it was drawn at, moved with its element. The note's `x`
+ * and `y` stay, as where it was drawn and where it lands when the element is
+ * gone.
+ */
+export type Anchor = { sel: string; fx: number; fy: number; h?: number };
+
+/**
  * `NoteData` is one note as stored, under `n_<id>`. `createdAt` is epoch
  * milliseconds on the author's clock, written as a bigint (a Yorkie Long).
  */
@@ -75,6 +89,9 @@ export type NoteData = {
   x: number;
   y: number;
   w: number;
+  // Absent on notes posted without one, or where no element was under the
+  // note's spot.
+  anchor?: Anchor;
   strokes: Array<StoredStroke>;
   replies: Record<string, ReplyData>;
   resolved: boolean;
@@ -137,6 +154,8 @@ export type NoteView = {
   x: number;
   y: number;
   w: number;
+  // Where the note was pinned on the page, when it holds a usable anchor.
+  anchor?: Anchor;
   strokes: Array<Stroke>;
   replies: Array<ReplyView>;
   // Replies past `maxReplies`, the oldest, left out.
@@ -164,6 +183,7 @@ export type NoteInput = {
   x: number;
   y: number;
   w: number;
+  anchor?: Anchor;
   strokes: ReadonlyArray<Stroke>;
 };
 
@@ -212,6 +232,34 @@ export function toUnit(px: number, size: number): number {
  */
 export function fromUnit(value: number, size: number): number {
   return (value / scale) * size;
+}
+
+/**
+ * `readAnchor` reads a note's anchor: a selector no longer than
+ * `maxSelector` and two finite fractions within `scale`, and the area's
+ * height when posted if that is a positive number. Anything else, and
+ * anything that throws on read, is no anchor (an unusable height is only
+ * left out). How the selector is resolved is `anchor.ts`'s to guard.
+ */
+export function readAnchor(raw: unknown): Anchor | undefined {
+  try {
+    if (!isRecord(raw)) return undefined;
+    const { sel, fx, fy, h } = raw;
+    if (typeof sel !== 'string' || sel === '' || sel.length > maxSelector) {
+      return undefined;
+    }
+    for (const f of [fx, fy]) {
+      if (typeof f !== 'number' || !Number.isFinite(f)) return undefined;
+      if (f < 0 || f > scale) return undefined;
+    }
+    const anchor: Anchor = { sel, fx: Math.round(fx), fy: Math.round(fy) };
+    if (typeof h === 'number' && Number.isFinite(h) && h > 0) {
+      anchor.h = Math.min(scale, Math.max(1, Math.round(h)));
+    }
+    return anchor;
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -380,6 +428,7 @@ export function addNote(root: AnnotationsRoot, input: NoteInput): boolean {
     ? Math.floor(input.createdAt)
     : Date.now();
   const width = Number.isFinite(input.w) ? Math.round(input.w) : 0;
+  const anchor = readAnchor(input.anchor);
   root[key] = {
     author: input.author,
     name: cleanName(input.name),
@@ -389,6 +438,8 @@ export function addNote(root: AnnotationsRoot, input: NoteInput): boolean {
     x,
     y,
     w: Math.min(scale, Math.max(0, width)),
+    // Written with the note, never as a later edit: a note never moves.
+    ...(anchor ? { anchor } : {}),
     strokes: strokes.map(encodeStroke),
     replies: {},
     resolved: false,
@@ -573,6 +624,7 @@ function toView(
   const name = displayName(
     typeof note.name === 'string' ? cleanName(note.name) : '',
   );
+  const anchor = readAnchor(note.anchor);
   const base = {
     id,
     authorId: note.author,
@@ -586,6 +638,7 @@ function toView(
       typeof note.w === 'number' && Number.isFinite(note.w) && note.w > 0
         ? Math.min(scale, Math.round(note.w))
         : 0,
+    ...(anchor ? { anchor } : {}),
     resolved: note.resolved === true,
     ...(note.resolved === true ? readResolution(note) : {}),
     mine: !!viewerId && note.author === viewerId,

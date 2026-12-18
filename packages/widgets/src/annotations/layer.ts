@@ -16,9 +16,11 @@
 import { AreaLayer } from '../area-layer';
 import { el } from '../dom';
 import { textOn } from '../presence/names';
+import { AnchorWatch, findAnchor, resolveAnchor } from './anchor';
 import { ComposeCard, composing, NoteCard } from './card';
 import { layerStyles } from './layer-styles';
 import {
+  type Anchor,
   anchorOf,
   boundsOf,
   type Bounds,
@@ -99,6 +101,8 @@ export type PostInput = {
   x: number;
   y: number;
   w: number;
+  // The element the note's spot was on, when there was one.
+  anchor?: Anchor;
   strokes: Array<Stroke>;
 };
 
@@ -160,6 +164,28 @@ type Tap = { pointerId: number; x: number; y: number; slop: number };
 type Marker = { li: HTMLLIElement; button: HTMLButtonElement };
 
 /**
+ * `Frame` is the box, in area pixels, that a note's `scale` units map onto.
+ * The area's own box is the frame of a note at its fractions of the area.
+ */
+type Frame = { left: number; top: number; width: number; height: number };
+
+/**
+ * `Placement` is where a note lands now, in area pixels: its spot (`x`,
+ * `y`) and the frame its sketch is drawn in. A note that found its anchored
+ * element is `anchored`, in place by construction: its spot is on the
+ * element, and its sketch keeps the size it was drawn at, moved so its spot
+ * is there. One that did not, or has none, stays at its fractions of the
+ * area, which drift with the area's width.
+ */
+type Placement = {
+  x: number;
+  y: number;
+  frame: Frame;
+  anchored: boolean;
+  element?: Element;
+};
+
+/**
  * `AnnotationsLayer` draws the notes over `area` and lets the visitor add
  * one. It lives in a host on `document.body` (see `AreaLayer`):
  *
@@ -194,6 +220,9 @@ export class AnnotationsLayer {
   // A posted sketch never changes, and the stroke cache hands back the
   // same array for it, so its box is measured once.
   private bounds = new WeakMap<Array<Stroke>, Bounds | undefined>();
+  // Where each note lands, worked out once per placed frame.
+  private placements = new Map<string, Placement>();
+  private readonly anchors: AnchorWatch;
   private markers = new Map<string, Marker>();
   private visitors: Array<{ clientID: string; visitor: Visitor }> = [];
   private tags = new Map<string, HTMLElement>();
@@ -238,6 +267,10 @@ export class AnnotationsLayer {
     this.drawing = options.canDraw;
     this.motion = window.matchMedia?.('(prefers-reduced-motion: reduce)');
     this.reducedMotion = !!this.motion?.matches;
+    // Elements added or removed under the area, or anchored ones resized:
+    // every note is placed again next frame, and the canvas is redrawn when
+    // a sketch moved.
+    this.anchors = new AnchorWatch(this.queuePlace);
     this.layer = new AreaLayer({
       tag: 'yorkie-annotations-layer',
       styles: layerStyles,
@@ -335,6 +368,7 @@ export class AnnotationsLayer {
     if (this.destroyed) return;
     this.notes = notes;
     this.byId = new Map(notes.map((n) => [n.id, n]));
+    this.refreshPlacements();
     for (const note of notes) {
       if (!this.bounds.has(note.strokes)) {
         this.bounds.set(note.strokes, boundsOf(note.strokes));
@@ -526,6 +560,7 @@ export class AnnotationsLayer {
     cancelAnimationFrame(this.frame);
     clearTimeout(this.areaRetry);
     clearTimeout(this.armTimer);
+    this.anchors.destroy();
     window.removeEventListener('resize', this.onResize);
     window.removeEventListener('scroll', this.onScroll, true);
     window.removeEventListener('pointerup', this.onUp, true);
@@ -606,13 +641,32 @@ export class AnnotationsLayer {
   }
 
   /**
-   * `markerPoint` is where a note's marker sits, in area pixels: at its
-   * anchor, or beside a sketch's box, kept inside the area.
+   * `markerPoint` is where a marker sits for a spot (`x`, `y`) in `scale`
+   * units, in area pixels: at the spot, or beside a sketch's box, kept
+   * inside the area.
    */
   private markerPoint(x: number, y: number, sketch: boolean) {
     const { width, height } = this.layer;
-    let px = fromUnit(x, width) + (sketch ? sketchOffset : 0);
-    let py = fromUnit(y, height) - (sketch ? sketchOffset : 0);
+    return this.markerAt(fromUnit(x, width), fromUnit(y, height), sketch);
+  }
+
+  /**
+   * `notePoint` is where a note's marker sits: at its anchored element's
+   * spot while it is found, else at its fractions of the area.
+   */
+  private notePoint(note: NoteView) {
+    const { x, y } = this.placementOf(note);
+    return this.markerAt(x, y, note.strokes.length > 0);
+  }
+
+  /**
+   * `markerAt` keeps a marker for the spot (`x`, `y`), in area pixels,
+   * inside the area.
+   */
+  private markerAt(x: number, y: number, sketch: boolean) {
+    const { width, height } = this.layer;
+    let px = x + (sketch ? sketchOffset : 0);
+    let py = y - (sketch ? sketchOffset : 0);
     px = Math.min(
       Math.max(px, markerRadius),
       Math.max(markerRadius, width - markerRadius),
@@ -630,16 +684,138 @@ export class AnnotationsLayer {
     for (const note of this.notes) {
       const marker = this.markers.get(note.id);
       if (!marker) continue;
-      const at = this.markerPoint(note.x, note.y, note.strokes.length > 0);
+      const at = this.notePoint(note);
       marker.li.style.transform = `translate(${at.x}px, ${at.y}px)`;
-      marker.button.classList.toggle(
-        'drift',
-        drift(note.w, width) > driftLimit,
-      );
+      marker.button.classList.toggle('drift', this.drifts(note));
     }
     this.placePending();
     this.placeTags();
     this.placeCards();
+  }
+
+  /**
+   * `placementOf` is where `note` lands in this frame: on its anchored
+   * element's spot while the selector finds an element with a box inside
+   * the area, else at its fractions of the area.
+   */
+  private placementOf(note: NoteView): Placement {
+    let placed = this.placements.get(note.id);
+    if (!placed) {
+      placed = this.placeNote(note, this.layer.rect());
+      this.placements.set(note.id, placed);
+    }
+    return placed;
+  }
+
+  private placeNote(
+    note: NoteView,
+    rect: { left: number; top: number },
+  ): Placement {
+    const { width, height } = this.layer;
+    const area = this.layer.area;
+    const found =
+      note.anchor && width > 0 && area?.isConnected
+        ? resolveAnchor(area, note.anchor)
+        : undefined;
+    if (!found) {
+      const frame = { left: 0, top: 0, width, height };
+      return {
+        x: fromUnit(note.x, width),
+        y: fromUnit(note.y, height),
+        frame,
+        anchored: false,
+      };
+    }
+    const at = { x: found.x - rect.left, y: found.y - rect.top };
+    // The sketch is translated, never scaled: drawn in the size the area
+    // had when it was posted, which the note and its anchor kept, with its
+    // spot moved onto the element's. A note without them is drawn at the
+    // area's scale, as an unanchored one is.
+    const drawn = {
+      width: note.w > 0 && note.anchor?.h ? note.w : width,
+      height: note.w > 0 && note.anchor?.h ? note.anchor.h : height,
+    };
+    return {
+      ...at,
+      frame: {
+        left: at.x - fromUnit(note.x, drawn.width),
+        top: at.y - fromUnit(note.y, drawn.height),
+        ...drawn,
+      },
+      anchored: true,
+      element: found.element,
+    };
+  }
+
+  /**
+   * `refreshPlacements` works out every note's placement again, once per
+   * placed frame, so the markers, cards and sketches of a frame agree. It
+   * redraws the canvas when a sketch moved, and follows the anchored
+   * elements for resizes.
+   */
+  private refreshPlacements(): void {
+    const before = this.placements;
+    const rect = this.layer.rect();
+    this.placements = new Map();
+    const elements = new Set<Element>();
+    for (const note of this.notes) {
+      const placed = this.placeNote(note, rect);
+      this.placements.set(note.id, placed);
+      if (placed.element) elements.add(placed.element);
+      const was = before.get(note.id);
+      if (
+        note.strokes.length > 0 &&
+        !(was && sameFrame(was.frame, placed.frame))
+      ) {
+        this.canvasDirty = true;
+      }
+    }
+    this.anchors.update(this.layer.area, elements);
+    // The open card says whether its note may not line up, which a note
+    // that found or lost its element changes without the area resizing.
+    const open = this.openId ? this.byId.get(this.openId) : undefined;
+    const was = open ? before.get(open.id) : undefined;
+    if (
+      open &&
+      was &&
+      was.anchored !== this.placements.get(open.id)?.anchored
+    ) {
+      this.showCard(open);
+    }
+  }
+
+  /**
+   * `drifts` reports whether a note may not line up: it fell back to its
+   * fractions of an area whose width is not the one it was drawn at. An
+   * anchored note is in place by construction.
+   */
+  private drifts(note: NoteView): boolean {
+    return (
+      !this.placementOf(note).anchored &&
+      drift(note.w, this.layer.width) > driftLimit
+    );
+  }
+
+  /**
+   * `pinAnchor` anchors a draft's spot to the page element under it, or is
+   * undefined when there is none (the spot is off screen, or only the area
+   * is there).
+   */
+  private pinAnchor(draft: Draft): Anchor | undefined {
+    const area = this.layer.area;
+    const rect = this.layer.rect();
+    if (!area?.isConnected || !(rect.width > 0 && rect.height > 0)) {
+      return undefined;
+    }
+    const found = findAnchor(
+      area,
+      rect.left + fromUnit(draft.x, rect.width),
+      rect.top + fromUnit(draft.y, rect.height),
+      [this.layer.host, this.options.strip],
+    );
+    // The area's height goes with the anchor, as its width goes with the
+    // note, so a sketch keeps its size on a page that reflows.
+    return found && { ...found, h: Math.round(rect.height) };
   }
 
   /**
@@ -720,18 +896,31 @@ export class AnnotationsLayer {
 
   /**
    * `sketchBox` is the box around `strokes` in area pixels, padded, or
-   * undefined for a pin.
+   * undefined for a pin. The strokes are in the area's frame, unless the
+   * sketch of an anchored note is drawn in its own.
    */
-  private sketchBox(strokes: Array<Stroke>): Bounds | undefined {
+  private sketchBox(strokes: Array<Stroke>, frame?: Frame): Bounds | undefined {
     const units = this.bounds.get(strokes) ?? boundsOf(strokes);
     if (!units) return undefined;
-    const { width, height } = this.layer;
-    return {
-      minX: fromUnit(units.minX, width) - sketchPad,
-      minY: fromUnit(units.minY, height) - sketchPad,
-      maxX: fromUnit(units.maxX, width) + sketchPad,
-      maxY: fromUnit(units.maxY, height) + sketchPad,
+    const { left, top, width, height } = frame ?? {
+      left: 0,
+      top: 0,
+      width: this.layer.width,
+      height: this.layer.height,
     };
+    return {
+      minX: left + fromUnit(units.minX, width) - sketchPad,
+      minY: top + fromUnit(units.minY, height) - sketchPad,
+      maxX: left + fromUnit(units.maxX, width) + sketchPad,
+      maxY: top + fromUnit(units.maxY, height) + sketchPad,
+    };
+  }
+
+  /**
+   * `noteBox` is `sketchBox` of a posted note, where it is placed now.
+   */
+  private noteBox(note: NoteView): Bounds | undefined {
+    return this.sketchBox(note.strokes, this.placementOf(note).frame);
   }
 
   /**
@@ -743,7 +932,7 @@ export class AnnotationsLayer {
   private revealSketch(note: NoteView): void {
     const card = this.noteCard.el;
     if (card.hidden || !card.classList.contains('docked')) return;
-    const box = this.sketchBox(note.strokes);
+    const box = this.noteBox(note);
     if (!box) return;
     const rect = this.layer.rect();
     const free = card.getBoundingClientRect().top - edge;
@@ -765,8 +954,8 @@ export class AnnotationsLayer {
    */
   private scrollToNote(note: NoteView): void {
     const rect = this.layer.rect();
-    const at = this.markerPoint(note.x, note.y, note.strokes.length > 0);
-    const box = this.sketchBox(note.strokes);
+    const at = this.notePoint(note);
+    const box = this.noteBox(note);
     const top = rect.top + Math.min(at.y - markerRadius, box?.minY ?? Infinity);
     const bottom =
       rect.top + Math.max(at.y + markerRadius, box?.maxY ?? -Infinity);
@@ -792,10 +981,7 @@ export class AnnotationsLayer {
     this.noteCard.show(note, {
       playing: this.replay?.id === note.id,
       canReplay: note.strokes.length > 0 && !this.reducedMotion,
-      drift:
-        drift(note.w, width) > driftLimit
-          ? { drawn: note.w, now: width }
-          : undefined,
+      drift: this.drifts(note) ? { drawn: note.w, now: width } : undefined,
       // Its place among the open notes, from 1; 0 for a resolved note.
       position: {
         index: open.findIndex((n) => n.id === note.id) + 1,
@@ -836,8 +1022,8 @@ export class AnnotationsLayer {
     const rect = this.layer.rect();
     const note = this.openId ? this.byId.get(this.openId) : undefined;
     if (note) {
-      const at = this.markerPoint(note.x, note.y, note.strokes.length > 0);
-      const box = this.sketchBox(note.strokes);
+      const at = this.notePoint(note);
+      const box = this.noteBox(note);
       this.placeCard(this.noteCard.el, at, box, rect, docked);
     }
     const draft = this.currentDraft();
@@ -1045,12 +1231,14 @@ export class AnnotationsLayer {
       this.compose.focus();
       return false;
     }
+    const anchor = this.pinAnchor(draft);
     const posted = this.options.post({
       name,
       text,
       x: draft.x,
       y: draft.y,
       w: Math.round(this.layer.width),
+      ...(anchor ? { anchor } : {}),
       strokes: draft.strokes,
     });
     if (!posted) {
@@ -1620,6 +1808,7 @@ export class AnnotationsLayer {
     if (this.placeQueued) {
       this.placeQueued = false;
       const resized = this.layer.place();
+      this.refreshPlacements();
       this.placeMarkers();
       this.clipStrip();
       // An area that is not on the page yet is looked up again soon.
@@ -1720,10 +1909,26 @@ export class AnnotationsLayer {
       for (const note of this.notes) {
         const open = note.id === this.openId;
         if (note.resolved && !open) continue;
-        if (!this.onScreen(this.bounds.get(note.strokes), box, w, h)) continue;
+        // An anchored sketch moves with its element, at its own size.
+        const { frame } = this.placementOf(note);
+        const shifted: Box = {
+          left: box.left + frame.left,
+          top: box.top + frame.top,
+          width: frame.width,
+          height: frame.height,
+        };
+        if (!this.onScreen(this.bounds.get(note.strokes), shifted, w, h)) {
+          continue;
+        }
         const replay = this.replay?.id === note.id ? this.replay : undefined;
         note.strokes.forEach((stroke, i) =>
-          drawStroke(ctx, stroke, box, replay?.timeline.times[i], replay?.t),
+          drawStroke(
+            ctx,
+            stroke,
+            shifted,
+            replay?.timeline.times[i],
+            replay?.t,
+          ),
         );
       }
       for (const { visitor } of this.visitors) {
@@ -1756,6 +1961,19 @@ export class AnnotationsLayer {
     const bottom = box.top + fromUnit(bounds.maxY, box.height) + pad;
     return right >= 0 && left <= w && bottom >= 0 && top <= h;
   }
+}
+
+/**
+ * `sameFrame` reports whether two frames put a sketch in the same place, to
+ * a hundredth of a pixel.
+ */
+function sameFrame(a: Frame, b: Frame): boolean {
+  return (
+    Math.abs(a.left - b.left) < 0.01 &&
+    Math.abs(a.top - b.top) < 0.01 &&
+    Math.abs(a.width - b.width) < 0.01 &&
+    Math.abs(a.height - b.height) < 0.01
+  );
 }
 
 /**

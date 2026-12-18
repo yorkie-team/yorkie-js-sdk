@@ -80,6 +80,26 @@ function freshKey(id: string): string {
   return `annotations-el-${id}-${Date.now()}`.replace(/[^\w.-]/g, '-');
 }
 
+/**
+ * `setRect` gives `el` a fixed client rect; jsdom has no layout.
+ */
+function setRect(
+  el: HTMLElement,
+  { left = 0, top = 0, width = 0, height = 0 },
+): void {
+  el.getBoundingClientRect = () =>
+    ({
+      left,
+      top,
+      width,
+      height,
+      x: left,
+      y: top,
+      right: left + width,
+      bottom: top + height,
+    }) as DOMRect;
+}
+
 const root = (node: HTMLElement) => node.shadowRoot!;
 const phase = (node: HTMLElement) =>
   root(node).querySelector('.w')!.getAttribute('data-phase');
@@ -204,6 +224,91 @@ describe('<yorkie-annotations> against a server', () => {
     expect(a.write((r) => a.lib!.removeNote(r, noteId, me))).toBe(true);
     await waitFor(() => sr(b) === '0 open notes.');
     expect(markers(b)).toEqual([]);
+  });
+
+  it('syncs an anchored note, and each visitor sees it on their own element', async ({
+    task,
+  }) => {
+    const key = freshKey(task.id);
+    const main = document.createElement('main');
+    const para = document.createElement('p');
+    para.id = 'para';
+    main.append(para);
+    document.body.append(main);
+    setRect(main, { width: 1000, height: 1000 });
+    setRect(para, { left: 200, top: 350, width: 400, height: 100 });
+    const a = mount(key);
+    const b = mount(key);
+    await waitFor(() => ready(a) && ready(b));
+    const marker = (node: Element) =>
+      layerOf(node)?.querySelector<HTMLElement>('.markers li')?.style.transform;
+
+    // A quarter across the paragraph, halfway down; the area fractions are
+    // the fallback and stay in the note.
+    const anchor = { sel: '#para', fx: 25000, fy: 50000, h: 1000 };
+    expect(
+      a.post({
+        name: 'Ada',
+        text: 'Move this left',
+        x: 30000,
+        y: 40000,
+        w: 1000,
+        anchor,
+        strokes: [],
+      }),
+    ).toBe(true);
+    await waitFor(() => sr(b) === '1 open note.');
+    const [id] = Object.keys(json(b));
+    expect(json(b)[id]).toMatchObject({ x: 30000, y: 40000, w: 1000, anchor });
+    await waitFor(() => marker(b) === 'translate(300px, 400px)');
+    await waitFor(() => marker(a) === 'translate(300px, 400px)');
+
+    // The page reflowed: the note follows its paragraph, and is not marked
+    // as drawn at another width.
+    setRect(para, { left: 20, top: 700, width: 100, height: 240 });
+    window.dispatchEvent(new Event('resize'));
+    await waitFor(() => marker(b) === 'translate(45px, 820px)');
+    expect(layerOf(b)!.querySelector('.marker.drift')).toBeNull();
+
+    // Anchors are written by anyone with the key; hostile ones are read as
+    // none, and their notes still render at their fractions of the area.
+    expect(
+      a.write((root) => {
+        const hostile = (text: string, over: Record<string, unknown>) => ({
+          author: 'x',
+          name: 'Mallory',
+          color: coral,
+          text,
+          createdAt: Date.now(),
+          x: 50000,
+          y: 25000,
+          w: 1000,
+          strokes: [],
+          replies: {},
+          resolved: false,
+          ...over,
+        });
+        root.n_has = hostile('has', {
+          anchor: { sel: 'p:has(> b)', fx: 1, fy: 1 },
+        });
+        root.n_long = hostile('long', {
+          anchor: { sel: 'p '.repeat(4000), fx: 1, fy: 1 },
+        });
+        root.n_nan = hostile('nan', {
+          anchor: { sel: '#para', fx: 'NaN', fy: 1 },
+        });
+        root.n_list = hostile('list', { anchor: ['#para'] });
+        return true;
+      }),
+    ).toBe(true);
+    await waitFor(() => sr(b) === '5 open notes.');
+    expect(markers(b)).toHaveLength(5);
+    const placed = [
+      ...layerOf(b)!.querySelectorAll<HTMLElement>('.markers li'),
+    ].map((li) => li.style.transform);
+    expect(placed.filter((t) => t === 'translate(500px, 250px)')).toHaveLength(
+      4,
+    );
   });
 
   it('drops a draft when its author leaves without posting', async ({

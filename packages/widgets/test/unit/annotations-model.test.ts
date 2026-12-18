@@ -24,6 +24,7 @@ import {
   maxNotes,
   maxPoints,
   maxReplies,
+  maxSelector,
   maxStrokes,
   type NoteInput,
   readNotes,
@@ -496,5 +497,70 @@ describe('annotations model', () => {
     expect(toUnit(2000, 960)).toBe(scale);
     expect(toUnit(5, 0)).toBe(0);
     expect(fromUnit(scale / 4, 800)).toBe(200);
+  });
+});
+
+describe('annotations model: anchors', () => {
+  const anchor = { sel: '#intro > p:nth-of-type(2)', fx: 25000, fy: 50000 };
+
+  it('stores an anchor with the note and reads it back', () => {
+    const root = post({ anchor });
+    // Next to the note's own position, which stays as the fallback.
+    expect(root['n_note-1']).toMatchObject({ x: 50000, y: 25000, anchor });
+    const [view] = readNotes(root, 'me-1');
+    expect(view.anchor).toEqual(anchor);
+    expect(view).toMatchObject({ x: 50000, y: 25000 });
+  });
+
+  it('writes no anchor key for a note without one', () => {
+    const root = post({});
+    expect('anchor' in root['n_note-1']).toBe(false);
+    expect('anchor' in readNotes(root)[0]).toBe(false);
+  });
+
+  it('writes an anchor the reader would read, and drops the rest', () => {
+    const long = { sel: 'x'.repeat(maxSelector + 1), fx: 1, fy: 1 };
+    const out = { sel: '#a', fx: scale + 1, fy: 1 };
+    const root = post(
+      { id: 'a', anchor: { sel: '#a', fx: 10.4, fy: 20.6 } },
+      { id: 'b', anchor: long },
+      { id: 'c', anchor: out },
+      { id: 'd', anchor: { sel: '#a', fx: NaN, fy: 0 } },
+    );
+    expect(root['n_a'].anchor).toEqual({ sel: '#a', fx: 10, fy: 21 });
+    // The notes post all the same, with no anchor.
+    for (const id of ['b', 'c', 'd']) {
+      expect(root[`n_${id}`]).toBeDefined();
+      expect('anchor' in root[`n_${id}`]).toBe(false);
+    }
+  });
+
+  it('reads a hostile stored anchor as none, keeping the note', () => {
+    const root = post({ id: 'a' }, { id: 'b' }, { id: 'c' }, { id: 'd' });
+    const stored = root as unknown as Record<string, Record<string, unknown>>;
+    stored['n_a'].anchor = 'section > p';
+    stored['n_b'].anchor = {
+      sel: ':has(*) '.repeat(100),
+      fx: 5,
+      fy: 5,
+    };
+    stored['n_c'].anchor = { sel: '#a', fx: -4, fy: Infinity };
+    stored['n_d'].anchor = {
+      get sel(): string {
+        throw new Error('boom');
+      },
+      fx: 1,
+      fy: 1,
+    };
+    const views = readNotes(root);
+    expect(views).toHaveLength(4);
+    // The model keeps only what is within the cap; whether a short
+    // selector is safe to run is checked where it is looked up (anchor.ts).
+    expect(views.map((v) => v.anchor)).toEqual([
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+    ]);
   });
 });

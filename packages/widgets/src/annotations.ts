@@ -1150,6 +1150,7 @@ export class YorkieAnnotations extends HTMLElement {
           x: input.x,
           y: input.y,
           w: input.w,
+          anchor: input.anchor,
           strokes: input.strokes,
         });
         if (posted) presence.set({ name, draft: null } as Indexable);
