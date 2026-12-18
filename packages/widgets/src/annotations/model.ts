@@ -70,11 +70,19 @@ export type StoredStroke = {
  * point as a fraction of that element's box, in `scale` units. `h` is the
  * area's height in pixels when the note was posted, like the note's `w` for
  * its width: a sketch is stored as fractions of the area, so with both it is
- * drawn at the size it was drawn at, moved with its element. The note's `x`
- * and `y` stay, as where it was drawn and where it lands when the element is
- * gone.
+ * drawn at the size it was drawn at, moved with its element. `k` is a hash
+ * of the element's tag and opening text, kept for a path selector: a
+ * sibling inserted before the element moves the path onto another one, and
+ * `k` tells them apart. The note's `x` and `y` stay, as where it was drawn
+ * and where it lands when the element is gone.
  */
-export type Anchor = { sel: string; fx: number; fy: number; h?: number };
+export type Anchor = {
+  sel: string;
+  fx: number;
+  fy: number;
+  h?: number;
+  k?: number;
+};
 
 /**
  * `NoteData` is one note as stored, under `n_<id>`. `createdAt` is epoch
@@ -236,15 +244,15 @@ export function fromUnit(value: number, size: number): number {
 
 /**
  * `readAnchor` reads a note's anchor: a selector no longer than
- * `maxSelector` and two finite fractions within `scale`, and the area's
- * height when posted if that is a positive number. Anything else, and
- * anything that throws on read, is no anchor (an unusable height is only
- * left out). How the selector is resolved is `anchor.ts`'s to guard.
+ * `maxSelector` and two finite fractions within `scale`, the area's height
+ * when posted if that is a positive number, and the element's hash if it is
+ * a 32-bit unsigned integer. Anything else, and anything that throws on
+ * read, is no anchor (an unusable height or hash is only left out). How the selector is resolved is `anchor.ts`'s to guard.
  */
 export function readAnchor(raw: unknown): Anchor | undefined {
   try {
     if (!isRecord(raw)) return undefined;
-    const { sel, fx, fy, h } = raw;
+    const { sel, fx, fy, h, k } = raw;
     if (typeof sel !== 'string' || sel === '' || sel.length > maxSelector) {
       return undefined;
     }
@@ -255,6 +263,14 @@ export function readAnchor(raw: unknown): Anchor | undefined {
     const anchor: Anchor = { sel, fx: Math.round(fx), fy: Math.round(fy) };
     if (typeof h === 'number' && Number.isFinite(h) && h > 0) {
       anchor.h = Math.min(scale, Math.max(1, Math.round(h)));
+    }
+    if (
+      typeof k === 'number' &&
+      Number.isInteger(k) &&
+      k >= 0 &&
+      k <= 0xffffffff
+    ) {
+      anchor.k = k;
     }
     return anchor;
   } catch {

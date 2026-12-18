@@ -155,6 +155,40 @@ function hasStableBox(el: Element): boolean {
   return getComputedStyle(el).display !== 'inline';
 }
 
+// How much of an element's opening text its fingerprint reads.
+const fingerprintText = 80;
+
+/**
+ * `fingerprint` hashes `el`'s tag and the first `fingerprintText`
+ * characters of its text, whitespace collapsed (FNV-1a, 32 bits). It tells
+ * a path-anchored element from the sibling a path lands on after another
+ * one is inserted before it. Only text nodes up to the limit are read, so a
+ * long section costs no more than a paragraph.
+ */
+export function fingerprint(el: Element): number {
+  let text = '';
+  const walker = el.ownerDocument.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  for (let n = walker.nextNode(); n && text.length < fingerprintText; ) {
+    text += n.nodeValue ?? '';
+    n = walker.nextNode();
+  }
+  const key = `${el.localName}|${text.replace(/\s+/g, ' ').trim().slice(0, fingerprintText)}`;
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < key.length; i++) {
+    hash ^= key.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return hash >>> 0;
+}
+
+/**
+ * `isPath` reports whether `sel` names its element by position
+ * (`:nth-of-type` steps) rather than by an `id` alone.
+ */
+function isPath(sel: string): boolean {
+  return sel.includes(' > ') || sel.startsWith(':scope');
+}
+
 /**
  * `anchorAt` anchors the client point (`x`, `y`) to `el`, or is undefined
  * when `el` has no stable, non-empty box around the point or no selector.
@@ -182,6 +216,7 @@ export function anchorAt(
     sel,
     fx: toUnit(x - box.left, box.width),
     fy: toUnit(y - box.top, box.height),
+    ...(isPath(sel) ? { k: fingerprint(el) } : {}),
   };
 }
 
@@ -252,16 +287,41 @@ export function resolveElement(
   }
 }
 
+// The most siblings `siblingWith` hashes looking for a moved element.
+const maxSiblings = 64;
+
+/**
+ * `siblingWith` is the sibling of `el` with its tag whose fingerprint is
+ * `k`: where a path-anchored element went when siblings were inserted or
+ * removed before it. Undefined when none is, or `el` has too many.
+ */
+function siblingWith(el: Element, k: number): Element | undefined {
+  const siblings = el.parentElement
+    ? Array.from(el.parentElement.children)
+    : [];
+  if (siblings.length > maxSiblings) return undefined;
+  return siblings.find(
+    (s) => s !== el && s.localName === el.localName && fingerprint(s) === k,
+  );
+}
+
 /**
  * `resolveAnchor` finds an anchor's element and puts the note's spot in
- * its box. It is undefined when the element is gone or has no box, and
- * the note stays at its fractions of the area.
+ * its box. When a path finds an element whose fingerprint differs, the
+ * sibling that matches is the one (siblings were inserted or removed
+ * before it). It is undefined when the element is gone, has no box, or
+ * matches nowhere, and the note stays at its fractions of the area.
  */
 export function resolveAnchor(
   area: Element,
   anchor: Anchor,
 ): Resolved | undefined {
-  const element = resolveElement(area, anchor.sel);
+  const found = resolveElement(area, anchor.sel);
+  if (!found) return undefined;
+  const element =
+    anchor.k === undefined || fingerprint(found) === anchor.k
+      ? found
+      : siblingWith(found, anchor.k);
   if (!element) return undefined;
   const box = element.getBoundingClientRect();
   if (!(box.width > 0 && box.height > 0)) return undefined;

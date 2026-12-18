@@ -18,6 +18,7 @@ import {
   AnchorWatch,
   anchorAt,
   findAnchor,
+  fingerprint,
   isSafeSelector,
   maxDepth,
   resolveAnchor,
@@ -330,6 +331,58 @@ describe('resolveAnchor', () => {
   });
 });
 
+describe('fingerprint', () => {
+  it('follows a path anchor to its own element, not the sibling the path lands on', () => {
+    html('<main><p>first</p><p>second</p><p>third</p></main>');
+    const second = document.querySelectorAll('p')[1];
+    setRect(second, { left: 0, top: 100, width: 200, height: 40 });
+    const anchor = anchorAt($('main'), second, 50, 120)!;
+    expect(anchor.sel).toBe(':scope > p:nth-of-type(2)');
+    expect(anchor.k).toBe(fingerprint(second));
+    expect(resolveAnchor($('main'), anchor)).toMatchObject({ element: second });
+
+    // A redeploy with a paragraph inserted first moves `p:nth-of-type(2)`
+    // onto "first". (The page is rebuilt: jsdom caches `:scope >` lookups
+    // across a mutation.)
+    // The sibling with its fingerprint is found instead.
+    html('<main><p>new</p><p>first</p><p>second</p><p>third</p></main>');
+    const [, now, moved] = document.querySelectorAll('p');
+    setRect(now, { left: 0, top: 60, width: 200, height: 40 });
+    setRect(moved, { left: 0, top: 140, width: 200, height: 40 });
+    expect(now.textContent).toBe('first');
+    expect(resolveAnchor($('main'), anchor)).toMatchObject({
+      element: moved,
+      x: 50,
+      y: 160,
+    });
+
+    // With its text edited too, it matches nowhere and falls back.
+    html('<main><p>new</p><p>first</p><p>edited</p><p>third</p></main>');
+    setRect(document.querySelectorAll('p')[1], { width: 200, height: 40 });
+    expect(resolveAnchor($('main'), anchor)).toBeUndefined();
+  });
+
+  it('leaves an id anchor unhashed, so its text may change', () => {
+    html('<main><p id="p">text</p></main>');
+    setRect($('#p'), { left: 0, top: 0, width: 100, height: 20 });
+    const anchor = anchorAt($('main'), $('#p'), 10, 10)!;
+    expect(anchor.k).toBeUndefined();
+    $('#p').textContent = 'edited';
+    expect(resolveAnchor($('main'), anchor)).toMatchObject({
+      element: $('#p'),
+    });
+  });
+
+  it('reads only the opening text, whitespace collapsed', () => {
+    html(
+      `<main><p>a  b\n c${'x'.repeat(100)}</p><p>a b c${'x'.repeat(77)}y</p><div>a b c</div></main>`,
+    );
+    const [p1, p2] = document.querySelectorAll('p');
+    expect(fingerprint(p1)).toBe(fingerprint(p2));
+    expect(fingerprint(p1)).not.toBe(fingerprint($('div')));
+  });
+});
+
 describe('findAnchor', () => {
   /**
    * `page` is an area with a section, a paragraph and a link, each given a
@@ -357,6 +410,7 @@ describe('findAnchor', () => {
       sel: '#s > p:nth-of-type(1)',
       fx: 37500,
       fy: 30000,
+      k: fingerprint(p),
     });
     expect(spy).toHaveBeenCalledWith(200, 150);
   });
@@ -481,6 +535,18 @@ describe('readAnchor', () => {
     // The anchor itself stays when only its height is unusable.
     for (const h of [0, -5, NaN, Infinity, '2400', null, [], {}]) {
       expect(readAnchor({ ...base, h })).toEqual(base);
+    }
+  });
+
+  it('keeps the element’s hash, and drops one it cannot use', () => {
+    const base = { sel: ':scope > p:nth-of-type(2)', fx: 1, fy: 2 };
+    expect(readAnchor({ ...base, k: 0 })).toEqual({ ...base, k: 0 });
+    expect(readAnchor({ ...base, k: 0xffffffff })).toEqual({
+      ...base,
+      k: 0xffffffff,
+    });
+    for (const k of [-1, 1.5, 2 ** 32, NaN, '7', null, {}]) {
+      expect(readAnchor({ ...base, k })).toEqual(base);
     }
   });
 
