@@ -124,6 +124,21 @@ export class RemoveOperation extends Operation {
         parent = root.findElementPairByCreatedAt(parent.getCreatedAt())?.parent;
       }
     }
+
+    // A target this replica collected was removed already: collection waits
+    // until every replica has seen that removal, so this one is a later
+    // removal of a removed element and changes nothing. Clients up to v0.7.33
+    // send one when a key is deleted again, and the servers keep their
+    // changes. Go skips it the same way (`pkg/document/operations/remove.go`).
+    if (
+      source === OpSource.Remote &&
+      (container instanceof CRDTArray
+        ? !container.holdsElement(this.createdAt)
+        : !container.getByID(this.createdAt))
+    ) {
+      return;
+    }
+
     const key = container.subPathOf(this.createdAt);
     // NOTE(KMSstudio): Both `toReverseOperation` and `container.delete` internally
     // look up the CRDTElement using `createdAt`.
