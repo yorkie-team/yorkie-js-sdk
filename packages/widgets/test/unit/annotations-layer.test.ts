@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ComposeCard } from '../../src/annotations/card';
+import { ComposeCard, NoteCard } from '../../src/annotations/card';
 import {
   AnnotationsLayer,
   type LayerOptions,
@@ -28,6 +28,7 @@ import {
   type NoteInput,
   readNotes,
   type SentDraft,
+  setResolved,
   type Stroke,
 } from '../../src/annotations/model';
 import { penColors } from '../../src/annotations/pens';
@@ -136,6 +137,14 @@ function notesOf(...inputs: Array<Partial<NoteInput>>) {
   const root = {} as AnnotationsRoot;
   for (const input of inputs) addNote(root, note(input));
   return readNotes(root, 'me');
+}
+
+/**
+ * `sized` gives a card a laid-out size, which jsdom does not have.
+ */
+function sized(card: HTMLElement, width = 320, height = 200): void {
+  Object.defineProperty(card, 'offsetWidth', { value: width });
+  Object.defineProperty(card, 'offsetHeight', { value: height });
 }
 
 /**
@@ -367,7 +376,8 @@ describe('AnnotationsLayer', () => {
     expect($('.note .error').textContent).toBe('Write a reply first.');
     $<HTMLTextAreaElement>('#reply-text').value = 'Agreed';
     form.dispatchEvent(new Event('submit', { cancelable: true }));
-    expect(hooks.reply).toHaveBeenCalledWith('note-1', 'Agreed');
+    // The card adds the reply's name as a third argument.
+    expect(hooks.reply.mock.calls[0].slice(0, 2)).toEqual(['note-1', 'Agreed']);
     expect($<HTMLTextAreaElement>('#reply-text').value).toBe('');
   });
 
@@ -415,7 +425,8 @@ describe('AnnotationsLayer', () => {
     pointer('pointerup', 300, 400, capture);
     const compose = $<HTMLElement>('.compose');
     expect(compose.hidden).toBe(false);
-    expect($<HTMLInputElement>('#compose-name').placeholder).toBe(
+    // `Your name (else Amber Otter)` once the card's placeholder lands.
+    expect($<HTMLInputElement>('#compose-name').placeholder).toContain(
       'Amber Otter',
     );
     advance(16);
@@ -730,12 +741,70 @@ describe('AnnotationsLayer', () => {
         }),
       );
       advance(16);
+      const card = $<HTMLElement>('.note');
+      sized(card);
       layer.host
         .shadowRoot!.querySelector<HTMLButtonElement>('.marker')!
         .click();
-      const card = $<HTMLElement>('.note');
       expect(card.classList.contains('docked')).toBe(false);
+      // No room above it either, near the top of the page.
       expect(parseFloat(card.style.top)).toBeGreaterThanOrEqual(200);
+    });
+  });
+
+  it('opens a card above its sketch, by its marker, when there is room', () => {
+    withViewport(700, 768, () => {
+      const { layer, $ } = make();
+      // 150 to 650 px across, 400 to 500 down; the marker at its top.
+      layer.setNotes(
+        notesOf({
+          x: 65000,
+          y: 40000,
+          strokes: [stroke([15000, 40000, 65000, 50000])],
+        }),
+      );
+      advance(16);
+      const card = $<HTMLElement>('.note');
+      sized(card);
+      $<HTMLButtonElement>('.marker').click();
+      // Its bottom clears the marker's top, 374 px.
+      expect(parseFloat(card.style.top) + 200).toBeLessThanOrEqual(374);
+    });
+  });
+
+  it('keeps a card off the strip and its pen popover', () => {
+    withViewport(800, 768, () => {
+      // The strip and its popover over the top-left of the area.
+      const boxes = [
+        { left: 40, top: 40, right: 640, bottom: 80 },
+        { left: 40, top: 84, right: 300, bottom: 110 },
+      ];
+      const { layer, $ } = make({ stripBoxes: () => boxes });
+      // 440 to 680 px across, 95 to 245 down: left of it, level with the
+      // marker, the card would cover the strip.
+      layer.setNotes(
+        notesOf({
+          x: 68000,
+          y: 9500,
+          strokes: [stroke([44000, 9500, 68000, 24500])],
+        }),
+      );
+      advance(16);
+      const card = $<HTMLElement>('.note');
+      sized(card);
+      $<HTMLButtonElement>('.marker').click();
+      const left = parseFloat(card.style.left);
+      const top = parseFloat(card.style.top);
+      for (const box of boxes) {
+        const apart =
+          left >= box.right ||
+          left + 320 <= box.left ||
+          top >= box.bottom ||
+          top + 200 <= box.top;
+        expect(apart).toBe(true);
+      }
+      // Below the sketch, not over it.
+      expect(top).toBeGreaterThanOrEqual(245);
     });
   });
 
@@ -902,6 +971,56 @@ describe('AnnotationsLayer', () => {
     text.focus();
     text.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
     expect(chord('z')).toBe(false);
+  });
+
+  it('steps through the open notes in number order', () => {
+    const show = vi.spyOn(NoteCard.prototype, 'show');
+    const scroll = vi.spyOn(window, 'scrollBy').mockImplementation(() => {});
+    const { layer, shadow, $ } = make();
+    const root = {} as AnnotationsRoot;
+    addNote(root, note({ id: 'a', createdAt: 1, y: 10000, strokes: [] }));
+    addNote(root, note({ id: 'b', createdAt: 2, y: 50000, strokes: [] }));
+    addNote(root, note({ id: 'c', createdAt: 3, y: 90000, strokes: [] }));
+    setResolved(root, 'b', true);
+    layer.setNotes(readNotes(root, 'me'));
+    advance(16);
+    const card = $<HTMLElement>('.note');
+
+    expect(layer.openNext(1)).toBe(true);
+    expect(card.querySelector('.num')!.textContent).toBe('1');
+    expect(shadow.activeElement).toBe(card);
+    expect(show.mock.lastCall![1]).toMatchObject({
+      position: { index: 1, total: 2 },
+    });
+    // On screen already: no scroll.
+    expect(scroll).not.toHaveBeenCalled();
+
+    // Past the resolved note 2, to note 3 below the fold, scrolled to the
+    // middle of the viewport.
+    expect(layer.openNext(1)).toBe(true);
+    expect(card.querySelector('.num')!.textContent).toBe('3');
+    expect(scroll).toHaveBeenCalledWith({ top: 516, behavior: 'smooth' });
+    expect(show.mock.lastCall![1]).toMatchObject({
+      position: { index: 2, total: 2 },
+    });
+    // Round from the end, both ways.
+    layer.openNext(1);
+    expect(card.querySelector('.num')!.textContent).toBe('1');
+    layer.openNext(-1);
+    expect(card.querySelector('.num')!.textContent).toBe('3');
+
+    setResolved(root, 'a', true);
+    setResolved(root, 'c', true);
+    layer.setNotes(readNotes(root, 'me'));
+    expect(layer.openNext(1)).toBe(false);
+  });
+
+  it('opens no note while notes are hidden', () => {
+    const { layer, $ } = make();
+    layer.setNotes(notesOf({}));
+    layer.setShown(false);
+    expect(layer.openNext(1)).toBe(false);
+    expect($<HTMLElement>('.note').hidden).toBe(true);
   });
 
   it('counts replies on a marker and in its label', () => {

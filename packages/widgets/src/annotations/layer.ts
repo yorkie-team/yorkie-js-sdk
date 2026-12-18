@@ -109,7 +109,7 @@ export type LayerOptions = {
   strip: Element;
   // The strip's boxes on screen, when it draws outside its element (the
   // pen popover hangs below it); the element's box by default. Annotate
-  // mode cuts them out of the capture layer.
+  // mode cuts them out of the capture layer, and cards keep off them.
   stripBoxes?: () => Array<{
     left: number;
     top: number;
@@ -121,7 +121,7 @@ export type LayerOptions = {
   canDraw: boolean;
   sendDraft: (draft: SentDraft) => void;
   post: (input: PostInput) => boolean;
-  reply: (noteId: string, text: string) => boolean;
+  reply: (noteId: string, text: string, name: string) => boolean;
   resolve: (noteId: string, resolved: boolean) => boolean;
   remove: (noteId: string) => boolean;
   // The name saved in this browser ('' before the first post) and the
@@ -256,8 +256,12 @@ export class AnnotationsLayer {
       replay: (play) => this.setReplay(play),
       resolve: (resolved) => this.resolve(resolved),
       remove: () => this.remove(),
-      reply: (text) =>
-        this.openId ? this.options.reply(this.openId, text) : false,
+      reply: (text, name) =>
+        this.openId ? this.options.reply(this.openId, text, name) : false,
+      step: (direction) => {
+        if (!this.openNext(direction)) this.options.say('No other open notes.');
+      },
+      names: () => this.options.names(),
       say: (text) => this.options.say(text),
     });
     this.noteCard.el.id = 'note-card';
@@ -457,6 +461,31 @@ export class AnnotationsLayer {
   }
 
   /**
+   * `openNext` opens the next open note after the one shown, or with -1
+   * the one before, in number order and round from the end, scrolls it
+   * into view and focuses its card. It reports false when there is no
+   * open note, or while notes are hidden.
+   */
+  openNext(direction: 1 | -1): boolean {
+    if (this.destroyed || !this.shown) return false;
+    const open = this.notes.filter((note) => !note.resolved);
+    if (open.length === 0) return false;
+    const from = this.openId ? this.byId.get(this.openId)?.number : undefined;
+    let next: NoteView | undefined;
+    if (from === undefined) {
+      next = direction === 1 ? open[0] : open[open.length - 1];
+    } else if (direction === 1) {
+      next = open.find((note) => note.number > from) ?? open[0];
+    } else {
+      next =
+        [...open].reverse().find((note) => note.number < from) ?? open.at(-1);
+    }
+    if (!next) return false;
+    this.openCard(next.id, true, true);
+    return true;
+  }
+
+  /**
    * `destroy` removes the layer and every listener.
    */
   destroy(): void {
@@ -628,7 +657,11 @@ export class AnnotationsLayer {
     }
   }
 
-  private openCard(id: string, focus: boolean): void {
+  /**
+   * `openCard` opens a note's card. With `scroll`, the note is brought on
+   * screen too; otherwise only a sketch under a docked card is revealed.
+   */
+  private openCard(id: string, focus: boolean, scroll = false): void {
     const note = this.byId.get(id);
     if (!note) return;
     if (this.openId && this.openId !== id) {
@@ -641,7 +674,8 @@ export class AnnotationsLayer {
     this.markers.get(id)?.button.setAttribute('aria-expanded', 'true');
     this.showCard(note);
     this.placeCards();
-    this.revealSketch(note);
+    if (scroll) this.scrollToNote(note);
+    else this.revealSketch(note);
     this.canvasDirty = true;
     this.kick();
     // A dialog takes focus when it opens; a pointer click leaves the
@@ -689,8 +723,37 @@ export class AnnotationsLayer {
     });
   }
 
+  /**
+   * `scrollToNote` scrolls a note's marker and sketch into the middle of
+   * the space its card leaves free, keeping its top on screen, unless it
+   * is on screen already.
+   */
+  private scrollToNote(note: NoteView): void {
+    const rect = this.layer.rect();
+    const at = this.markerPoint(note.x, note.y, note.strokes.length > 0);
+    const box = this.sketchBox(note.strokes);
+    const top = rect.top + Math.min(at.y - markerRadius, box?.minY ?? Infinity);
+    const bottom =
+      rect.top + Math.max(at.y + markerRadius, box?.maxY ?? -Infinity);
+    const card = this.noteCard.el;
+    const freeTop = edge;
+    const freeBottom = card.classList.contains('docked')
+      ? card.getBoundingClientRect().top - edge
+      : viewport().height - edge;
+    if (top >= freeTop && bottom <= freeBottom) return;
+    const delta = Math.min(
+      (top + bottom) / 2 - (freeTop + freeBottom) / 2,
+      top - freeTop,
+    );
+    window.scrollBy({
+      top: delta,
+      behavior: this.reducedMotion ? 'auto' : 'smooth',
+    });
+  }
+
   private showCard(note: NoteView): void {
     const width = this.layer.width;
+    const open = this.notes.filter((n) => !n.resolved);
     this.noteCard.show(note, {
       playing: this.replay?.id === note.id,
       canReplay: note.strokes.length > 0 && !this.reducedMotion,
@@ -698,6 +761,11 @@ export class AnnotationsLayer {
         drift(note.w, width) > driftLimit
           ? { drawn: note.w, now: width }
           : undefined,
+      // Its place among the open notes, from 1; 0 for a resolved note.
+      position: {
+        index: open.findIndex((n) => n.id === note.id) + 1,
+        total: open.length,
+      },
     });
   }
 
@@ -746,10 +814,12 @@ export class AnnotationsLayer {
   }
 
   /**
-   * `placeCard` puts a card beside its marker and clear of its sketch's
-   * `box`: right of both, else left of both, else, when neither side has
-   * room, below or above the sketch. Only when none fits does it cover
-   * the sketch. All in area pixels, kept inside the viewport.
+   * `placeCard` puts a card beside its marker, clear of its sketch's `box`
+   * and of the widget's strip and pen popover: beside both, on the side
+   * nearer the marker first (a sketch's marker sits at its top-right
+   * corner), else above or below the sketch, the end nearer the marker
+   * first. Only when none fits does it cover the sketch, and even then it
+   * moves off the strip. All in area pixels, kept inside the viewport.
    */
   private placeCard(
     card: HTMLElement,
@@ -778,31 +848,53 @@ export class AnnotationsLayer {
     const maxLeft = view.width - edge - rect.left - width;
     const minTop = edge - rect.top;
     const maxTop = view.height - edge - rect.top - height;
+    // Beside the sketch: kept inside the viewport, so a pin dropped near
+    // the bottom does not open its card below the fold, but always level
+    // with its marker, so it scrolls away with the marker instead of
+    // jumping.
+    let level = clamp(at.y - 16, minTop, maxTop);
+    level = Math.min(at.y - 16, Math.max(level, at.y + 16 - height));
+    const across = clamp(at.x + cardGap, minLeft, maxLeft);
     const right = keep.maxX + cardGap - markerRadius;
     const left = keep.minX - cardGap + markerRadius - width;
-    let x: number;
-    let y: number | undefined;
-    if (right <= maxLeft) {
-      x = right;
-    } else if (left >= minLeft) {
-      x = left;
-    } else {
-      x = at.x + cardGap;
-      const below = keep.maxY + sketchPad;
-      const above = keep.minY - sketchPad - height;
-      if (below <= maxTop) y = below;
-      else if (above >= minTop) y = above;
+    const below = keep.maxY + sketchPad;
+    const above = keep.minY - sketchPad - height;
+    const sides = [
+      { x: right, y: level, fits: right <= maxLeft },
+      { x: left, y: level, fits: left >= minLeft },
+    ];
+    const ends = [
+      { x: across, y: below, fits: below <= maxTop },
+      { x: across, y: above, fits: above >= minTop },
+    ];
+    if (at.x < (keep.minX + keep.maxX) / 2) sides.reverse();
+    if (at.y < (keep.minY + keep.maxY) / 2) ends.reverse();
+    const strip = this.stripRects().map((r) => ({
+      left: r.left - rect.left - edge,
+      top: r.top - rect.top - edge,
+      right: r.right - rect.left + edge,
+      bottom: r.bottom - rect.top + edge,
+    }));
+    const covers = (x: number, y: number) =>
+      strip.find(
+        (r) =>
+          x < r.right &&
+          x + width > r.left &&
+          y < r.bottom &&
+          y + height > r.top,
+      );
+    let spot = [...sides, ...ends].find((p) => p.fits && !covers(p.x, p.y));
+    if (!spot) {
+      // Over the sketch, but moved below the strip, or above it.
+      let y = level;
+      const under = covers(across, y);
+      if (under) {
+        y = under.bottom <= maxTop ? under.bottom : under.top - height;
+      }
+      spot = { x: across, y, fits: true };
     }
-    card.style.left = `${clamp(x, minLeft, maxLeft)}px`;
-    if (y === undefined) {
-      // Beside the sketch: kept inside the viewport, so a pin dropped near
-      // the bottom does not open its card below the fold, but always level
-      // with its marker, so it scrolls away with the marker instead of
-      // jumping.
-      y = clamp(at.y - 16, minTop, maxTop);
-      y = Math.min(at.y - 16, Math.max(y, at.y + 16 - height));
-    }
-    card.style.top = `${y}px`;
+    card.style.left = `${clamp(spot.x, minLeft, maxLeft)}px`;
+    card.style.top = `${spot.y}px`;
   }
 
   private setReplay(play: boolean): void {
