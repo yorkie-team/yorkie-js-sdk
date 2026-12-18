@@ -2,6 +2,11 @@
   "name": "@yorkie-js/react",
   "version": "0.7.34",
   "description": "A set of hooks and providers for Yorkie JS SDK",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/yorkie-team/yorkie-js-sdk.git",
+    "directory": "packages/react"
+  },
   "unpkg": "./dist/yorkie-js-react.js",
   "jsdelivr": "./dist/yorkie-js-react.js",
   "main": "./src/index.ts",

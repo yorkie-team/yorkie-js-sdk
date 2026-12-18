@@ -2,6 +2,11 @@
   "name": "@yorkie-js/prosemirror",
   "version": "0.7.34",
   "description": "ProseMirror binding for Yorkie collaborative editing",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/yorkie-team/yorkie-js-sdk.git",
+    "directory": "packages/prosemirror"
+  },
   "main": "./src/index.ts",
   "publishConfig": {
     "access": "public",

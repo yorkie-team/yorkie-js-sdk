@@ -2,6 +2,11 @@
   "name": "@yorkie-js/widgets",
   "version": "0.7.34",
   "description": "Drop-in realtime widgets for static pages, powered by Yorkie",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/yorkie-team/yorkie-js-sdk.git",
+    "directory": "packages/widgets"
+  },
   "type": "module",
   "unpkg": "./dist/yorkie-js-widgets.js",
   "jsdelivr": "./dist/yorkie-js-widgets.js",
