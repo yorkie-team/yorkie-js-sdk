@@ -89,6 +89,12 @@ canvas {
 .annotating.eraser .capture {
   cursor: ${eraserCursor};
 }
+/* Without a fine pointer, annotate mode takes a tap as a pin and leaves
+   drags to scroll the page. */
+.annotating.pins .capture {
+  touch-action: pan-x pan-y pinch-zoom;
+  cursor: crosshair;
+}
 /* Over the widget's own strip, the strip takes the pointer. */
 .annotating.pass .capture {
   pointer-events: none;
@@ -101,7 +107,11 @@ canvas {
   outline-offset: -2px;
 }
 /* The keyboard's pin: a ring with a dot, shown while the capture layer has
-   keyboard focus. */
+   keyboard focus. Focus that comes back to the page after a mouse click on
+   Post or Discard does not show it. */
+.capture:not(:focus-visible) > .crosshair {
+  visibility: hidden;
+}
 .crosshair {
   position: absolute;
   left: 0;

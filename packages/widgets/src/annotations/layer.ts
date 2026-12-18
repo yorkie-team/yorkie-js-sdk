@@ -67,6 +67,8 @@ const clickSlop = 4;
 const eraserReach = 8;
 // Arrow keys move the keyboard pin this far (px), Shift five times as far.
 const keyStep = 10;
+// A second Escape within this long (ms) discards a draft with work in it.
+const armedFor = 4000;
 // Below this viewport width, cards dock to the bottom of the screen.
 export const dockWidth = 560;
 // A card opens this far (px) beside its marker.
@@ -106,14 +108,16 @@ export type LayerOptions = {
   // layer, so its toggles work while annotating.
   strip: Element;
   // The strip's boxes on screen, when it draws outside its element (the
-  // pen row hangs below it); the element's box by default.
+  // pen popover hangs below it); the element's box by default. Annotate
+  // mode cuts them out of the capture layer.
   stripBoxes?: () => Array<{
     left: number;
     top: number;
     right: number;
     bottom: number;
   }>;
-  // Whether this visitor can draw: a fine pointer.
+  // Whether this visitor can draw: a fine pointer. Without one, annotate
+  // mode takes a tap as a pin and leaves drags to scroll the page.
   canDraw: boolean;
   sendDraft: (draft: SentDraft) => void;
   post: (input: PostInput) => boolean;
@@ -123,7 +127,7 @@ export type LayerOptions = {
   // The name saved in this browser ('' before the first post) and the
   // visitor's random one.
   names: () => { saved: string; fallback: string };
-  // The layer left annotate mode: Escape, or a note was posted.
+  // The layer left annotate mode: Escape with no draft.
   onAnnotateEnd: () => void;
   // Moves focus to the widget's strip, when what held it went away.
   focusStrip: () => void;
@@ -141,6 +145,9 @@ type Live = {
   moved: boolean;
 };
 
+// A press in pin-only mode: a tap, unless it moves or the page scrolls.
+type Tap = { pointerId: number; x: number; y: number };
+
 type Marker = { li: HTMLLIElement; button: HTMLButtonElement };
 
 /**
@@ -152,9 +159,10 @@ type Marker = { li: HTMLLIElement; button: HTMLButtonElement };
  *   hundreds of megabytes;
  * - numbered marker buttons in a list, in note order, placed at each
  *   note's anchor, and a dashed one for the visitor's unposted pin;
- * - while annotating, a capture layer over the area that takes the pen,
- *   lets the widget's strip through, and takes arrow keys and Enter to
- *   drop a pin from the keyboard;
+ * - while annotating, a capture layer over the area that takes the pen
+ *   (or, without a fine pointer, a tap as a pin), lets the widget's strip
+ *   through, and takes arrow keys and Enter to drop a pin from the
+ *   keyboard;
  * - the note card and the compose card, non-modal dialogs.
  *
  * One animation loop places the host, sends the draft, runs the replay
@@ -185,6 +193,14 @@ export class AnnotationsLayer {
   private pen: Pen = defaultPen;
   private draft?: Draft;
   private live?: Live;
+  private tap?: Tap;
+  // Strokes taken off the draft by undo, the last one on top, for redo.
+  private undone: Array<Stroke> = [];
+  // What the visitor changed last, so Cmd+Z in the note's text field
+  // undoes typing there and a stroke after drawing.
+  private lastEdit: 'stroke' | 'text' = 'stroke';
+  private armed = false;
+  private armTimer?: ReturnType<typeof setTimeout>;
   private erasing?: number;
   private lastEnd = 0;
   private draftDirty = false;
@@ -249,6 +265,8 @@ export class AnnotationsLayer {
       post: (name, text) => this.post(name, text),
       discard: () => this.discard(true),
     });
+    this.compose.el.addEventListener('input', () => (this.lastEdit = 'text'));
+    this.root.classList.toggle('pins', !options.canDraw);
     this.root.append(
       this.canvas,
       this.capture,
@@ -268,6 +286,7 @@ export class AnnotationsLayer {
     window.addEventListener('blur', this.onBlur);
     this.motion?.addEventListener?.('change', this.onMotion);
     document.addEventListener('keydown', this.onKey);
+    document.addEventListener('pointerdown', this.onAnyDown, true);
     document.addEventListener('pointermove', this.onHover, {
       capture: true,
       passive: true,
@@ -362,19 +381,23 @@ export class AnnotationsLayer {
 
   /**
    * `setAnnotating` turns the capture layer on or off. With `focus`, it
-   * takes keyboard focus for the keyboard pin.
+   * takes keyboard focus for the keyboard pin. Without a fine pointer it
+   * takes taps as pins only.
    */
   setAnnotating(annotating: boolean, focus = false): void {
-    annotating = annotating && this.options.canDraw;
     if (annotating !== this.annotating) {
       this.annotating = annotating;
       this.root.classList.toggle('annotating', annotating);
       this.capture.tabIndex = annotating ? 0 : -1;
-      // The pen row shows or hides with annotate mode: cut it out next frame.
+      // The pen chip shows or hides with annotate mode: cut it out next
+      // frame.
       this.queuePlace();
       if (!annotating) {
         this.endStroke();
         this.erasing = undefined;
+        this.tap = undefined;
+        // The next time starts from the middle of the screen again.
+        this.keyPin = undefined;
         this.setPassing(false);
       }
     }
@@ -423,6 +446,7 @@ export class AnnotationsLayer {
   restore(input: PostInput): boolean {
     if (this.draft || this.live) return false;
     this.draft = { x: input.x, y: input.y, strokes: input.strokes };
+    this.undone = [];
     this.draftDirty = true;
     this.openCompose(false);
     if (!this.compose.text) this.compose.text = input.text;
@@ -440,12 +464,14 @@ export class AnnotationsLayer {
     this.destroyed = true;
     cancelAnimationFrame(this.frame);
     clearTimeout(this.areaRetry);
+    clearTimeout(this.armTimer);
     window.removeEventListener('resize', this.onResize);
     window.removeEventListener('scroll', this.onScroll, true);
     window.removeEventListener('pointerup', this.onUp, true);
     window.removeEventListener('blur', this.onBlur);
     this.motion?.removeEventListener?.('change', this.onMotion);
     document.removeEventListener('keydown', this.onKey);
+    document.removeEventListener('pointerdown', this.onAnyDown, true);
     document.removeEventListener('pointermove', this.onHover, true);
     this.noteCard.hide();
     this.layer.destroy();
@@ -853,6 +879,20 @@ export class AnnotationsLayer {
   }
 
   /**
+   * `setStrokes` replaces the draft's strokes. Taking the last one off
+   * leaves a pin where the sketch was.
+   */
+  private setStrokes(strokes: Array<Stroke>): void {
+    const draft = this.draft;
+    if (!draft) return;
+    const anchor = anchorOf(strokes) ?? { x: draft.x, y: draft.y };
+    this.draft = { x: anchor.x, y: anchor.y, strokes };
+    this.fullSaid = false;
+    this.compose.setError('');
+    this.changed();
+  }
+
+  /**
    * `openCompose` shows the compose card beside the draft and, with
    * `focus`, moves focus to its text.
    */
@@ -891,15 +931,19 @@ export class AnnotationsLayer {
       return false;
     }
     // The post cleared the draft from presence in the same update.
+    const inside = this.compose.el.contains(this.layer.shadow.activeElement);
     this.draft = undefined;
     this.live = undefined;
+    this.undone = [];
     this.draftDirty = false;
     this.fullSaid = false;
+    this.disarm();
     this.compose.close();
     this.placePending();
     this.canvasDirty = true;
     this.kick();
-    this.options.onAnnotateEnd();
+    // Annotate mode stays on with the same pen, ready for the next note.
+    if (inside) this.refocus();
     return true;
   }
 
@@ -911,15 +955,71 @@ export class AnnotationsLayer {
     const inside = this.compose.el.contains(this.layer.shadow.activeElement);
     this.draft = undefined;
     this.live = undefined;
+    this.undone = [];
     this.erasing = undefined;
     this.fullSaid = false;
+    this.disarm();
     this.compose.close();
     this.changed();
     if (announce) this.options.say('Note discarded.');
-    if (inside) {
-      if (this.annotating) this.capture.focus({ preventScroll: true });
-      else this.options.focusStrip();
+    if (inside) this.refocus();
+  }
+
+  /**
+   * `refocus` moves focus off the closed compose card: to the page while
+   * annotating, for the next pin, else to the strip.
+   */
+  private refocus(): void {
+    if (this.annotating) this.capture.focus({ preventScroll: true });
+    else this.options.focusStrip();
+  }
+
+  /**
+   * `isEmpty` reports whether the draft holds no work: a pin with no text.
+   */
+  private isEmpty(): boolean {
+    const draft = this.currentDraft();
+    return !draft?.strokes.length && !this.compose.text.trim();
+  }
+
+  /**
+   * `arm` makes the next Escape, within `armedFor`, discard the draft.
+   */
+  private arm(): void {
+    this.armed = true;
+    this.compose.setArmed(true);
+    this.options.say('Press Esc again to discard the note.');
+    clearTimeout(this.armTimer);
+    this.armTimer = setTimeout(() => this.disarm(), armedFor);
+  }
+
+  private disarm(): void {
+    clearTimeout(this.armTimer);
+    if (!this.armed) return;
+    this.armed = false;
+    this.compose.setArmed(false);
+  }
+
+  /**
+   * `undo` takes the draft's last stroke off, or with `redo` puts the
+   * last one taken back, and reports whether there was one.
+   */
+  private undo(redo: boolean): boolean {
+    const strokes = this.draft?.strokes ?? [];
+    if (this.live) return false;
+    if (redo) {
+      const stroke = this.undone.pop();
+      if (!stroke || !this.draft) return false;
+      this.setStrokes([...strokes, stroke]);
+      this.options.say('Stroke restored.');
+    } else {
+      if (strokes.length === 0) return false;
+      this.undone.push(strokes[strokes.length - 1]);
+      this.setStrokes(strokes.slice(0, -1));
+      this.options.say('Stroke removed.');
     }
+    this.lastEdit = 'stroke';
+    return true;
   }
 
   // --- Pointer and keyboard ------------------------------------------
@@ -991,6 +1091,9 @@ export class AnnotationsLayer {
     }
   };
 
+  // Any press is new input: an armed Escape no longer discards.
+  private onAnyDown = () => this.disarm();
+
   /**
    * `areaPoint` is a pointer's position in area pixels, kept inside it.
    */
@@ -1018,7 +1121,13 @@ export class AnnotationsLayer {
     }
     const at = this.areaPoint(event);
     if (!(at.width > 0)) return;
+    // No compatibility mouse events: their mousedown would focus the
+    // capture layer away from the compose card a tap opens.
     event.preventDefault();
+    if (!this.options.canDraw) {
+      this.tap = { pointerId: event.pointerId, x: at.x, y: at.y };
+      return;
+    }
     this.capture.setPointerCapture?.(event.pointerId);
     if (this.pen.tool === 'eraser') {
       this.erasing = event.pointerId;
@@ -1053,6 +1162,14 @@ export class AnnotationsLayer {
   };
 
   private onMove = (event: PointerEvent) => {
+    const tap = this.tap;
+    if (tap?.pointerId === event.pointerId) {
+      const at = this.areaPoint(event);
+      if (Math.hypot(at.x - tap.x, at.y - tap.y) > clickSlop) {
+        this.tap = undefined;
+      }
+      return;
+    }
     if (this.erasing === event.pointerId) {
       const at = this.areaPoint(event);
       this.eraseAt(at.x, at.y);
@@ -1084,7 +1201,17 @@ export class AnnotationsLayer {
   };
 
   private onUp = (event: Event) => {
-    const id = (event as PointerEvent).pointerId;
+    const { pointerId: id, pointerType } = event as PointerEvent;
+    // A pen or a finger lifted off the strip is not hovering it any more.
+    if (pointerType && pointerType !== 'mouse' && !this.live) {
+      this.setPassing(false);
+    }
+    const tap = this.tap;
+    if (tap && (id === undefined || id === tap.pointerId)) {
+      this.tap = undefined;
+      // A drag that scrolled the page ends in pointercancel: no pin.
+      if (event.type === 'pointerup') this.dropTap(tap);
+    }
     if (
       this.erasing !== undefined &&
       (id === undefined || id === this.erasing)
@@ -1094,6 +1221,25 @@ export class AnnotationsLayer {
     if (!this.live || (id !== undefined && id !== this.live.pointerId)) return;
     this.endStroke();
   };
+
+  /**
+   * `dropPin` makes the draft a pin at (`x`, `y`), in units, unless it is
+   * a sketch: a pin on a sketch adds nothing.
+   */
+  private dropPin(x: number, y: number): void {
+    if (this.draft?.strokes.length) return;
+    this.draft = { x, y, strokes: [] };
+    this.undone = [];
+    this.changed();
+  }
+
+  private dropTap(tap: Tap): void {
+    const { width, height } = this.layer;
+    if (!this.annotating || !(width > 0)) return;
+    this.dropPin(toUnit(tap.x, width), toUnit(tap.y, height));
+    this.openCompose(true);
+    this.options.say('Pin dropped. Write your note.');
+  }
 
   private onBlur = () => {
     this.erasing = undefined;
@@ -1112,8 +1258,7 @@ export class AnnotationsLayer {
     const stroke = live.stroke;
     if (!live.moved) {
       if (!this.draft || this.draft.strokes.length === 0) {
-        this.draft = { x: stroke.points[0], y: stroke.points[1], strokes: [] };
-        this.changed();
+        this.dropPin(stroke.points[0], stroke.points[1]);
         this.openCompose(true);
         this.options.say('Pin dropped. Write your note.');
         return;
@@ -1124,6 +1269,8 @@ export class AnnotationsLayer {
     const strokes = [...(this.draft?.strokes ?? []), stroke];
     const anchor = anchorOf(strokes)!;
     this.draft = { x: anchor.x, y: anchor.y, strokes };
+    this.undone = [];
+    this.lastEdit = 'stroke';
     this.changed();
     this.openCompose(true);
   }
@@ -1136,22 +1283,30 @@ export class AnnotationsLayer {
       (s) => !touchesStroke(s, x, y, width, height, eraserReach),
     );
     if (kept.length === draft.strokes.length) return;
-    // Erasing the last stroke leaves a pin where the sketch was.
-    const anchor = anchorOf(kept) ?? { x: draft.x, y: draft.y };
-    this.draft = { x: anchor.x, y: anchor.y, strokes: kept };
-    this.fullSaid = false;
-    this.compose.setError('');
-    this.changed();
+    this.undone = [];
+    this.lastEdit = 'stroke';
+    this.setStrokes(kept);
   }
 
+  /**
+   * `onCaptureFocus` shows the keyboard pin where it was left, or in the
+   * middle of the part of the area on screen when it is new or that spot
+   * has scrolled away.
+   */
   private onCaptureFocus = () => {
-    if (!this.keyPin) {
-      // The middle of the part of the area on screen.
-      const rect = this.layer.rect();
-      const left = Math.max(0, -rect.left);
-      const top = Math.max(0, -rect.top);
-      const right = Math.min(rect.width, window.innerWidth - rect.left);
-      const bottom = Math.min(rect.height, window.innerHeight - rect.top);
+    const rect = this.layer.rect();
+    const left = Math.max(0, -rect.left);
+    const top = Math.max(0, -rect.top);
+    const right = Math.min(rect.width, window.innerWidth - rect.left);
+    const bottom = Math.min(rect.height, window.innerHeight - rect.top);
+    const pin = this.keyPin;
+    if (
+      !pin ||
+      pin.x < left ||
+      pin.x > right ||
+      pin.y < top ||
+      pin.y > bottom
+    ) {
       this.keyPin = {
         x: Math.max(0, (left + right) / 2),
         y: Math.max(0, (top + bottom) / 2),
@@ -1188,27 +1343,22 @@ export class AnnotationsLayer {
     }
     if (event.key !== 'Enter' && event.key !== ' ') return;
     event.preventDefault();
-    if (!this.draft || this.draft.strokes.length === 0) {
-      this.draft = {
-        x: toUnit(this.keyPin.x, width),
-        y: toUnit(this.keyPin.y, height),
-        strokes: [],
-      };
-      this.changed();
-    }
+    this.dropPin(toUnit(this.keyPin.x, width), toUnit(this.keyPin.y, height));
     this.openCompose(false);
     this.compose.focus();
   };
 
   /**
-   * `onKey` takes Escape that belongs to the widget: from the layer, the
-   * strip or its pen row, or with focus nowhere while annotating. It
-   * closes an open note card, else discards the draft, else leaves annotate
-   * mode. Escape in the host page's own fields and dialogs is theirs.
+   * `onKey` takes the keys that belong to the widget: from the layer, the
+   * strip or its pen popover, or with focus nowhere while annotating.
+   * Escape closes an open note card, else discards an empty draft or arms
+   * the discard of one with work in it, else leaves annotate mode.
+   * Cmd/Ctrl+Z takes the draft's last stroke off, and Shift puts it back.
+   * Keys in the host page's own fields and dialogs are theirs.
    */
   private onKey = (event: KeyboardEvent) => {
-    if (event.key !== 'Escape' || event.defaultPrevented) return;
-    if (composing(event)) return;
+    if (event.defaultPrevented || composing(event)) return;
+    if (event.key !== 'Escape') this.disarm();
     const path = event.composedPath();
     const inside =
       path.includes(this.layer.host) || path.includes(this.options.strip);
@@ -1219,6 +1369,10 @@ export class AnnotationsLayer {
     const idle =
       !document.activeElement || document.activeElement === document.body;
     if (!inside && !(idle && (this.annotating || this.openId))) return;
+    if (event.key !== 'Escape') {
+      this.onUndoKey(event, path[0]);
+      return;
+    }
     if (this.openId) {
       // Left for the host too when it came from the bare page.
       if (inside) event.preventDefault();
@@ -1226,12 +1380,35 @@ export class AnnotationsLayer {
       this.closeCard(false);
     } else if (this.draft || this.live) {
       event.preventDefault();
-      this.discard(true);
+      if (this.armed || this.isEmpty()) this.discard(true);
+      else this.arm();
     } else if (this.annotating) {
       event.preventDefault();
       this.options.onAnnotateEnd();
     }
   };
+
+  /**
+   * `onUndoKey` undoes or redoes a stroke of the draft while annotating.
+   * In the compose card's fields after typing, and in any other field, the
+   * field's own undo runs.
+   */
+  private onUndoKey(event: KeyboardEvent, target: EventTarget): void {
+    if (!this.annotating || event.altKey) return;
+    if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'z') {
+      return;
+    }
+    const field =
+      target instanceof HTMLInputElement ||
+      target instanceof HTMLTextAreaElement;
+    if (
+      field &&
+      (this.lastEdit === 'text' || !this.compose.el.contains(target))
+    ) {
+      return;
+    }
+    if (this.undo(event.shiftKey)) event.preventDefault();
+  }
 
   // --- Frames --------------------------------------------------------
 

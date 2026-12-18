@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ComposeCard } from '../../src/annotations/card';
 import {
   AnnotationsLayer,
   type LayerOptions,
@@ -30,6 +31,11 @@ import {
   type Stroke,
 } from '../../src/annotations/model';
 import { penColors } from '../../src/annotations/pens';
+
+// `ComposeCard.setArmed` lands with the card's own changes; until both
+// are on one branch, a no-op stands in so the layer's calls run.
+(ComposeCard.prototype as unknown as Record<string, unknown>).setArmed ??= () =>
+  undefined;
 
 // jsdom has no layout and no animation frames: the clock, the frames and
 // every rect are driven by hand.
@@ -182,15 +188,22 @@ function make(options: Partial<LayerOptions> = {}) {
 }
 
 /**
- * `pointer` dispatches a mouse pointer event of `type` at (`x`, `y`).
+ * `pointer` dispatches a pointer event of `type` at (`x`, `y`), a mouse's
+ * unless `pointerType` says otherwise.
  */
-function pointer(type: string, x: number, y: number, target: EventTarget) {
+function pointer(
+  type: string,
+  x: number,
+  y: number,
+  target: EventTarget,
+  pointerType = 'mouse',
+) {
   target.dispatchEvent(
     new PointerEvent(type, {
       clientX: x,
       clientY: y,
       button: 0,
-      pointerType: 'mouse',
+      pointerType,
       bubbles: true,
       composed: true,
       cancelable: true,
@@ -229,6 +242,28 @@ const key = (
       cancelable: true,
     }),
   );
+
+/**
+ * `chord` presses Cmd+`k` (Ctrl on other systems), with Shift if asked,
+ * from the focused element, inside shadow roots too, and reports whether
+ * the layer took it.
+ */
+function chord(k: string, shiftKey = false): boolean {
+  let target = document.activeElement ?? undefined;
+  while (target?.shadowRoot?.activeElement) {
+    target = target.shadowRoot.activeElement;
+  }
+  const event = new KeyboardEvent('keydown', {
+    key: shiftKey ? k.toUpperCase() : k,
+    metaKey: true,
+    shiftKey,
+    bubbles: true,
+    composed: true,
+    cancelable: true,
+  });
+  (target ?? document).dispatchEvent(event);
+  return event.defaultPrevented;
+}
 
 describe('AnnotationsLayer', () => {
   beforeEach(() => {
@@ -374,7 +409,7 @@ describe('AnnotationsLayer', () => {
   });
 
   it('drops a pin on a click and posts it with its text', () => {
-    const { layer, capture, sent, posts, hooks, $ } = make();
+    const { layer, capture, sent, posts, hooks, root, shadow, $ } = make();
     layer.setAnnotating(true);
     pointer('pointerdown', 300, 400, capture);
     pointer('pointerup', 300, 400, capture);
@@ -394,7 +429,13 @@ describe('AnnotationsLayer', () => {
       { name: '', text: 'Typo here', x: 30000, y: 40000, w: 1000, strokes: [] },
     ]);
     expect(compose.hidden).toBe(true);
-    expect(hooks.onAnnotateEnd).toHaveBeenCalled();
+    // Annotate mode stays on for the next note, focus on the page.
+    expect(hooks.onAnnotateEnd).not.toHaveBeenCalled();
+    expect(root.classList.contains('annotating')).toBe(true);
+    expect(shadow.activeElement).toBe(capture);
+    pointer('pointerdown', 500, 500, capture);
+    pointer('pointerup', 500, 500, capture);
+    expect(compose.hidden).toBe(false);
   });
 
   it('refuses to post an empty pin', () => {
@@ -428,11 +469,13 @@ describe('AnnotationsLayer', () => {
     // Anchored at the box's top-right corner.
     expect([done!.x, done!.y]).toEqual([20000, 10000]);
 
+    // A sketch is work: the first Escape asks, the second discards.
+    key('Escape');
     key('Escape');
     advance(100);
     expect(sent.at(-1)).toBeNull();
     expect(hooks.say).toHaveBeenCalledWith('Note discarded.');
-    // A second Escape leaves annotate mode.
+    // With no draft left, Escape leaves annotate mode.
     key('Escape');
     expect(hooks.onAnnotateEnd).toHaveBeenCalled();
   });
@@ -747,6 +790,42 @@ describe('AnnotationsLayer', () => {
     expect(hooks.focusStrip).toHaveBeenCalled();
   });
 
+  it('puts the keyboard pin back on screen after the page scrolled', () => {
+    const { layer, capture, $ } = make();
+    const crosshair = $<HTMLElement>('.crosshair');
+    layer.setAnnotating(true, true);
+    key('ArrowDown', capture, true);
+    key('Enter', capture);
+    key('Escape');
+    // Leaving annotate mode, the strip takes focus back.
+    capture.blur();
+    layer.setAnnotating(false);
+    // The page scrolls 5000 px down a 10000 px area.
+    setRect(document.querySelector('main')!, {
+      top: -5000,
+      width: 1000,
+      height: 10000,
+    });
+    window.dispatchEvent(new Event('scroll'));
+    advance(16);
+    layer.setAnnotating(true, true);
+    // The middle of the part on screen (jsdom: 1024 x 768).
+    expect(crosshair.style.transform).toBe('translate(500px, 5384px)');
+    // Left in place while it stays on screen, moved back once it is not.
+    key('ArrowRight', capture);
+    capture.blur();
+    capture.focus();
+    expect(crosshair.style.transform).toBe('translate(510px, 5384px)');
+    capture.blur();
+    setRect(document.querySelector('main')!, {
+      top: -8000,
+      width: 1000,
+      height: 10000,
+    });
+    capture.focus();
+    expect(crosshair.style.transform).toBe('translate(500px, 8384px)');
+  });
+
   it('shows an unposted pin as a dashed marker until it is posted', () => {
     const { layer, capture, $ } = make();
     const pending = $<HTMLElement>('.pending');
@@ -767,6 +846,62 @@ describe('AnnotationsLayer', () => {
       new Event('submit', { cancelable: true }),
     );
     expect(pending.hidden).toBe(true);
+  });
+
+  it('asks before Escape discards a note with work in it', () => {
+    const setArmed = vi.spyOn(ComposeCard.prototype, 'setArmed');
+    const { layer, capture, hooks, $ } = make();
+    const compose = $<HTMLElement>('.compose');
+    layer.setAnnotating(true);
+    pointer('pointerdown', 300, 400, capture);
+    pointer('pointerup', 300, 400, capture);
+    $<HTMLTextAreaElement>('#compose-text').value = 'Typo';
+    key('Escape');
+    expect(compose.hidden).toBe(false);
+    expect(setArmed).toHaveBeenLastCalledWith(true);
+    expect(hooks.say).toHaveBeenCalledWith(
+      'Press Esc again to discard the note.',
+    );
+    // Typing on disarms it.
+    key('s');
+    expect(setArmed).toHaveBeenLastCalledWith(false);
+    key('Escape');
+    expect(compose.hidden).toBe(false);
+    // So does waiting.
+    advance(4100);
+    expect(setArmed).toHaveBeenLastCalledWith(false);
+    key('Escape');
+    expect(compose.hidden).toBe(false);
+    key('Escape');
+    expect(compose.hidden).toBe(true);
+    expect(hooks.say).toHaveBeenCalledWith('Note discarded.');
+  });
+
+  it('undoes and redoes the draft’s last stroke', () => {
+    const { layer, capture, sent, $ } = make();
+    layer.setAnnotating(true);
+    draw(capture, [100, 100], [200, 100]);
+    draw(capture, [100, 500], [200, 500]);
+    advance(100);
+    expect(sent.at(-1)!.strokes).toHaveLength(2);
+    expect(chord('z')).toBe(true);
+    advance(100);
+    expect(sent.at(-1)!.strokes).toHaveLength(1);
+    expect(chord('z', true)).toBe(true);
+    advance(100);
+    expect(sent.at(-1)!.strokes).toHaveLength(2);
+    // Undoing every stroke leaves a pin where the sketch was.
+    chord('z');
+    chord('z');
+    advance(100);
+    expect(sent.at(-1)).toEqual({ x: 20000, y: 10000, strokes: [] });
+    expect($<HTMLElement>('.pending').hidden).toBe(false);
+    // After typing, the text field's own undo runs.
+    chord('z', true);
+    const text = $<HTMLTextAreaElement>('#compose-text');
+    text.focus();
+    text.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+    expect(chord('z')).toBe(false);
   });
 
   it('counts replies on a marker and in its label', () => {
@@ -793,6 +928,38 @@ describe('AnnotationsLayer', () => {
     );
     layer.setNotes(notesOf({}));
     expect(marker.querySelector('.badge')).toBeNull();
+  });
+
+  it('takes a tap as a pin, and leaves drags to the page, on touch', () => {
+    const { layer, capture, root, sent, $ } = make({ canDraw: false });
+    const compose = $<HTMLElement>('.compose');
+    layer.setAnnotating(true);
+    expect(root.classList.contains('annotating')).toBe(true);
+    expect(root.classList.contains('pins')).toBe(true);
+    // A drag scrolls the page.
+    pointer('pointerdown', 100, 100, capture, 'touch');
+    pointer('pointermove', 100, 200, capture, 'touch');
+    pointer('pointerup', 100, 200, capture, 'touch');
+    expect(compose.hidden).toBe(true);
+    // So does one the browser took over to scroll.
+    pointer('pointerdown', 100, 100, capture, 'touch');
+    pointer('pointercancel', 100, 100, capture, 'touch');
+    expect(compose.hidden).toBe(true);
+    pointer('pointerdown', 300, 400, capture, 'touch');
+    pointer('pointerup', 300, 400, capture, 'touch');
+    expect(compose.hidden).toBe(false);
+    advance(16);
+    expect(sent.at(-1)).toEqual({ x: 30000, y: 40000, strokes: [] });
+  });
+
+  it('stops passing presses to the strip once a pen lifts off it', () => {
+    const boxes = [{ left: 100, top: 40, right: 400, bottom: 70 }];
+    const { layer, capture, root } = make({ stripBoxes: () => boxes });
+    layer.setAnnotating(true);
+    pointer('pointerdown', 150, 50, capture, 'pen');
+    expect(root.classList.contains('pass')).toBe(true);
+    pointer('pointerup', 150, 50, capture, 'pen');
+    expect(root.classList.contains('pass')).toBe(false);
   });
 
   it('removes the host and its listeners on destroy', () => {
