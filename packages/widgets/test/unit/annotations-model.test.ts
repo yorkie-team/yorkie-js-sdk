@@ -209,6 +209,19 @@ describe('annotations model', () => {
     expect(first.replies[0].text).toBe('reply 2');
   });
 
+  it('keeps invalid entries from taking the newest slots', () => {
+    const root = post({ id: 'real', createdAt: 1000 }) as Record<
+      string,
+      unknown
+    >;
+    // Newer than the real note, but with nothing to render.
+    for (let i = 0; i < maxNotes; i++) {
+      root[`n_junk${i}`] = { author: 'x', createdAt: 8e15, x: 1, y: 1 };
+    }
+    const notes = readNotes(root);
+    expect(notes.map((n) => [n.id, n.number])).toEqual([['real', 1]]);
+  });
+
   it('reads a hostile root without throwing or painting foreign colors', () => {
     const throwing = new Proxy(
       {},

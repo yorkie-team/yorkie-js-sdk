@@ -486,19 +486,27 @@ export function readNotes(
   }
   const time = (t: number) => (Number.isNaN(t) ? -Infinity : t);
   order.sort((a, b) => time(a.at) - time(b.at) || (a.id < b.id ? -1 : 1));
-  const views: Array<NoteView> = [];
-  let number = 0;
-  // Numbers count every valid note, so the newest keep theirs when older
+  // Validate every entry before the window is cut, so entries that would
+  // not render cannot take the newest slots, and number the valid ones:
+  // numbers count every valid note, so the newest keep theirs when older
   // ones fall out of the window.
-  const skip = order.length - maxNotes;
-  for (let i = 0; i < order.length; i++) {
-    const { id, at, entry } = order[i];
+  const valid: Array<(typeof order)[number] & { number: number }> = [];
+  for (const item of order) {
     try {
-      const view = toView(id, at, entry, viewerId, i < skip, cache);
-      if (!view) continue;
-      number++;
-      if (i < skip) continue;
-      views.push({ ...view, number });
+      if (toView(item.id, item.at, item.entry, viewerId, true)) {
+        valid.push({ ...item, number: valid.length + 1 });
+      }
+    } catch {
+      // Skipped, as above.
+    }
+  }
+  const views: Array<NoteView> = [];
+  for (const { id, at, entry, number } of valid.slice(-maxNotes)) {
+    try {
+      // A note whose strokes all fail to read and has no text drops out
+      // here, leaving its number unused rather than renumbering the rest.
+      const view = toView(id, at, entry, viewerId, false, cache);
+      if (view) views.push({ ...view, number });
     } catch {
       // Skipped, as above.
     }
@@ -643,8 +651,12 @@ function signature(raw: unknown): string {
     }
     const p = typeof item.points === 'string' ? item.points : '';
     const d = typeof item.dts === 'string' ? item.dts : '';
+    // Only short scalars go in: a huge string or an object whose toString
+    // returns its whole JSON would cost every render.
+    const c = typeof item.color === 'string' ? item.color.slice(0, 16) : '';
+    const z = typeof item.size === 'number' ? item.size : '';
     parts.push(
-      `${item.color}/${item.size}/${p.length}:${p.slice(0, 16)}:${p.slice(-16)}/${d.length}:${d.slice(-16)}`,
+      `${c}/${z}/${p.length}:${p.slice(0, 16)}:${p.slice(-16)}/${d.length}:${d.slice(-16)}`,
     );
   }
   return parts.join('|');

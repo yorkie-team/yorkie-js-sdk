@@ -40,7 +40,7 @@ let libLoad: Promise<Lib> | undefined;
 
 /**
  * `loadLib` fetches the layer chunk once per page; a failed load is
- * forgotten so a reconnect fetches it again.
+ * forgotten so the next session, or "Try again", fetches it again.
  */
 function loadLib(): Promise<Lib> {
   if (!libLoad) {
@@ -167,9 +167,10 @@ export class YorkieAnnotations extends HTMLElement {
   // Note ids seen so far, to announce arrivals; undefined before the first
   // render of a session.
   private known?: Set<string>;
-  // The note last posted, until the server has it, to put back as the
-  // draft if the server refuses it.
-  private pendingPost?: PostInput;
+  // Notes posted in this session that the server has not acknowledged
+  // yet, each with its change's client sequence, to put back or report if
+  // the server refuses them.
+  private pendingPosts: Array<{ input: PostInput; seq: number }> = [];
   private renderQueued = false;
   private visitorsQueued = false;
   private sendFailed = false;
@@ -192,11 +193,7 @@ export class YorkieAnnotations extends HTMLElement {
         initialPresence: () => this.initialPresence(),
         createDocument: (sdk, session, documentKey) =>
           this.createDocument(sdk, session, documentKey),
-        onLoaded: () => {
-          this.render();
-          this.renderVisitors();
-          this.syncLayer();
-        },
+        onLoaded: () => this.onLoaded(),
         reset: () => this.reset(),
         showSetup: (message) => {
           this.notice.replaceChildren(...message);
@@ -308,7 +305,8 @@ export class YorkieAnnotations extends HTMLElement {
         if (event.value !== sdk.DocSyncStatus.Synced) return;
         // A push or pull went through, so the fresh attach worked.
         session.recovered = false;
-        if (!doc.hasLocalChanges()) this.pendingPost = undefined;
+        const acked = doc.getCheckpoint().getClientSeq();
+        this.pendingPosts = this.pendingPosts.filter((p) => p.seq > acked);
       }),
       doc.subscribe('write-rejected', () => {
         queueMicrotask(() => this.recover(session, true));
@@ -322,21 +320,33 @@ export class YorkieAnnotations extends HTMLElement {
 
   /**
    * `recover` attaches fresh once after a refused write or an epoch
-   * mismatch: the SDK stops syncing the document after either. A note the
-   * server never stored goes back to the draft. A fresh session that hits
-   * either again before syncing anything waits for "Try again".
+   * mismatch: the SDK stops syncing the document after either. Notes the
+   * server never acknowledged are lost with the old document; the last one
+   * goes back to the draft unless the visitor is drawing another, and the
+   * announcement says how many. A fresh session that hits either again
+   * before syncing anything waits for "Try again".
    */
   private recover(session: Session<AnnotationsRoot>, refused: boolean): void {
     if (this.session !== session) return;
-    const pending = this.pendingPost;
+    const acked = session.doc?.getCheckpoint().getClientSeq() ?? 0;
+    const lost = this.pendingPosts.filter((p) => p.seq > acked);
     this.core.close(false);
-    if (pending) this.layer?.restore(pending);
-    if (refused) {
+    const last = lost.at(-1);
+    const restored = !!last && !!this.layer?.restore(last.input);
+    if (lost.length) {
+      const what =
+        lost.length === 1
+          ? 'your note, so it wasn’t saved.'
+          : `${lost.length} of your notes, so they weren’t saved.`;
+      const back =
+        lost.length === 1
+          ? 'It is back as a draft.'
+          : 'The last is back as a draft.';
       this.core.say(
-        pending
-          ? 'The server refused your note, so it wasn’t saved. It is back as a draft.'
-          : 'The server refused the last change, so it wasn’t saved.',
+        `The server ${refused ? 'refused' : 'lost'} ${what}${restored ? ` ${back}` : ''}`,
       );
+    } else if (refused) {
+      this.core.say('The server refused the last change, so it wasn’t saved.');
     }
     if (session.recovered) {
       this.core.failure = 'The notes changed on the server.';
@@ -354,20 +364,55 @@ export class YorkieAnnotations extends HTMLElement {
       attributeFilter: ['class', 'data-board'],
     });
     // Fetched while the page is idle, with the SDK chunk.
+    this.ensureLib();
+  }
+
+  /**
+   * `onLoaded` draws the notes and the layer once the document is here,
+   * and sends a draft drawn while it attached, which `sendDraft` dropped.
+   */
+  private onLoaded(): void {
+    this.ensureLib();
+    this.render();
+    this.renderVisitors();
+    this.syncLayer();
+    const draft = this.layer?.encodedDraft();
+    if (draft) this.sendDraft(draft);
+  }
+
+  /**
+   * `ensureLib` loads the layer chunk if it is not here yet. A failure
+   * while the notes are loaded is the error phase, whose "Try again"
+   * connects afresh and loads it again; before that, `onLoaded` retries.
+   */
+  private ensureLib(): void {
+    if (this.lib) return;
     loadLib()
       .then((lib) => {
+        if (this.lib) return;
         this.lib = lib;
         this.render();
         this.renderVisitors();
         this.syncLayer();
       })
-      .catch((err) => this.core.warn(err));
+      .catch((err) => {
+        this.core.warn(err);
+        if (!this.core.loaded || this.lib) return;
+        this.core.failure =
+          'The widget’s code didn’t load. Check your connection.';
+        this.core.setPhase('error');
+      });
   }
 
   private onDisconnected(): void {
     window.removeEventListener('storage', this.onStorage);
     this.theme?.disconnect();
-    this.dropLayer();
+    // A move within the page reconnects the element first; the layer and
+    // the draft on it stay. Otherwise the session closes, and with it the
+    // draft in presence.
+    queueMicrotask(() => {
+      if (!this.isConnected) this.dropLayer();
+    });
   }
 
   // Another tab created or renamed the identity: "mine" follows it.
@@ -701,7 +746,7 @@ export class YorkieAnnotations extends HTMLElement {
       return false;
     }
     if (posted) {
-      this.pendingPost = input;
+      this.pendingPosts.push({ input, seq: doc.getChangeID().getClientSeq() });
       this.core.say('Note posted.');
     }
     return posted;
@@ -730,7 +775,7 @@ export class YorkieAnnotations extends HTMLElement {
     this.layer?.setNotes([]);
     this.layer?.setVisitors([]);
     this.known = undefined;
-    this.pendingPost = undefined;
+    this.pendingPosts = [];
     this.sendFailed = false;
     this.setCounts(-1, -1);
   }

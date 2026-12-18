@@ -70,3 +70,16 @@ that others watch grow live and can replay stroke by stroke. Ported from
   plus offset) could follow if reflowing pages need it.
 - The presence overlay could move onto `AreaLayer`, which this change
   extracted from it.
+- Markers and sketches are clipped to `area`'s rect only, not to its
+  overflow ancestors, and sit above a sticky header by default; the README
+  points to an `area` that scrolls with the page and to
+  `--yorkie-overlay-z-index` (review round 1, non-blocking).
+- Note numbers follow `createdAt`, so a note from a client whose clock is
+  behind lands in the middle and renumbers newer ones (round 1).
+- Reads scan every note key and every reply of a shown note on each
+  change; only the rendered output is capped (round 1).
+- A document past the server's size limit: the first refused post comes
+  back as a draft, and a second refusal in the fresh session shows the
+  error phase. Staying attached and read-only would keep the notes
+  readable (round 1).
+

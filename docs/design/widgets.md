@@ -593,7 +593,7 @@ are cached per note and string, since a posted sketch never changes.
 | Annotations: anyone with the key can post, resolve or flood notes | The README says so; limits are enforced on write and again on read (2000 characters, 40 strokes, 4000 points, 200 notes, 100 replies), so a flooded page stays usable. Only the server's size limits stop a flood from being stored |
 | Annotations: a sketch lands on the wrong content after a reflow or a redeploy | Positions are area fractions plus the drawn width; a viewer past 10% off sees a dashed marker and a note on the card. The README advises an `area` that does not reflow |
 | Annotations: a long sketch costs every viewer | Points stored as strings, one element per stroke; strokes decoded once per note; the canvas draws only sketches on screen and is released when there are none |
-| Annotations: the entry grows | The element and its strip add 5.1 KB gzip to the entry (125 KB, 35.4 KB gzip with all four); the layer, cards and model are a lazy chunk (58 KB, 16.8 KB gzip) loaded only when the widget connects |
+| Annotations: the entry grows | The element and its strip add 5.7 KB gzip to the entry (127 KB, 36.1 KB gzip with all four); the layer, cards and model are a lazy chunk (60 KB, 17.4 KB gzip) loaded only when the widget connects |
 
 ### Design Decisions
 

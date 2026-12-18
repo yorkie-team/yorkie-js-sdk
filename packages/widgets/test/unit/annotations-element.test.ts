@@ -70,7 +70,11 @@ function fakeDoc(root: AnnotationsRoot, presences: Array<unknown> = []) {
     root,
     updates,
     getRoot: () => root,
-    getChangeID: () => ({ getActorID: () => 'self' }),
+    getChangeID: () => ({
+      getActorID: () => 'self',
+      getClientSeq: () => updates.length,
+    }),
+    getCheckpoint: () => ({ getClientSeq: () => 0 }),
     getPresences: () => presences,
     update: (
       fn: (r: AnnotationsRoot, p: { set: (v: unknown) => void }) => void,
@@ -201,6 +205,47 @@ describe('<yorkie-annotations>', () => {
     );
     // Posting ends annotate mode.
     expect(tool(node, 'annotate').getAttribute('aria-pressed')).toBe('false');
+  });
+
+  it('puts back only notes the server never acknowledged', async () => {
+    const node = mount({ 'rpc-addr': 'http://127.0.0.1:1' });
+    const doc = fakeDoc({} as AnnotationsRoot);
+    await load(node, doc);
+    const internals = node as unknown as {
+      core: {
+        session: unknown;
+        close: () => void;
+        connect: () => Promise<void>;
+      };
+      pendingPosts: Array<{ input: unknown; seq: number }>;
+      recover: (session: unknown, refused: boolean) => void;
+    };
+    const session = internals.core.session;
+    internals.core.close = vi.fn();
+    internals.core.connect = vi.fn(async () => undefined);
+    const input = (text: string) => ({
+      name: '',
+      text,
+      x: 1000,
+      y: 1000,
+      w: 900,
+      strokes: [],
+    });
+    // The checkpoint has seq 0 acknowledged; seq 0 was stored, 1 and 2
+    // were not.
+    internals.pendingPosts = [
+      { input: input('stored'), seq: 0 },
+      { input: input('first lost'), seq: 1 },
+      { input: input('last lost'), seq: 2 },
+    ];
+    internals.recover(session, true);
+    expect(internals.core.connect).toHaveBeenCalled();
+    expect(status(node)).toBe(
+      'The server refused 2 of your notes, so they weren’t saved. The last is back as a draft.',
+    );
+    expect(
+      layerRoot().querySelector<HTMLTextAreaElement>('#compose-text')!.value,
+    ).toBe('last lost');
   });
 
   it('lets only the author delete a note', async () => {

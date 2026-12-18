@@ -30,7 +30,7 @@ with no build step and no backend of your own. There are four widgets:
 The one script defines all four elements; use any of them. Pin an exact version in the URL, as above, and keep the full
 `/dist/yorkie-js-widgets.js` path: jsDelivr's bare package URL serves the
 entry from the package's parent directory, where it cannot find its SDK
-chunk. The entry file is small (about 35 KB gzip): it defines the elements and draws their frames, then loads a second
+chunk. The entry file is small (about 36 KB gzip): it defines the elements and draws their frames, then loads a second
 file with `@yorkie-js/sdk` (about 205 KB gzip) from next to itself while the
 page is idle. A range URL such as `@0` or no version at all can serve an
 entry from one release and, after a CDN cache refresh, ask for a chunk only
