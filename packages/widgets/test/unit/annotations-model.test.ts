@@ -200,7 +200,7 @@ describe('annotations model', () => {
     expect(stored.resolvedBy).toEqual({ id: 'you-1', name: 'Bo' });
     expect(stored.resolvedAt).toBe(BigInt(at));
     let [note] = readNotes(root);
-    expect(note.resolvedBy).toEqual({ name: 'Bo' });
+    expect(note.resolvedBy).toEqual({ id: 'you-1', name: 'Bo' });
     expect(note.resolvedAt).toBe(at);
 
     expect(setResolved(root, 'note-1', false)).toBe(true);
@@ -221,7 +221,10 @@ describe('annotations model', () => {
 
     // An unnamed resolver reads like an unnamed author.
     setResolved(root, 'note-1', true, { id: 'you-1', name: '' }, at);
-    expect(readNotes(root)[0].resolvedBy).toEqual({ name: 'Anonymous' });
+    expect(readNotes(root)[0].resolvedBy).toEqual({
+      id: 'you-1',
+      name: 'Anonymous',
+    });
     expect(setResolved(root, 'missing', true, { id: 'you-1', name: 'B' })).toBe(
       false,
     );
@@ -265,6 +268,11 @@ describe('annotations model', () => {
       note({ resolvedBy: { name: '\u202e' + 'N'.repeat(500) }, resolvedAt: 9 }),
     );
     expect(long.resolvedBy!.name).toBe('N'.repeat(40));
+    // An id that is not one is dropped; the name stays.
+    const [forged] = readNotes(
+      note({ resolvedBy: { id: 'a.b', name: 'Eve' }, resolvedAt: 9 }),
+    );
+    expect(forged.resolvedBy).toEqual({ name: 'Eve' });
     expect(long.resolvedAt).toBe(9);
 
     // A stale resolver on an open note is not read.

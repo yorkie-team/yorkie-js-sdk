@@ -14,7 +14,11 @@
  * limitations under the License.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ComposeCard, NoteCard } from '../../src/annotations/card';
+import {
+  ComposeCard,
+  namePlaceholder,
+  NoteCard,
+} from '../../src/annotations/card';
 import {
   AnnotationsLayer,
   type LayerOptions,
@@ -32,11 +36,6 @@ import {
   type Stroke,
 } from '../../src/annotations/model';
 import { penColors } from '../../src/annotations/pens';
-
-// `ComposeCard.setArmed` lands with the card's own changes; until both
-// are on one branch, a no-op stands in so the layer's calls run.
-(ComposeCard.prototype as unknown as Record<string, unknown>).setArmed ??= () =>
-  undefined;
 
 // jsdom has no layout and no animation frames: the clock, the frames and
 // every rect are driven by hand.
@@ -164,6 +163,7 @@ function make(options: Partial<LayerOptions> = {}) {
     remove: vi.fn(() => true),
     reply: vi.fn(() => true),
     onAnnotateEnd: vi.fn(),
+    onMark: vi.fn(),
     focusStrip: vi.fn(),
     say: vi.fn(),
   };
@@ -376,8 +376,8 @@ describe('AnnotationsLayer', () => {
     expect($('.note .error').textContent).toBe('Write a reply first.');
     $<HTMLTextAreaElement>('#reply-text').value = 'Agreed';
     form.dispatchEvent(new Event('submit', { cancelable: true }));
-    // The card adds the reply's name as a third argument.
-    expect(hooks.reply.mock.calls[0].slice(0, 2)).toEqual(['note-1', 'Agreed']);
+    // With its name field left empty, the strip picks the name.
+    expect(hooks.reply).toHaveBeenCalledWith('note-1', 'Agreed', '');
     expect($<HTMLTextAreaElement>('#reply-text').value).toBe('');
   });
 
@@ -423,11 +423,12 @@ describe('AnnotationsLayer', () => {
     layer.setAnnotating(true);
     pointer('pointerdown', 300, 400, capture);
     pointer('pointerup', 300, 400, capture);
+    // The press, and the pin it became: the strip's cue to drop its caption.
+    expect(hooks.onMark).toHaveBeenCalledTimes(2);
     const compose = $<HTMLElement>('.compose');
     expect(compose.hidden).toBe(false);
-    // `Your name (else Amber Otter)` once the card's placeholder lands.
-    expect($<HTMLInputElement>('#compose-name').placeholder).toContain(
-      'Amber Otter',
+    expect($<HTMLInputElement>('#compose-name').placeholder).toBe(
+      namePlaceholder('Amber Otter'),
     );
     advance(16);
     expect(sent.at(-1)).toEqual({ x: 30000, y: 40000, strokes: [] });
@@ -465,6 +466,7 @@ describe('AnnotationsLayer', () => {
     const { layer, capture, sent, hooks } = make();
     layer.setAnnotating(true);
     pointer('pointerdown', 100, 100, capture);
+    expect(hooks.onMark).toHaveBeenCalledTimes(1);
     advance(16);
     pointer('pointermove', 150, 120, capture);
     advance(100);

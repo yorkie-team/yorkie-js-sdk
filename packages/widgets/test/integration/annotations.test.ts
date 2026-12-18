@@ -19,6 +19,7 @@ import '../../src/index';
 import type { PostInput } from '../../src/annotations/layer';
 import {
   encodeDraft,
+  type NoteView,
   readVisitor,
   type SentDraft,
   type Stroke,
@@ -42,14 +43,18 @@ async function waitFor(check: () => boolean, timeout = 20000): Promise<void> {
 
 type Element = HTMLElement & {
   session?: { doc?: Document<Indexable> };
-  layer?: { host: HTMLElement };
   sendDraft: (draft: SentDraft) => void;
   post: (input: PostInput) => boolean;
-  reply: (noteId: string, text: string) => boolean;
+  reply: (noteId: string, text: string, name?: string) => boolean;
   write: (edit: (root: Indexable) => boolean) => boolean;
+  layer?: {
+    host: HTMLElement;
+    options: { resolve: (noteId: string, resolved: boolean) => boolean };
+  };
   lib?: {
     setResolved: (root: Indexable, id: string, resolved: boolean) => boolean;
     removeNote: (root: Indexable, id: string, author: string) => boolean;
+    readNotes: (root: Indexable) => Array<NoteView>;
   };
 };
 
@@ -160,21 +165,42 @@ describe('<yorkie-annotations> against a server', () => {
       .find((p) => p.clientID === self)!.presence;
     expect(readVisitor(presence)?.draft).toBeUndefined();
 
-    // A reply and Resolve reach the other visitor.
+    // A reply under the name typed with it, and Resolve with who and when,
+    // reach the other visitor.
     const noteId = id.slice(2);
-    expect(b.reply(noteId, 'Agreed')).toBe(true);
+    expect(b.reply(noteId, 'Agreed', 'Bo')).toBe(true);
     await waitFor(() => Object.keys(json(a)[id].replies).length === 1);
-    expect(b.write((r) => b.lib!.setResolved(r, noteId, true))).toBe(true);
+    expect(Object.values(json(a)[id].replies)).toMatchObject([
+      { name: 'Bo', text: 'Agreed' },
+    ]);
+    await waitFor(() => markers(a)[0]?.includes('1 reply'));
+    const before = Date.now();
+    expect(b.layer!.options.resolve(noteId, true)).toBe(true);
     await waitFor(() => sr(a) === '0 open notes, 1 resolved.');
     expect(markers(a)[0]).toBe(
-      'Note 1 by Ada, resolved: Move this button left',
+      'Note 1 by Ada, resolved, 1 reply: Move this button left',
     );
+    const me = identities.load()!.id;
+    let [seen] = a.lib!.readNotes(doc(a).getRoot());
+    expect(seen.resolvedBy).toEqual({ id: me, name: 'Bo' });
+    expect(seen.resolvedAt).toBeGreaterThanOrEqual(before);
+    expect(seen.resolvedAt).toBeLessThanOrEqual(Date.now());
+    expect(seen.replies.map((r) => r.name)).toEqual(['Bo']);
+
+    // Reopening drops both, everywhere.
+    expect(a.layer!.options.resolve(noteId, false)).toBe(true);
+    await waitFor(() => sr(b) === '1 open note.');
+    expect(json(b)[id].resolvedBy).toBeUndefined();
+    expect(json(b)[id].resolvedAt).toBeUndefined();
+    [seen] = b.lib!.readNotes(doc(b).getRoot());
+    expect('resolvedBy' in seen).toBe(false);
+    expect(b.layer!.options.resolve(noteId, true)).toBe(true);
+    await waitFor(() => sr(a) === '0 open notes, 1 resolved.');
 
     // Only the author deletes: a stranger's id is refused.
     expect(b.write((r) => b.lib!.removeNote(r, noteId, 'stranger'))).toBe(
       false,
     );
-    const me = identities.load()!.id;
     expect(a.write((r) => a.lib!.removeNote(r, noteId, me))).toBe(true);
     await waitFor(() => sr(b) === '0 open notes.');
     expect(markers(b)).toEqual([]);

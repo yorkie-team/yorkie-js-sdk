@@ -20,11 +20,11 @@ import {
   addNote,
   addReply,
   type AnnotationsRoot,
-  type NoteView,
   type NoteInput,
   setResolved,
 } from '../../src/annotations/model';
 import { penColors } from '../../src/annotations/pens';
+import { annotationsStyles } from '../../src/annotations-styles';
 import { identities, identityStorageKey } from '../../src/identity';
 import { resetIdentityForTest } from '../../src/presence';
 
@@ -122,6 +122,7 @@ const layerOf = (node: HTMLElement) =>
           resolve: (id: string, resolved: boolean) => boolean;
           reply: (id: string, text: string, name?: string) => boolean;
           stripBoxes: () => Array<unknown>;
+          onMark: () => void;
         };
         openNext?: (direction: 1 | -1) => boolean;
       };
@@ -251,6 +252,8 @@ describe('<yorkie-annotations>', () => {
     expect(stored.text).toBe('Hi');
     expect(stored.name).toBe('Grace');
     expect(doc.updates.at(-1)).toEqual([{ name: 'Grace', draft: null }]);
+    // Annotate mode stays on for the next note.
+    expect(tool(node, 'annotate').getAttribute('aria-pressed')).toBe('true');
     // The name is saved for the next note and for comments.
     expect(JSON.parse(localStorage.getItem(identityStorageKey)!).name).toBe(
       'Grace',
@@ -393,9 +396,66 @@ describe('<yorkie-annotations>', () => {
     expect(status(node)).toBe(
       'Annotating. Draw on the page, or click to pin a note. Escape stops.',
     );
+    // The caption is cut out of the layer with the strip.
+    expect(layerOf(node).options.stripBoxes()).toHaveLength(2);
+    // The first stroke or pin ends it for this time in annotate mode.
+    layerOf(node).options.onMark();
+    expect(caption.hidden).toBe(true);
+    expect(layerOf(node).options.stripBoxes()).toHaveLength(1);
     annotate.click();
     expect(caption.hidden).toBe(true);
     expect(tool(node, 'pen').hidden).toBe(true);
+    // The next time starts with it again.
+    annotate.click();
+    expect(caption.hidden).toBe(false);
+  });
+
+  it('moves nothing on the page when annotate mode toggles', async () => {
+    const node = mount({ 'rpc-addr': 'http://127.0.0.1:1' });
+    await load(node, fakeDoc({} as AnnotationsRoot));
+    const w = root(node).querySelector<HTMLElement>('.w')!;
+    const shown = () =>
+      [...w.children].filter((el) => !(el as HTMLElement).hidden);
+    const before = shown();
+    tool(node, 'annotate').click();
+    tool(node, 'pen').click();
+    const added = shown().filter((el) => !before.includes(el));
+    expect(added.map((el) => el.className).sort()).toEqual(['pens']);
+    tool(node, 'pen').click();
+    expect(
+      shown()
+        .filter((el) => !before.includes(el))
+        .map((el) => el.className),
+    ).toEqual(['caption']);
+
+    // jsdom has no layout, so the widget's height is the sum of its
+    // children in flow: whatever annotate mode shows must hang out of it.
+    // Shadow styles do not compute in jsdom, so copies are styled in the
+    // light DOM.
+    const style = document.createElement('style');
+    style.textContent = annotationsStyles;
+    const probe = document.createElement('div');
+    probe.className = 'w';
+    probe.append(
+      ...['caption', 'pens'].map((name) => {
+        const copy = document.createElement('div');
+        copy.className = name;
+        return copy;
+      }),
+    );
+    document.head.append(style);
+    document.body.append(probe);
+    try {
+      for (const copy of probe.children) {
+        expect([copy.className, getComputedStyle(copy).position]).toEqual([
+          copy.className,
+          'absolute',
+        ]);
+      }
+    } finally {
+      style.remove();
+      probe.remove();
+    }
   });
 
   it('picks the pen from a popover under its chip', async () => {
@@ -406,13 +466,16 @@ describe('<yorkie-annotations>', () => {
     const pens = root(node).querySelector<HTMLElement>('.pens')!;
     const focused = () => root(node).activeElement as HTMLElement;
     expect(chip.getAttribute('aria-label')).toBe('Pen: Coral, medium');
+    const caption = root(node).querySelector<HTMLElement>('.caption')!;
     expect(pens.hidden).toBe(true);
-    expect(layerOf(node).options.stripBoxes()).toHaveLength(1);
+    expect(caption.hidden).toBe(false);
 
     chip.click();
     expect(chip.getAttribute('aria-expanded')).toBe('true');
     expect(pens.hidden).toBe(false);
-    // The popover is cut out of the layer with the strip.
+    // The caption gives way to the popover, which is cut out of the layer
+    // with the strip in its place.
+    expect(caption.hidden).toBe(true);
     expect(layerOf(node).options.stripBoxes()).toHaveLength(2);
     // Focus starts on the picked swatch; the arrows move through the row.
     expect(focused().dataset.color).toBe(penColors[0].color);
@@ -424,6 +487,7 @@ describe('<yorkie-annotations>', () => {
     // Escape closes the popover only, with focus back on the chip.
     key(focused(), 'Escape');
     expect(pens.hidden).toBe(true);
+    expect(caption.hidden).toBe(false);
     expect(focused()).toBe(chip);
     expect(tool(node, 'annotate').getAttribute('aria-pressed')).toBe('true');
 
@@ -525,39 +589,42 @@ describe('<yorkie-annotations>', () => {
     const reply = (id: string, author: string, name: string) =>
       addReply(data, 'mine', { id, author, name, text: 'Hi', createdAt: 2 });
     reply('r0', 'ana', 'Ana');
-    const lib = await import('../../src/annotations/layer');
-    // The model's resolve attribution, as the card shows it.
-    const readNotes = (...args: Parameters<typeof lib.readNotes>) =>
-      lib
-        .readNotes(...args)
-        .map((n: NoteView) =>
-          n.resolved ? { ...n, resolvedBy: { id: 'ana', name: 'Ana' } } : n,
-        );
     const node = mount({ 'rpc-addr': 'http://127.0.0.1:1' });
-    await load(node, fakeDoc(data), { readNotes });
+    await load(node, fakeDoc(data));
+    const said = vi.spyOn(
+      (node as unknown as { core: { say: (text: string) => void } }).core,
+      'say',
+    );
     // Nothing on the first render.
     expect(status(node)).toBe('');
 
     // The visitor's own reply is never told back.
     reply('r1', 'me-1', 'Grace');
     remote(node);
-    expect(status(node)).toBe('');
+    expect(said).not.toHaveBeenCalled();
 
     reply('r2', 'ana', 'Ana');
     remote(node);
-    expect(status(node)).toBe('Ana replied to your note 1.');
+    expect(said).toHaveBeenLastCalledWith('Ana replied to your note 1.');
 
     // The visitor's own resolve neither.
-    setResolved(data, 'mine', true);
+    setResolved(data, 'mine', true, { id: 'me-1', name: 'Grace' });
     (node as unknown as Internals).render();
-    expect(status(node)).toBe('Ana replied to your note 1.');
+    expect(said).toHaveBeenCalledTimes(1);
 
     setResolved(data, 'mine', false);
     remote(node);
-    expect(status(node)).toBe('Your note 1 was reopened.');
-    setResolved(data, 'mine', true);
+    expect(said).toHaveBeenLastCalledWith('Your note 1 was reopened.');
+    // A resolve from another tab of the same visitor is theirs too.
+    setResolved(data, 'mine', true, { id: 'me-1', name: 'Grace' });
     remote(node);
-    expect(status(node)).toBe('Ana resolved your note 1.');
+    expect(said).toHaveBeenCalledTimes(2);
+    setResolved(data, 'mine', false);
+    remote(node);
+    setResolved(data, 'mine', true, { id: 'ana', name: 'Ana' });
+    remote(node);
+    expect(said).toHaveBeenLastCalledWith('Ana resolved your note 1.');
+    expect(said).toHaveBeenCalledTimes(4);
   });
 
   it('removes the layer when the element leaves the page', async () => {

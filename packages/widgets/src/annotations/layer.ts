@@ -129,6 +129,8 @@ export type LayerOptions = {
   names: () => { saved: string; fallback: string };
   // The layer left annotate mode: Escape with no draft.
   onAnnotateEnd: () => void;
+  // The visitor started a stroke or dropped a pin while annotating.
+  onMark?: () => void;
   // Moves focus to the widget's strip, when what held it went away.
   focusStrip: () => void;
   say: (text: string) => void;
@@ -1251,6 +1253,7 @@ export class AnnotationsLayer {
       moved: false,
     };
     this.changed();
+    this.options.onMark?.();
   };
 
   private onMove = (event: PointerEvent) => {
@@ -1323,6 +1326,7 @@ export class AnnotationsLayer {
     this.draft = { x, y, strokes: [] };
     this.undone = [];
     this.changed();
+    this.options.onMark?.();
   }
 
   private dropTap(tap: Tap): void {

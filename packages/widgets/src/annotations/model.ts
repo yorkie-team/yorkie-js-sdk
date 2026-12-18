@@ -144,8 +144,9 @@ export type NoteView = {
   resolved: boolean;
   // Who resolved the note and when, read only while it is resolved; absent
   // when unknown (a note resolved by an older client, or a malformed
-  // value).
-  resolvedBy?: { name: string };
+  // value). The id is there only when it is a valid one, so a visitor's
+  // other tabs can tell their own resolve.
+  resolvedBy?: { id?: string; name: string };
   resolvedAt?: number;
   mine: boolean;
 };
@@ -612,7 +613,10 @@ function readResolution(
   try {
     const by = note.resolvedBy;
     if (isRecord(by) && typeof by.name === 'string') {
-      out.resolvedBy = { name: displayName(cleanName(by.name)) };
+      const name = displayName(cleanName(by.name));
+      const id = by.id;
+      out.resolvedBy =
+        typeof id === 'string' && idPattern.test(id) ? { id, name } : { name };
     }
   } catch {
     // Left out.

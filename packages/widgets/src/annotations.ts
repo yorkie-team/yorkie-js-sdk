@@ -84,11 +84,9 @@ function toAuthor(
     said.push(`${replies.length} new replies to your note ${note.number}.`);
   }
   if (remote && note.resolved !== seen.resolved) {
-    // `resolvedBy` comes with the model's resolve attribution; an id of
-    // this browser's identity means another tab of the visitor's.
-    const by = (
-      note as NoteView & { resolvedBy?: { id?: string; name: string } }
-    ).resolvedBy;
+    // A resolver with this browser's identity is another tab of the
+    // visitor's.
+    const by = note.resolvedBy;
     if (!note.resolved) {
       said.push(`Your note ${note.number} was reopened.`);
     } else if (by?.name && by.id !== viewer) {
@@ -222,6 +220,9 @@ export class YorkieAnnotations extends HTMLElement {
   private cache?: StrokeCache;
   private layer?: AnnotationsLayer;
   private annotating = false;
+  // Whether this time in annotate mode has a stroke or a pin yet: the
+  // caption has said its piece then.
+  private marked = false;
   private pensOpen = false;
   private shown = true;
   private pen: Pen = defaultPen;
@@ -672,12 +673,28 @@ export class YorkieAnnotations extends HTMLElement {
     button.classList.toggle('on', this.annotating);
     this.hideButton.disabled = !ready;
     this.hideButton.setAttribute('aria-pressed', String(!this.shown));
-    this.caption.textContent = touch ? captions.pin : captions.draw;
-    this.caption.hidden = !this.annotating;
     this.penChip.hidden = !this.annotating || touch;
     if (this.penChip.hidden) this.setPensOpen(false);
     this.renderPen();
+    this.renderCaption();
     this.countButton.disabled = !ready || this.open <= 0;
+  }
+
+  /**
+   * `renderCaption` shows the caption while annotating, until the first
+   * stroke or pin, and never under the open pen popover. It hangs below the
+   * strip over the page, out of its flow, so annotate mode moves nothing on
+   * the page and notes drawn meanwhile land where they were drawn. The layer
+   * cuts it out of its capture surface like the strip.
+   */
+  private renderCaption(): void {
+    const caption = this.caption;
+    const hidden = !this.annotating || this.marked || this.pensOpen;
+    caption.textContent = coarsePointer() ? captions.pin : captions.draw;
+    if (hidden === caption.hidden) return;
+    caption.hidden = hidden;
+    if (!hidden) this.hang(caption, this.core.w.getBoundingClientRect().left);
+    this.layer?.refreshArea();
   }
 
   /**
@@ -736,21 +753,28 @@ export class YorkieAnnotations extends HTMLElement {
       window.removeEventListener('pointerdown', this.onOutside, true);
     }
     if (refocus) this.penChip.focus();
-    if (open !== was) this.layer?.refreshArea();
+    if (open !== was) {
+      this.renderCaption();
+      this.layer?.refreshArea();
+    }
   }
 
   /**
-   * `placePens` hangs the popover below the widget's box, under the chip
-   * and kept 8px inside the viewport.
+   * `placePens` hangs the popover below the widget's box, under the chip.
    */
   private placePens(): void {
-    const pop = this.pensGroup;
+    this.hang(this.pensGroup, this.penChip.getBoundingClientRect().left - 6);
+  }
+
+  /**
+   * `hang` places `el`, which hangs below the widget's box, at the viewport
+   * x `left`, kept 8px inside the viewport.
+   */
+  private hang(el: HTMLElement, left: number): void {
     const boxLeft = this.core.w.getBoundingClientRect().left;
-    const chipLeft = this.penChip.getBoundingClientRect().left;
-    const width = pop.getBoundingClientRect().width;
+    const width = el.getBoundingClientRect().width;
     const max = window.innerWidth - 8 - width;
-    const left = Math.max(8, Math.min(chipLeft - 6, max));
-    pop.style.left = `${left - boxLeft}px`;
+    el.style.left = `${Math.max(8, Math.min(left, max)) - boxLeft}px`;
   }
 
   private pensItems(): Array<HTMLElement> {
@@ -833,6 +857,8 @@ export class YorkieAnnotations extends HTMLElement {
     const focusInLayer = !!layer && document.activeElement === layer.host;
     const was = this.annotating;
     this.annotating = next;
+    // Each time in annotate mode starts with the caption.
+    if (next && !was) this.marked = false;
     if (next) this.setShown(true);
     layer?.setAnnotating(next, keyboard);
     this.renderTools();
@@ -901,10 +927,10 @@ export class YorkieAnnotations extends HTMLElement {
     this.layer = new lib.AnnotationsLayer({
       area: () => this.findArea(),
       strip: this,
-      // The element's box holds the strip, its pen chip and the caption;
-      // the pen popover hangs below it while open.
+      // The element's box holds the strip and its pen chip; the caption
+      // and the pen popover hang below it while shown.
       stripBoxes: () =>
-        [this, this.pensGroup]
+        [this, this.caption, this.pensGroup]
           .filter((el) => !el.hidden)
           .map((el) => el.getBoundingClientRect()),
       canDraw: !coarsePointer(),
@@ -926,6 +952,11 @@ export class YorkieAnnotations extends HTMLElement {
         fallback: this.identity.name,
       }),
       onAnnotateEnd: () => this.setAnnotating(false),
+      onMark: () => {
+        if (this.marked) return;
+        this.marked = true;
+        this.renderCaption();
+      },
       focusStrip: () => this.focusStrip(),
       say: (text) => this.core.say(text),
     });

@@ -101,9 +101,9 @@ ${boardStyles}
   gap: 2px;
   margin-block: -4px;
 }
-/* The pen popover hangs below the widget's box, under the caption and in
-   line with its chip: a second board, only while picking, so the strip
-   never carries the whole row. */
+/* The pen popover hangs below the widget's box in line with its chip: a
+   second board, only while picking, so the strip never carries the whole
+   row. The caption gives way to it. */
 .pens {
   position: absolute;
   top: calc(100% + 4px);
@@ -227,16 +227,28 @@ ${boardStyles}
   background: var(--tile);
 }
 
-/* While annotating, one line under the strip says what to do. It takes the
-   host's ink like every other line below the board, and the strip's width
-   rather than its own, so it never widens the widget. */
+/* While annotating, until the first stroke or pin, one line under the
+   strip says what to do. It hangs over the page like the pen popover, on
+   the board's surface so it reads over any content, and out of the flow:
+   a line pushed into the page would move the area under the pen. */
 .caption {
-  inline-size: 0;
-  min-inline-size: 100%;
-  margin: 6px 0 0;
-  color: var(--ink-text);
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 1;
+  inline-size: max-content;
+  max-inline-size: calc(100vw - 16px);
+  box-sizing: border-box;
+  margin: 0;
+  padding: 3px 8px;
+  border-radius: var(--radius);
+  background: var(--board-bg);
+  color: var(--board-fg);
   font: max(12px, 0.75em) / 1.4 var(--ui);
   letter-spacing: normal;
+}
+.caption[hidden] {
+  display: none;
 }
 
 .w[data-phase='live'] .end {
@@ -277,7 +289,9 @@ ${motionStyles}
 
 @media (forced-colors: active) {
   .board,
-  .flap {
+  .flap,
+  .pens,
+  .caption {
     border: 1px solid CanvasText;
   }
   .tool[aria-pressed='true'],
