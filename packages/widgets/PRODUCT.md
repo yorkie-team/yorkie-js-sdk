@@ -100,11 +100,14 @@ open-source, self-hostable server.
   turn them off with Quiet. Touch screens do not send cursors.
 - Annotations are stored: anyone with the public key can post, reply,
   resolve and reopen any note, and only the browser-local identity lets a
-  visitor delete their own. Positions are fractions of `area` plus the
-  width it had, so a note drifts when the page reflows or a redeploy moves
-  the layout, and the widget says so instead of hiding it. Unposted
-  sketches travel in presence only. Drawing needs a fine pointer in the
-  first release; touch screens read, reply and resolve.
+  visitor delete their own. A resolve records who (the visitor's id and
+  name) and when, shown as "Resolved by Ana"; it is attribution, not
+  permission, since the id is browser-local. Positions are fractions of
+  `area` plus the width it had, so a note drifts when the page reflows or
+  a redeploy moves the layout, and the widget says so instead of hiding it.
+  Unposted sketches travel in presence only. Drawing needs a fine pointer
+  in the first release; touch screens pin text notes, read, reply and
+  resolve.
 - Undecided: moderation and spam controls beyond server limits, comment
   threading depth, markdown support, pricing and Dashboard integration.
 

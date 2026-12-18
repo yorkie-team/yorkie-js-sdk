@@ -495,10 +495,16 @@ presence's semantics: looked up again when it is missing or replaced, no
 fallback to the body, `--yorkie-overlay-z-index` on the element.
 
 **The strip.** `● NOTES [0][3] OPEN` with an Annotate toggle and a Hide
-notes toggle. While annotating, a pen group follows: four palette colors,
-three sizes (2, 4, 8 px) and an eraser for strokes not posted yet. Annotate
-is hidden on coarse pointers. Screen readers hear "3 open notes, 2
-resolved."
+notes toggle. The count is a button to the next open note (Shift for the
+previous), through the layer's `openNext`, which shows hidden notes first.
+While annotating, a pen chip shows the current pen and opens a popover with
+four palette colors, three sizes (2, 4, 8 px) and an eraser for strokes not
+posted yet, and a caption hangs under the strip until the first stroke or
+pin. The caption and the popover hang over the page, out of its flow: a
+line pushed into the page would move `area` under the pen (the first
+version did, by 25 px on the dev page), and notes drawn meanwhile would
+land off by that much. On coarse pointers the toggle reads Pin, then Done,
+with no pen chip. Screen readers hear "3 open notes, 2 resolved."
 
 **Data model.** One root key per note, like comments:
 
@@ -519,6 +525,8 @@ type Note = {
   }>;                    // ≤ 40 strokes, ≤ 4000 points per note
   replies: { [id: string]: Reply };
   resolved: boolean;
+  resolvedBy?: { id: string; name: string };  // while resolved
+  resolvedAt?: bigint;   // ms, while resolved
 };
 ```
 
@@ -533,8 +541,12 @@ type Note = {
 - `w` lets a viewer tell that the area has another width than when the note
   was drawn: past 10% the marker is dashed and the card says the sketch may
   not line up. Notes are never hidden for drifting.
-- Resolve is a field anyone can set; Delete removes the key, author only,
-  checked by the browser-local id as in comments.
+- Resolve is a field anyone can set; it also records `resolvedBy` (the
+  resolver's browser-local id and name) and `resolvedAt`, and reopening
+  deletes both, so a later resolve never shows an earlier resolver. The id
+  is attribution only, and lets the author's other tabs skip announcing
+  their own resolve. Delete removes the key, author only, checked by the
+  browser-local id as in comments.
 
 **Drafts in presence.** An unposted sketch travels in presence, as
 `{ name, color, draft: { x, y, strokes } | null }`, sent whole at most every
@@ -559,21 +571,37 @@ sketch at the pace it was drawn. Pauses between strokes are capped at
 600 ms and single deltas at 1 s, so a sketch drawn over lunch replays in
 seconds. Replay is hidden under `prefers-reduced-motion`.
 
-**Input.** Drawing needs a fine pointer. While annotating, the capture
-surface over `area` has the strip and its pen row cut out of it (an
-even-odd `clip-path` polygon, placed each frame the layer is placed), so
-they take hover and clicks natively wherever they sit over the area. A
-press that moves less than 4 px is a click: on an empty draft it drops a pin for a text-only note; on a
-sketch it adds a dot. Points closer than 2 px are skipped. The eraser
-removes whole strokes of the unposted draft within 8 px. From the keyboard,
-turning Annotate on focuses the capture layer, where the arrow keys move a
-pin (10 px, 50 px with Shift) and Enter drops it. Escape closes an open
-card, else discards the draft, else leaves annotate mode. It is taken only
-from the layer or the strip, after the host: Escape in the host's own
-fields and dialogs stays theirs. From the bare page it also closes an open
-card (Safari does not focus a clicked marker) or, while annotating,
-discards the draft; a draft kept after leaving annotate mode is never
-discarded by an Escape meant for a host overlay.
+**Input.** Drawing needs a fine pointer; without one, annotate mode takes
+a tap as a pin and leaves drags to scroll. While annotating, the capture
+surface over `area` has the strip, its caption and its pen popover cut out
+of it (an even-odd `clip-path` polygon, placed each frame the layer is
+placed), so they take hover and clicks natively wherever they sit over the
+area. A press that moves less than 4 px is a click: on an empty draft it
+drops a pin for a text-only note, drawn dashed until posted; on a sketch
+it adds a dot. Points closer than 2 px are skipped. The eraser removes
+whole strokes of the unposted draft within 8 px; Cmd/Ctrl+Z takes the
+draft's last stroke off and Shift puts it back, both sent to presence. From
+the keyboard, turning Annotate on focuses the capture layer, where the
+arrow keys move a pin (10 px, 50 px with Shift) that starts in the middle
+of the visible part of `area`, and Enter drops it. Posting keeps annotate
+mode on. Escape closes an open card; else, on an empty pin, discards it;
+on a sketch or text, arms the discard, and a second Escape within 4 s
+discards; else it leaves annotate mode. It is taken only from the layer or
+the strip, after the host: Escape in the host's own fields and dialogs
+stays theirs, and the pen popover takes its own Escape first. From the
+bare page it also closes an open card (Safari does not focus a clicked
+marker) or, while annotating, discards or arms; a draft kept after leaving
+annotate mode is never discarded by an Escape meant for a host overlay.
+
+**Cards.** A card avoids its sketch and every box of the strip (the strip,
+the caption, the pen popover), trying the side nearer its marker first. The
+note card steps through open notes (`openNext`), shows "Resolved by Ana ·
+12:04", and asks a reply's name only while the browser has none saved.
+
+**Announcements.** New notes from others; to an author, replies from
+others and a resolve or reopen made elsewhere, never their own changes,
+including a resolve by the same identity in another tab, and never on the
+first render.
 
 **Recovery.** A refused write or an epoch mismatch re-attaches once, as
 the counter does. Posts are tracked by their change's client sequence
@@ -607,7 +635,7 @@ are cached per note and string, since a posted sketch never changes.
 | Annotations: anyone with the key can post, resolve or flood notes | The README says so; limits are enforced on write and again on read (2000 characters, 40 strokes, 4000 points, 200 notes, 100 replies), so a flooded page stays usable. Only the server's size limits stop a flood from being stored |
 | Annotations: a sketch lands on the wrong content after a reflow or a redeploy | Positions are area fractions plus the drawn width; a viewer past 10% off sees a dashed marker and a note on the card. The README advises an `area` that does not reflow |
 | Annotations: a long sketch costs every viewer | Points stored as strings, one element per stroke; strokes decoded once per note; the canvas draws only sketches on screen and is released when there are none |
-| Annotations: the entry grows | The element and its strip add 5.7 KB gzip to the entry (127 KB, 36.1 KB gzip with all four); the layer, cards and model are a lazy chunk (64 KB, 18.7 KB gzip) loaded only when the widget connects |
+| Annotations: the entry grows | The element and its strip (pen chip and popover, caption, author announcements) add about 9.8 KB gzip to the entry (140 KB, 40.1 KB gzip with all four); the layer, cards and model are a lazy chunk (80 KB, 23.0 KB gzip) loaded only when the widget connects |
 
 ### Design Decisions
 

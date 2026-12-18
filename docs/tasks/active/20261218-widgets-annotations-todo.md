@@ -41,7 +41,30 @@ that others watch grow live and can replay stroke by stroke. Ported from
       `docs/design/widgets.md`, dev page
 - [x] Browser check: two pages side by side, light and dark, narrow viewport
 - [x] Self review: 3 rounds, all blocking findings fixed (see lessons)
-- [ ] Rebase, draft PR, CI
+- [x] Draft PR (#1612)
+
+### Review fixes (code review and UX critique)
+
+- [x] Keyboard pin re-centers when it has scrolled away or annotate mode
+      was left (code review)
+- [x] Annotate reads as the strip's main action: hairline outline at rest
+- [x] Caption under the strip while annotating, hanging over the page so
+      nothing moves, hidden after the first stroke or pin
+- [x] Pen row becomes a chip with a popover; one ring selection style
+- [x] Count is a button to the next open note (Shift for the previous);
+      card Previous / Next
+- [x] Esc arms before discarding a draft with work; Cmd/Ctrl+Z undo and
+      redo of strokes; annotate stays on after Post
+- [x] Unposted pin drawn dashed; reply count badge on markers
+- [x] Cards keep off the strip, caption and popover
+- [x] Resolve records `resolvedBy` and `resolvedAt`, shown as "Resolved by
+      Ana · 12:04"; replies take a name while none is saved
+- [x] Authors hear replies and resolves from others, not from their own
+      other tabs
+- [x] Touch pins text notes (Pin / Done); 44px card targets on touch
+- [x] Docs: README, DESIGN.md, PRODUCT.md, widgets design doc
+- [x] Browser check at 1280 and 390 px and a touch context
+- [ ] CI green on #1612
 
 ## Decided
 
@@ -66,9 +89,18 @@ that others watch grow live and can replay stroke by stroke. Ported from
   streams and pushes stall; the local docker server shows it. Yorkie's
   cloud is HTTP/2. A follow-up could share one client per `rpc-addr` and
   key across widgets.
-- Touch drawing (pen and finger) is out of this release.
+- Touch drawing (pen and finger) is out of this release; touch pins only.
 - Notes are anchored to area fractions; anchoring to DOM content (selector
   plus offset) could follow if reflowing pages need it.
+- Leading-zero flap tiles (`[0][3]`) read as a code on every board strip;
+  any change is system-wide, not for annotations alone (critique).
+- A marker takes the author's color and a stroke the pen's, so a coral
+  sketch can carry a violet marker (critique).
+- Resolved markers stay on the page; auto-hiding them, or a filter, is
+  undecided (critique).
+- With a mouse at 390 px the pen chip wraps the strip to two lines while
+  annotating, which moves the page by one line (21 px on the dev page);
+  the caption no longer does (integration browser check).
 - The presence overlay could move onto `AreaLayer`, which this change
   extracted from it.
 - Markers and sketches are clipped to `area`'s rect only, not to its

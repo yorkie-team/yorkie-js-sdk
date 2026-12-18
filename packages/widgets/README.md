@@ -30,7 +30,7 @@ with no build step and no backend of your own. There are four widgets:
 The one script defines all four elements; use any of them. Pin an exact version in the URL, as above, and keep the full
 `/dist/yorkie-js-widgets.js` path: jsDelivr's bare package URL serves the
 entry from the package's parent directory, where it cannot find its SDK
-chunk. The entry file is small (about 36 KB gzip): it defines the elements and draws their frames, then loads a second
+chunk. The entry file is small (about 40 KB gzip): it defines the elements and draws their frames, then loads a second
 file with `@yorkie-js/sdk` (about 205 KB gzip) from next to itself while the
 page is idle. A range URL such as `@0` or no version at all can serve an
 entry from one release and, after a CDN cache refresh, ask for a chunk only
@@ -207,13 +207,26 @@ with other people: a designer circles a misaligned button, a reviewer pins
 
 Visitors see a small board strip, `● NOTES [0][3] OPEN`, with two toggles:
 
-- **Annotate.** Turns the pen on over `area`. Drag to draw; the strip offers
-  four colors, three sizes and an eraser for strokes not posted yet. A click
-  without dragging drops a pin for a text-only note. A card opens next to
-  the sketch or pin for the text and a name, with Post and Discard. Escape
-  discards the unposted note, and a second Escape leaves annotate mode.
+- **Annotate.** Turns the pen on over `area`, with a caption under the strip
+  ("Draw on the page or click to pin a note · Esc to stop") until the first
+  stroke or pin. The caption hangs over the page rather than pushing it
+  down, so nothing moves under the pen. Drag to draw. A pen chip on the strip
+  (the current color and size) opens a small popover with four colors,
+  three sizes and an eraser for strokes not posted yet; it closes on a pick,
+  Escape or a click outside. A click without dragging drops a pin for a
+  text-only note, shown dashed until it is posted. A card opens next to the
+  sketch or pin for the text and a name, with Post and Discard.
+  Cmd/Ctrl+Z takes the last stroke off and Shift+Cmd/Ctrl+Z puts it back.
+  Annotate stays on after Post, with the same pen, for the next note.
+  Escape on an empty pin discards it; on a sketch or a note with text, the
+  first Escape asks ("Press Esc again to discard") and a second one within
+  four seconds discards it. Escape with no unposted note, or the toggle,
+  leaves annotate mode.
 - **Hide notes.** Hides every note on the page until pressed again;
   annotating shows them.
+
+The count is a button too: it opens the next open note, scrolling it into
+view (Shift for the previous one), and shows hidden notes first.
 
 While a visitor draws, everyone else sees the sketch grow, with "Amber
 Otter is annotating" beside it. The sketch is not stored until it is posted:
@@ -221,11 +234,14 @@ it vanishes if the visitor discards it or leaves first. Posting stores the
 sketch and the text together.
 
 Posted notes show as numbered markers over `area`, in the author's color,
-with their sketches. Clicking a marker opens the note: its text, author and
-time, a Replay button that redraws the sketch stroke by stroke at the speed
-it was drawn, the replies, a reply field, Resolve or Reopen, and Delete for
-the note's author. Resolved notes keep their marker in a lighter style and
-hide their sketch until opened. The strip counts the open notes.
+with their sketches; a marker with replies carries their count. Clicking a
+marker opens the note: its text, author and time, a Replay button that
+redraws the sketch stroke by stroke at the speed it was drawn, the replies,
+a reply field (with a name field while the visitor has no saved name),
+Resolve or Reopen, and Delete for the note's author. Previous and next
+buttons step through the open notes. Resolving records who and when:
+"Resolved by Ana · 12:04". Resolved notes keep their marker in a lighter
+style and hide their sketch until opened. The strip counts the open notes.
 
 **Where notes land.** A note's spot and sketch are stored as fractions of
 `area`'s width and height, plus the width `area` had when the note was
@@ -239,16 +255,22 @@ scrolls with the page itself, not inside a nested scroller. If `area`
 matches nothing yet, notes wait for it.
 
 **Touch screens.** Phones and tablets can open notes, reply, resolve and
-replay; drawing and pinning need a mouse, pen or trackpad in this version,
-so the Annotate toggle is hidden on touch screens.
+replay, and pin text notes: the toggle reads **Pin** (then **Done**), a tap
+on the page drops a pin, and a drag scrolls the page as usual. Drawing needs
+a mouse, pen or trackpad in this version, so touch has no pen chip.
 
 **Keyboard and screen readers.** The markers are buttons in note order,
-labeled with the author and the start of the text, and a note opens as a
-dialog that Escape closes, returning focus to its marker. Turning Annotate
-on from the keyboard moves focus to the page area: the arrow keys move a
-pin (Shift for larger steps), Enter drops it, and focus moves to the note's
-text. New notes from
-others are announced. Replay is hidden under `prefers-reduced-motion`.
+labeled with the author, the reply count and the start of the text ("Note 2
+by Ana, 3 replies: …"), and a note opens as a dialog that Escape closes,
+returning focus to its marker. Turning Annotate on from the keyboard moves
+focus to the page area: the arrow keys move a pin, which starts in the
+middle of the visible part of `area` (Shift for larger steps), Enter drops
+it, and focus moves to the note's text. The pen popover moves with the
+arrow keys and returns focus to its chip on Escape. New notes from others
+are announced, and so is what others do to the visitor's own notes ("Ana
+replied to your note 2.", "Ana resolved your note 2."), never the visitor's
+own changes from another tab. Replay is hidden under
+`prefers-reduced-motion`.
 
 **Limits.** A note holds 2,000 characters of text, 40 strokes and 4,000
 points. A page shows its newest 200 notes and each note its newest 100
@@ -258,11 +280,16 @@ so a page someone floods stays usable.
 Notes draw in a layer above the page, like presence, and take the same
 `--yorkie-overlay-z-index`. The strip and the note cards take the board
 properties under [Styling](#styling), set on `yorkie-annotations`. Names are the ones visitors use in comments,
-kept in this browser; a visitor who has not set one posts under their
-random presence name. The derived key uses the prefix `annotations-`; do
-not share a key with the other widgets.
+kept in this browser; a visitor who has not set one posts, replies and
+resolves under their random presence name. The derived key uses the prefix
+`annotations-`; do not share a key with the other widgets.
 
-The layer, the cards and the notes model are a separate file (about 19 KB
+Each note is one root key, `n_<id>`, holding its text, author, anchor,
+strokes and replies, `resolved`, and while resolved `resolvedBy`
+(`{id, name}` of the visitor who resolved it) and `resolvedAt` (epoch
+milliseconds); reopening removes both.
+
+The layer, the cards and the notes model are a separate file (about 23 KB
 gzip), loaded only when `<yorkie-annotations>` connects.
 
 ## Bundlers and TypeScript
