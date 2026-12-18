@@ -354,15 +354,19 @@ describe('<yorkie-annotations>', () => {
     ]);
   });
 
-  it('offers Pin on a touch screen, with no pen', async () => {
+  it('offers Pin on a touch screen, and the pen chip while pinning', async () => {
     touchScreen();
     const node = mount({ 'rpc-addr': 'http://127.0.0.1:1' });
     await load(node, fakeDoc({} as AnnotationsRoot));
     const pin = tool(node, 'annotate');
+    const chip = tool(node, 'pen');
     const caption = root(node).querySelector<HTMLElement>('.caption')!;
     expect(pin.hidden).toBe(false);
     expect(pin.textContent).toBe('Pin');
     expect(pin.hasAttribute('aria-pressed')).toBe(false);
+    // The chip keeps its slot at rest, as with a mouse.
+    expect(chip.hidden).toBe(false);
+    expect(chip.hasAttribute('inert')).toBe(true);
     pin.click();
     expect(pin.textContent).toBe('Done');
     expect(caption.hidden).toBe(false);
@@ -372,10 +376,88 @@ describe('<yorkie-annotations>', () => {
     expect(status(node)).toBe(
       'Annotating. Tap the page to pin a note. Done stops.',
     );
-    expect(tool(node, 'pen').hidden).toBe(true);
+    expect(chip.hasAttribute('inert')).toBe(false);
+    expect(chip.getAttribute('aria-label')).toBe('Pen: Pin only');
     pin.click();
     expect(pin.textContent).toBe('Pin');
     expect(caption.hidden).toBe(true);
+    expect(chip.hasAttribute('inert')).toBe(true);
+  });
+
+  describe('drawing on a touch screen', () => {
+    const pickIn = (node: HTMLElement, selector: string) => {
+      tool(node, 'pen').click();
+      root(node).querySelector<HTMLElement>(selector)!.click();
+    };
+    const pinsOnly = () =>
+      layerRoot().querySelector('.root')!.classList.contains('pins');
+
+    it('starts pin-only; a color or size turns drawing on, Pin only off', async () => {
+      touchScreen();
+      const node = mount({ 'rpc-addr': 'http://127.0.0.1:1' });
+      await load(node, fakeDoc({} as AnnotationsRoot));
+      const caption = root(node).querySelector<HTMLElement>('.caption')!;
+      const items = [
+        ...root(node).querySelectorAll<HTMLElement>('.pens button'),
+      ];
+      // "Pin only" comes before the colors, and only touch has it.
+      expect(items[0].dataset.tool).toBe('pin');
+      expect(items[0].hidden).toBe(false);
+      tool(node, 'annotate').click();
+      tool(node, 'pen').click();
+      expect(items[0].getAttribute('aria-pressed')).toBe('true');
+      expect(
+        items.slice(1).every((b) => b.getAttribute('aria-pressed') === 'false'),
+      ).toBe(true);
+      expect(pinsOnly()).toBe(true);
+      root(node).querySelector<HTMLElement>('[data-color="#228ec3"]')!.click();
+      expect(pinsOnly()).toBe(false);
+      expect(items[0].getAttribute('aria-pressed')).toBe('false');
+      expect(tool(node, 'pen').getAttribute('aria-label')).toBe(
+        'Pen: Sky, medium',
+      );
+      expect(caption.hidden).toBe(false);
+      expect(caption.textContent).toBe(
+        'Drag to draw · tap to pin · Done to scroll',
+      );
+      expect(status(node)).toContain('Drag to draw');
+      // Back to tapping pins and dragging to scroll.
+      pickIn(node, '[data-tool="pin"]');
+      expect(pinsOnly()).toBe(true);
+      expect(caption.textContent).toBe(
+        'Tap the page to pin a note · Done to stop',
+      );
+      // A size alone turns drawing on too.
+      pickIn(node, '[data-size="8"]');
+      expect(pinsOnly()).toBe(false);
+    });
+
+    it('goes back to pin-only when annotating stops', async () => {
+      touchScreen();
+      const node = mount({ 'rpc-addr': 'http://127.0.0.1:1' });
+      await load(node, fakeDoc({} as AnnotationsRoot));
+      tool(node, 'annotate').click();
+      pickIn(node, '[data-color="#e05a51"]');
+      expect(pinsOnly()).toBe(false);
+      tool(node, 'annotate').click();
+      tool(node, 'annotate').click();
+      expect(pinsOnly()).toBe(true);
+      expect(tool(node, 'pen').getAttribute('aria-label')).toBe(
+        'Pen: Pin only',
+      );
+    });
+
+    it('has no Pin only with a mouse, which always draws', async () => {
+      const node = mount({ 'rpc-addr': 'http://127.0.0.1:1' });
+      await load(node, fakeDoc({} as AnnotationsRoot));
+      const pen = root(node).querySelector<HTMLElement>('[data-tool="pin"]')!;
+      expect(pen.hidden).toBe(true);
+      tool(node, 'annotate').click();
+      expect(pinsOnly()).toBe(false);
+      expect(tool(node, 'pen').getAttribute('aria-label')).toBe(
+        'Pen: Coral, medium',
+      );
+    });
   });
 
   it('outlines Annotate and says what to do while annotating', async () => {

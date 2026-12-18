@@ -200,7 +200,8 @@ function make(options: Partial<LayerOptions> = {}) {
 
 /**
  * `pointer` dispatches a pointer event of `type` at (`x`, `y`), a mouse's
- * unless `pointerType` says otherwise.
+ * unless `pointerType` says otherwise; `init` adds the pointer's id and
+ * whether it is the primary one.
  */
 function pointer(
   type: string,
@@ -208,6 +209,7 @@ function pointer(
   y: number,
   target: EventTarget,
   pointerType = 'mouse',
+  init: PointerEventInit = {},
 ) {
   target.dispatchEvent(
     new PointerEvent(type, {
@@ -218,6 +220,7 @@ function pointer(
       bubbles: true,
       composed: true,
       cancelable: true,
+      ...init,
     }),
   );
 }
@@ -1084,6 +1087,165 @@ describe('AnnotationsLayer', () => {
     expect(compose.hidden).toBe(false);
     advance(16);
     expect(sent.at(-1)).toEqual({ x: 30000, y: 40000, strokes: [] });
+  });
+
+  describe('drawing with a finger', () => {
+    const one = { pointerId: 1, isPrimary: true };
+    const two = { pointerId: 2, isPrimary: false };
+
+    /**
+     * `drag` moves one finger through `points`, pairs of client pixels, and
+     * lifts it.
+     */
+    function drag(
+      capture: HTMLElement,
+      points: Array<[number, number]>,
+      init: PointerEventInit = one,
+    ) {
+      const [first, ...rest] = points;
+      pointer('pointerdown', first[0], first[1], capture, 'touch', init);
+      for (const [x, y] of rest) {
+        advance(16);
+        pointer('pointermove', x, y, capture, 'touch', init);
+      }
+      const last = points.at(-1)!;
+      pointer('pointerup', last[0], last[1], capture, 'touch', init);
+      advance(100);
+    }
+
+    it('draws one-finger drags with the same stroke as a mouse', () => {
+      const { layer, capture, root, sent, $ } = make({ canDraw: false });
+      layer.setAnnotating(true);
+      layer.setDrawing(true);
+      expect(root.classList.contains('pins')).toBe(false);
+      drag(capture, [
+        [100, 100],
+        [150, 120],
+        [200, 150],
+      ]);
+      expect($<HTMLElement>('.compose').hidden).toBe(false);
+      const touched = sent.at(-1)!.strokes;
+      expect(touched).toHaveLength(1);
+      expect(touched[0].points).toBe('10000,10000,15000,12000,20000,15000');
+      // The mouse's stroke over the same path encodes the same.
+      draw(capture, [100, 100], [150, 120], [200, 150]);
+      advance(100);
+      expect(sent.at(-1)!.strokes[1].points).toBe(touched[0].points);
+      expect(sent.at(-1)!.strokes[1].size).toBe(touched[0].size);
+    });
+
+    it('keeps the keyboard down after a stroke, so the next one lands', () => {
+      const { layer, capture, shadow, $ } = make({ canDraw: false });
+      layer.setAnnotating(true);
+      layer.setDrawing(true);
+      drag(capture, [
+        [100, 100],
+        [200, 200],
+      ]);
+      expect($<HTMLElement>('.compose').hidden).toBe(false);
+      expect(shadow.activeElement).not.toBe($('#compose-text'));
+    });
+
+    it('still takes a tap as a pin while drawing', () => {
+      const { layer, capture, shadow, sent, $ } = make({ canDraw: false });
+      layer.setAnnotating(true);
+      layer.setDrawing(true);
+      // A finger rolls a few pixels on a tap.
+      pointer('pointerdown', 300, 400, capture, 'touch', one);
+      pointer('pointermove', 306, 404, capture, 'touch', one);
+      pointer('pointerup', 306, 404, capture, 'touch', one);
+      expect($<HTMLElement>('.compose').hidden).toBe(false);
+      // A pin is for writing: the note's text takes focus.
+      expect(shadow.activeElement).toBe($('#compose-text'));
+      advance(100);
+      expect(sent.at(-1)).toEqual({ x: 30000, y: 40000, strokes: [] });
+    });
+
+    it('goes back to scrolling when drawing is turned off', () => {
+      const { layer, capture, root, $ } = make({ canDraw: false });
+      layer.setAnnotating(true);
+      layer.setDrawing(true);
+      layer.setDrawing(false);
+      expect(root.classList.contains('pins')).toBe(true);
+      drag(capture, [
+        [100, 100],
+        [100, 300],
+      ]);
+      expect($<HTMLElement>('.compose').hidden).toBe(true);
+    });
+
+    it('draws nothing from a pinch: a second finger cancels the stroke', () => {
+      const { layer, capture, sent, $ } = make({ canDraw: false });
+      layer.setAnnotating(true);
+      layer.setDrawing(true);
+      pointer('pointerdown', 100, 100, capture, 'touch', one);
+      advance(16);
+      pointer('pointermove', 150, 150, capture, 'touch', one);
+      advance(100);
+      expect(sent.at(-1)!.strokes).toHaveLength(1);
+      pointer('pointerdown', 300, 300, capture, 'touch', two);
+      advance(100);
+      expect(sent.at(-1)).toBeNull();
+      pointer('pointermove', 90, 90, capture, 'touch', one);
+      pointer('pointermove', 320, 320, capture, 'touch', two);
+      pointer('pointerup', 90, 90, capture, 'touch', one);
+      // Neither the finger left down nor one that joins it starts a stroke.
+      const three = { pointerId: 3, isPrimary: false };
+      pointer('pointerdown', 50, 50, capture, 'touch', three);
+      pointer('pointermove', 80, 80, capture, 'touch', three);
+      pointer('pointerup', 80, 80, capture, 'touch', three);
+      pointer('pointermove', 340, 340, capture, 'touch', two);
+      pointer('pointerup', 340, 340, capture, 'touch', two);
+      advance(100);
+      expect(sent.at(-1)).toBeNull();
+      expect($<HTMLElement>('.compose').hidden).toBe(true);
+      // Once every finger is up, one finger draws again.
+      drag(capture, [
+        [100, 100],
+        [200, 200],
+      ]);
+      expect(sent.at(-1)!.strokes).toHaveLength(1);
+    });
+
+    it('drops a tap that turns into a second finger', () => {
+      const { layer, capture, $ } = make({ canDraw: false });
+      layer.setAnnotating(true);
+      pointer('pointerdown', 100, 100, capture, 'touch', one);
+      pointer('pointerdown', 120, 120, capture, 'touch', two);
+      pointer('pointerup', 120, 120, capture, 'touch', two);
+      pointer('pointerup', 100, 100, capture, 'touch', one);
+      expect($<HTMLElement>('.compose').hidden).toBe(true);
+    });
+
+    it('lets a pen go on drawing when a palm lands', () => {
+      const { layer, capture, sent } = make({ canDraw: false });
+      layer.setAnnotating(true);
+      layer.setDrawing(true);
+      const pen = { pointerId: 3, isPrimary: true };
+      pointer('pointerdown', 100, 100, capture, 'pen', pen);
+      advance(16);
+      pointer('pointerdown', 400, 400, capture, 'touch', {
+        pointerId: 4,
+        isPrimary: true,
+      });
+      pointer('pointermove', 200, 200, capture, 'pen', pen);
+      pointer('pointerup', 200, 200, capture, 'pen', pen);
+      advance(100);
+      expect(sent.at(-1)!.strokes).toHaveLength(1);
+    });
+
+    it('draws no stroke from a touch the browser cancelled', () => {
+      const { layer, capture, sent, $ } = make({ canDraw: false });
+      layer.setAnnotating(true);
+      layer.setDrawing(true);
+      pointer('pointerdown', 100, 100, capture, 'touch', one);
+      advance(16);
+      pointer('pointermove', 200, 200, capture, 'touch', one);
+      pointer('pointercancel', 200, 200, capture, 'touch', one);
+      advance(100);
+      expect(sent.at(-1)).toBeNull();
+      expect($<HTMLElement>('.compose').hidden).toBe(true);
+    });
   });
 
   it('stops passing presses to the strip once a pen lifts off it', () => {

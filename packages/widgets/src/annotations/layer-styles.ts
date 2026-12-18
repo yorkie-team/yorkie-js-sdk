@@ -89,8 +89,9 @@ canvas {
 .annotating.eraser .capture {
   cursor: ${eraserCursor};
 }
-/* Without a fine pointer, annotate mode takes a tap as a pin and leaves
-   drags to scroll the page. */
+/* Not drawing (a finger, until a pen is picked), annotate mode takes a tap
+   as a pin and leaves drags to scroll the page. Only drawing takes the
+   drag away from the page. */
 .annotating.pins .capture {
   touch-action: pan-x pan-y pinch-zoom;
   cursor: crosshair;

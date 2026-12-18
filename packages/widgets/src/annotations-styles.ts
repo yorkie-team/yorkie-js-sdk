@@ -175,6 +175,9 @@ ${boardStyles}
   color: var(--board-bg);
   box-shadow: none;
 }
+.tool[hidden] {
+  display: none;
+}
 .tool:disabled {
   opacity: 0.5;
   cursor: default;
@@ -193,13 +196,21 @@ ${boardStyles}
   padding-inline: 6px 5px;
   color: var(--board-fg);
 }
-/* With a mouse the chip keeps its slot at rest, so turning Annotate on
-   does not rewrap the strip and move the page. */
+/* The chip keeps its slot at rest, so turning Annotate on does not rewrap
+   the strip and move the page. */
 .chip[inert] {
   visibility: hidden;
 }
 .chip svg:last-child {
   color: var(--muted);
+}
+/* "Pin only", first in the popover on touch: the pin icon and the words. */
+.tool.pin-only {
+  padding-inline: 0.5em 0.6em;
+  font-family: var(--ui);
+  font-weight: 500;
+  letter-spacing: normal;
+  text-transform: none;
 }
 .chip[aria-expanded='true'] {
   background: var(--tile);
@@ -230,6 +241,32 @@ ${boardStyles}
 }
 .pens .tool[aria-pressed='true']:hover {
   background: var(--tile);
+}
+
+/* A finger needs more than 24px: the popover's items grow to 32px, and the
+   row wraps within the screen on a narrow phone. */
+@media (pointer: coarse) {
+  .pens {
+    flex-wrap: wrap;
+    row-gap: 2px;
+    inline-size: max-content;
+    max-inline-size: calc(100vw - 16px);
+    box-sizing: border-box;
+  }
+  .pens .tool {
+    min-inline-size: 32px;
+    block-size: 32px;
+  }
+}
+/* On a phone the popover takes two rows: "Pin only" and the colors, then
+   the sizes and the eraser. */
+@media (pointer: coarse) and (max-width: 480px) {
+  .pens .sep.after-colors {
+    flex-basis: 100%;
+    block-size: 0;
+    margin: 0;
+    background: none;
+  }
 }
 
 /* While annotating, until the first stroke or pin, one line under the

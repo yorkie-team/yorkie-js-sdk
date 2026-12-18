@@ -63,6 +63,8 @@ const sendInterval = 80;
 const pointSpacing = 2;
 // A press that moves less than this (px) is a click: a pin, not a stroke.
 const clickSlop = 4;
+// A finger rolls more than a mouse does: its tap may move this far (px).
+const touchSlop = 10;
 // The eraser takes strokes this close (px) to the pointer.
 const eraserReach = 8;
 // Arrow keys move the keyboard pin this far (px), Shift five times as far.
@@ -116,8 +118,9 @@ export type LayerOptions = {
     right: number;
     bottom: number;
   }>;
-  // Whether this visitor can draw: a fine pointer. Without one, annotate
-  // mode takes a tap as a pin and leaves drags to scroll the page.
+  // Whether drags draw when the layer starts: a fine pointer. Without one,
+  // annotate mode takes a tap as a pin and leaves drags to scroll the page,
+  // until the widget turns drawing on with `setDrawing`.
   canDraw: boolean;
   sendDraft: (draft: SentDraft) => void;
   post: (input: PostInput) => boolean;
@@ -145,10 +148,14 @@ type Live = {
   lastX: number;
   lastY: number;
   moved: boolean;
+  // How far the press may move and still be a click (px), and whether it
+  // is a finger's.
+  slop: number;
+  touch: boolean;
 };
 
 // A press in pin-only mode: a tap, unless it moves or the page scrolls.
-type Tap = { pointerId: number; x: number; y: number };
+type Tap = { pointerId: number; x: number; y: number; slop: number };
 
 type Marker = { li: HTMLLIElement; button: HTMLButtonElement };
 
@@ -193,9 +200,14 @@ export class AnnotationsLayer {
   private shown = true;
   private annotating = false;
   private pen: Pen = defaultPen;
+  // Whether drags draw; else a tap pins and a drag scrolls the page.
+  private drawing: boolean;
   private draft?: Draft;
   private live?: Live;
   private tap?: Tap;
+  // The fingers down on the capture surface: a second one is a pinch or a
+  // palm, not a pen.
+  private fingers = new Set<number>();
   // Strokes taken off the draft by undo, the last one on top, for redo.
   private undone: Array<Stroke> = [];
   // What the visitor changed last, so Cmd+Z in the note's text field
@@ -223,6 +235,7 @@ export class AnnotationsLayer {
 
   constructor(options: LayerOptions) {
     this.options = options;
+    this.drawing = options.canDraw;
     this.motion = window.matchMedia?.('(prefers-reduced-motion: reduce)');
     this.reducedMotion = !!this.motion?.matches;
     this.layer = new AreaLayer({
@@ -272,7 +285,7 @@ export class AnnotationsLayer {
       discard: () => this.discard(true),
     });
     this.compose.el.addEventListener('input', () => (this.lastEdit = 'text'));
-    this.root.classList.toggle('pins', !options.canDraw);
+    this.root.classList.toggle('pins', !this.drawing);
     this.root.append(
       this.canvas,
       this.capture,
@@ -402,12 +415,29 @@ export class AnnotationsLayer {
         this.endStroke();
         this.erasing = undefined;
         this.tap = undefined;
+        this.fingers.clear();
         // The next time starts from the middle of the screen again.
         this.keyPin = undefined;
         this.setPassing(false);
       }
     }
     if (annotating && focus) this.capture.focus({ preventScroll: true });
+  }
+
+  /**
+   * `setDrawing` turns drawing on or off for a finger: on, a drag draws and
+   * a tap pins; off, a tap pins and a drag scrolls the page. The capture
+   * surface takes the drag away from the page (`touch-action: none`) only
+   * while drawing.
+   */
+  setDrawing(drawing: boolean): void {
+    if (drawing === this.drawing) return;
+    this.drawing = drawing;
+    this.root.classList.toggle('pins', !drawing);
+    // A press under way belongs to the mode it began in.
+    this.endStroke();
+    this.erasing = undefined;
+    this.tap = undefined;
   }
 
   /**
@@ -1204,8 +1234,32 @@ export class AnnotationsLayer {
     };
   }
 
+  /**
+   * `secondFinger` notes a finger going down and tells whether it is not
+   * the only one: a pinch or a palm. It cancels the stroke or tap a finger
+   * had under way, and the fingers after it draw and pin nothing until all
+   * are up. A pen's stroke goes on under a palm.
+   */
+  private secondFinger(event: PointerEvent): boolean {
+    if (event.pointerType !== 'touch') return false;
+    // The first finger of a gesture: ids still held are stale.
+    if (event.isPrimary) this.fingers.clear();
+    this.fingers.add(event.pointerId);
+    if (this.fingers.size < 2) return false;
+    this.tap = undefined;
+    if (this.erasing !== undefined && this.fingers.has(this.erasing)) {
+      this.erasing = undefined;
+    }
+    if (this.live && this.fingers.has(this.live.pointerId)) {
+      this.live = undefined;
+      this.changed();
+    }
+    return true;
+  }
+
   private onDown = (event: PointerEvent) => {
-    if (!this.annotating || event.button !== 0 || this.live) return;
+    if (!this.annotating || event.button !== 0) return;
+    if (this.secondFinger(event) || this.live) return;
     if (this.overStrip(event.clientX, event.clientY)) {
       // A press with no hover before it, such as a pen tap: pass the
       // following ones through, and hand this one to the toggle under it.
@@ -1221,8 +1275,10 @@ export class AnnotationsLayer {
     // No compatibility mouse events: their mousedown would focus the
     // capture layer away from the compose card a tap opens.
     event.preventDefault();
-    if (!this.options.canDraw) {
-      this.tap = { pointerId: event.pointerId, x: at.x, y: at.y };
+    const touch = event.pointerType === 'touch';
+    const slop = touch ? touchSlop : clickSlop;
+    if (!this.drawing) {
+      this.tap = { pointerId: event.pointerId, x: at.x, y: at.y, slop };
       return;
     }
     this.capture.setPointerCapture?.(event.pointerId);
@@ -1254,6 +1310,8 @@ export class AnnotationsLayer {
       lastX: at.x,
       lastY: at.y,
       moved: false,
+      slop,
+      touch,
     };
     this.changed();
     this.options.onMark?.();
@@ -1263,7 +1321,7 @@ export class AnnotationsLayer {
     const tap = this.tap;
     if (tap?.pointerId === event.pointerId) {
       const at = this.areaPoint(event);
-      if (Math.hypot(at.x - tap.x, at.y - tap.y) > clickSlop) {
+      if (Math.hypot(at.x - tap.x, at.y - tap.y) > tap.slop) {
         this.tap = undefined;
       }
       return;
@@ -1282,7 +1340,7 @@ export class AnnotationsLayer {
       if (Math.hypot(at.x - live.lastX, at.y - live.lastY) < pointSpacing) {
         continue;
       }
-      if (Math.hypot(at.x - live.startX, at.y - live.startY) > clickSlop) {
+      if (Math.hypot(at.x - live.startX, at.y - live.startY) > live.slop) {
         live.moved = true;
       }
       if (this.pointCount() >= maxPoints) {
@@ -1300,6 +1358,7 @@ export class AnnotationsLayer {
 
   private onUp = (event: Event) => {
     const { pointerId: id, pointerType } = event as PointerEvent;
+    if (id !== undefined) this.fingers.delete(id);
     // A pen or a finger lifted off the strip is not hovering it any more.
     if (pointerType && pointerType !== 'mouse' && !this.live) {
       this.setPassing(false);
@@ -1317,6 +1376,13 @@ export class AnnotationsLayer {
       this.erasing = undefined;
     }
     if (!this.live || (id !== undefined && id !== this.live.pointerId)) return;
+    if (event.type === 'pointercancel' && this.live.touch) {
+      // The browser took the finger over, as for a system gesture: no
+      // stroke, and no pin, from a touch that did not end.
+      this.live = undefined;
+      this.changed();
+      return;
+    }
     this.endStroke();
   };
 
@@ -1342,6 +1408,7 @@ export class AnnotationsLayer {
 
   private onBlur = () => {
     this.erasing = undefined;
+    this.fingers.clear();
     this.endStroke();
   };
 
@@ -1371,7 +1438,9 @@ export class AnnotationsLayer {
     this.undone = [];
     this.lastEdit = 'stroke';
     this.changed();
-    this.openCompose(true);
+    // A finger's stroke leaves the soft keyboard down, which would cover
+    // the sketch and move the page under the next stroke.
+    this.openCompose(!live.touch);
   }
 
   private eraseAt(x: number, y: number): void {

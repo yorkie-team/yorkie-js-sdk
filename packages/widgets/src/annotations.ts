@@ -53,9 +53,9 @@ function loadLib(): Promise<Lib> {
 }
 
 /**
- * `coarsePointer` reports whether the primary pointer is a finger. Drawing
- * is for fine pointers in this version; touch pins text notes, reads,
- * replies and resolves.
+ * `coarsePointer` reports whether the primary pointer is a finger. A finger
+ * pins a note with a tap and scrolls the page with a drag; it draws only
+ * after the visitor picks a color or size from the pen chip.
  */
 function coarsePointer(): boolean {
   return !!window.matchMedia?.('(pointer: coarse)').matches;
@@ -125,20 +125,23 @@ const eraserIcon = svg(
   '<path d="M6 13.5h7.5"/><path d="M2.6 9.4l6-6a1.5 1.5 0 0 1 2.1 0l2.4 2.4a1.5 1.5 0 0 1 0 2.1L8.3 12.7H5.9z"/><path d="M5.5 6.5l4.5 4.5"/>',
 );
 
-// A map pin, for the touch toggle: touch pins notes and never draws.
+// A map pin: the touch toggle, and the pen chip's "Pin only".
 const pinIcon = svg(
   '<path d="M8 14.5s4.5-4.1 4.5-7.6a4.5 4.5 0 0 0-9 0c0 3.5 4.5 7.6 4.5 7.6z"/><circle cx="8" cy="6.9" r="1.6"/>',
 );
 const caretIcon =
   '<svg viewBox="0 0 8 8" width="8" height="8" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"><path d="M1.5 3l2.5 2.5L6.5 3"/></svg>';
 
-// The pen popover: one row of 24px toggles, each picked one ringed.
+// The pen popover: one row of 24px toggles, each picked one ringed. Touch
+// screens start it with "Pin only", where taps pin and drags scroll.
 const pens = [
+  `<button class="tool pin-only" data-tool="pin" type="button" tabindex="-1" aria-pressed="false" title="Pin only: tap the page to pin a note, drag to scroll" hidden>${pinIcon}<span>Pin only</span></button>`,
+  '<span class="sep" aria-hidden="true" hidden></span>',
   ...penColors.map(
     ({ color, name }) =>
       `<button class="tool swatch" data-color="${color}" type="button" tabindex="-1" aria-pressed="false" aria-label="${name}" title="${name}" style="--c: ${color}"></button>`,
   ),
-  '<span class="sep" aria-hidden="true"></span>',
+  '<span class="sep after-colors" aria-hidden="true"></span>',
   ...penSizes.map(
     ({ size, name }) =>
       `<button class="tool size" data-size="${size}" type="button" tabindex="-1" aria-pressed="false" aria-label="${name}" title="${name}" style="--s: ${size}"></button>`,
@@ -151,6 +154,7 @@ const pens = [
 const captions = {
   draw: 'Draw on the page or click to pin a note · Esc to stop',
   pin: 'Tap the page to pin a note · Done to stop',
+  touchDraw: 'Drag to draw · tap to pin · Done to scroll',
 };
 
 // The status word moves to the accessible text while live, as on the
@@ -172,7 +176,7 @@ const shell = `
     <span class="tools">
       <button class="tool annotate" data-tool="annotate" type="button" aria-pressed="false" title="Draw on the page or click to pin a note (Esc to stop)" disabled><span class="icon">${annotateIcon}</span><span class="word">Annotate</span></button>
       <button class="tool" data-tool="hide" type="button" aria-pressed="false" aria-label="Hide notes" title="Hide notes" disabled>${hideIcon}</button>
-      <button class="tool chip" data-tool="pen" type="button" aria-expanded="false" aria-controls="pens" inert><span class="chip-swatch" aria-hidden="true"></span><span class="chip-size" aria-hidden="true"></span><span class="chip-eraser" aria-hidden="true" hidden>${eraserIcon}</span>${caretIcon}</button>
+      <button class="tool chip" data-tool="pen" type="button" aria-expanded="false" aria-controls="pens" inert><span class="chip-swatch" aria-hidden="true"></span><span class="chip-size" aria-hidden="true"></span><span class="chip-eraser" aria-hidden="true" hidden>${eraserIcon}</span><span class="chip-pin" aria-hidden="true" hidden>${pinIcon}</span>${caretIcon}</button>
     </span>
     <span class="end">
       <span class="status"></span>
@@ -214,6 +218,8 @@ export class YorkieAnnotations extends HTMLElement {
   private countButton: HTMLButtonElement;
   private penChip: HTMLButtonElement;
   private pensGroup: HTMLElement;
+  // "Pin only" and the separator after it: touch screens only.
+  private pinOnlyItems: Array<HTMLElement>;
   private caption: HTMLElement;
   private identity = loadIdentity();
   private lib?: Lib;
@@ -226,6 +232,9 @@ export class YorkieAnnotations extends HTMLElement {
   private pensOpen = false;
   private shown = true;
   private pen: Pen = defaultPen;
+  // On touch, whether the visitor picked a color or size: drags draw. Each
+  // time in annotate mode starts without it, as "Pin only".
+  private touchDraw = false;
   private open = -1;
   private resolved = -1;
   // Note ids seen so far, to announce arrivals; undefined before the first
@@ -284,6 +293,10 @@ export class YorkieAnnotations extends HTMLElement {
     this.countButton = this.core.$('.count');
     this.penChip = this.core.$('[data-tool="pen"]');
     this.pensGroup = this.core.$('.pens');
+    this.pinOnlyItems = [
+      this.core.$('[data-tool="pin"]'),
+      this.core.$('.pens .sep'),
+    ];
     this.caption = this.core.$('.caption');
     this.annotateButton.addEventListener('click', (event) =>
       this.setAnnotating(!this.annotating, event.detail === 0),
@@ -315,12 +328,17 @@ export class YorkieAnnotations extends HTMLElement {
     this.pensGroup.addEventListener('click', (event) => {
       const button = (event.target as Element).closest<HTMLElement>('button');
       if (!button) return;
-      if (button.dataset.color) {
+      if (button.dataset.tool === 'pin') {
+        this.setTouchDraw(false);
+      } else if (button.dataset.color) {
         this.setPen({ ...this.pen, tool: 'pen', color: button.dataset.color });
+        this.setTouchDraw(true);
       } else if (button.dataset.size) {
         this.setPen({ ...this.pen, tool: 'pen', size: +button.dataset.size });
+        this.setTouchDraw(true);
       } else if (button.dataset.tool === 'eraser') {
         this.setPen({ ...this.pen, tool: 'eraser' });
+        this.setTouchDraw(true);
       }
       this.setPensOpen(false, true);
     });
@@ -653,7 +671,7 @@ export class YorkieAnnotations extends HTMLElement {
     const touch = coarsePointer();
     const button = this.annotateButton;
     button.disabled = !ready;
-    // Touch pins notes only; its toggle reads Pin, then Done to stop. The
+    // Touch pins notes first; its toggle reads Pin, then Done to stop. The
     // word changes, so it is a plain button there rather than a toggle.
     const mode = touch ? 'pin' : 'draw';
     if (button.dataset.mode !== mode) {
@@ -673,10 +691,11 @@ export class YorkieAnnotations extends HTMLElement {
     button.classList.toggle('on', this.annotating);
     this.hideButton.disabled = !ready;
     this.hideButton.setAttribute('aria-pressed', String(!this.shown));
-    // With a mouse the chip keeps its place at the strip's end and only
-    // shows while annotating, so the strip wraps the same in both modes and
-    // annotate mode never moves the page under the pen. Touch has no chip.
-    this.penChip.hidden = touch;
+    // The chip keeps its place at the strip's end and only shows while
+    // annotating, so the strip wraps the same in both modes and annotate
+    // mode never moves the page under the pen or the finger. Touch starts
+    // it with "Pin only", ahead of the colors.
+    this.pinOnlyItems.forEach((item) => (item.hidden = !touch));
     this.penChip.toggleAttribute('inert', !this.annotating);
     if (!this.penShown()) this.setPensOpen(false);
     this.renderPen();
@@ -694,7 +713,11 @@ export class YorkieAnnotations extends HTMLElement {
   private renderCaption(): void {
     const caption = this.caption;
     const hidden = !this.annotating || this.marked || this.pensOpen;
-    caption.textContent = coarsePointer() ? captions.pin : captions.draw;
+    caption.textContent = !coarsePointer()
+      ? captions.draw
+      : this.drawing
+        ? captions.touchDraw
+        : captions.pin;
     if (hidden === caption.hidden) return;
     caption.hidden = hidden;
     if (!hidden) this.hang(caption, this.core.w.getBoundingClientRect().left);
@@ -707,18 +730,22 @@ export class YorkieAnnotations extends HTMLElement {
    */
   private renderPen(): void {
     const { tool, color, size } = this.pen;
-    const eraser = tool === 'eraser';
+    const pinOnly = !this.drawing;
+    const eraser = !pinOnly && tool === 'eraser';
     const colorName = penColors.find((c) => c.color === color)?.name;
     const sizeName = penSizes.find((s) => s.size === size)?.name;
     const chip = this.penChip;
     chip.style.setProperty('--c', color);
     chip.style.setProperty('--s', String(size));
-    chip.querySelector<HTMLElement>('.chip-swatch')!.hidden = eraser;
-    chip.querySelector<HTMLElement>('.chip-size')!.hidden = eraser;
+    chip.querySelector<HTMLElement>('.chip-swatch')!.hidden = eraser || pinOnly;
+    chip.querySelector<HTMLElement>('.chip-size')!.hidden = eraser || pinOnly;
     chip.querySelector<HTMLElement>('.chip-eraser')!.hidden = !eraser;
-    const label = eraser
-      ? 'Eraser'
-      : `${colorName}, ${sizeName?.toLowerCase()}`;
+    chip.querySelector<HTMLElement>('.chip-pin')!.hidden = !pinOnly;
+    const label = pinOnly
+      ? 'Pin only'
+      : eraser
+        ? 'Eraser'
+        : `${colorName}, ${sizeName?.toLowerCase()}`;
     chip.setAttribute('aria-label', `Pen: ${label}`);
     chip.title = `Pen: ${label}`;
     for (const button of this.pensGroup.querySelectorAll<HTMLElement>(
@@ -726,10 +753,16 @@ export class YorkieAnnotations extends HTMLElement {
     )) {
       const data = button.dataset;
       const pressed =
-        data.tool === 'eraser'
-          ? eraser
-          : !eraser &&
-            (data.color ? data.color === color : Number(data.size) === size);
+        data.tool === 'pin'
+          ? pinOnly
+          : pinOnly
+            ? false
+            : data.tool === 'eraser'
+              ? eraser
+              : !eraser &&
+                (data.color
+                  ? data.color === color
+                  : Number(data.size) === size);
       button.setAttribute('aria-pressed', String(pressed));
     }
   }
@@ -768,7 +801,7 @@ export class YorkieAnnotations extends HTMLElement {
    * mouse. At rest it keeps its slot in the strip, invisible and inert.
    */
   private penShown(): boolean {
-    return !this.penChip.hidden && !this.penChip.hasAttribute('inert');
+    return !this.penChip.hasAttribute('inert');
   }
 
   /**
@@ -790,7 +823,9 @@ export class YorkieAnnotations extends HTMLElement {
   }
 
   private pensItems(): Array<HTMLElement> {
-    return [...this.pensGroup.querySelectorAll<HTMLElement>('button')];
+    return [...this.pensGroup.querySelectorAll<HTMLElement>('button')].filter(
+      (item) => !item.hidden,
+    );
   }
 
   /**
@@ -861,7 +896,7 @@ export class YorkieAnnotations extends HTMLElement {
   /**
    * `setAnnotating` enters or leaves annotate mode. Entering shows the
    * notes and the caption under the strip; from the keyboard, it moves
-   * focus to the page for the keyboard pin. Touch pins notes only.
+   * focus to the page for the keyboard pin. Touch starts with pins only.
    */
   private setAnnotating(annotating: boolean, keyboard = false): void {
     const layer = this.layer;
@@ -870,8 +905,11 @@ export class YorkieAnnotations extends HTMLElement {
     const held = this.shadowRoot?.activeElement ?? undefined;
     const was = this.annotating;
     this.annotating = next;
-    // Each time in annotate mode starts with the caption.
+    // Each time in annotate mode starts with the caption, and on touch
+    // with "Pin only".
     if (next && !was) this.marked = false;
+    if (!next) this.touchDraw = false;
+    layer?.setDrawing(this.drawing);
     if (next) this.setShown(true);
     layer?.setAnnotating(next, keyboard);
     this.renderTools();
@@ -907,6 +945,31 @@ export class YorkieAnnotations extends HTMLElement {
     this.pen = pen;
     this.layer?.setPen(pen);
     this.renderTools();
+  }
+
+  /**
+   * `drawing` tells whether drags draw: always with a fine pointer, on touch
+   * once the visitor picked a color or size.
+   */
+  private get drawing(): boolean {
+    return !coarsePointer() || this.touchDraw;
+  }
+
+  /**
+   * `setTouchDraw` turns drawing on for a finger, when the visitor picks a
+   * color, size or the eraser, or back to "Pin only", where a tap pins and
+   * a drag scrolls the page.
+   */
+  private setTouchDraw(draw: boolean): void {
+    if (!coarsePointer() || draw === this.touchDraw) return;
+    this.touchDraw = draw;
+    this.layer?.setDrawing(this.drawing);
+    this.renderTools();
+    this.core.say(
+      draw
+        ? 'Drawing. Drag to draw, or tap to pin a note. Done lets the page scroll.'
+        : 'Pin only. Tap the page to pin a note; drags scroll the page.',
+    );
   }
 
   /**
@@ -956,7 +1019,7 @@ export class YorkieAnnotations extends HTMLElement {
         [this, this.caption, this.pensGroup]
           .filter((el) => !el.hidden)
           .map((el) => el.getBoundingClientRect()),
-      canDraw: !coarsePointer(),
+      canDraw: this.drawing,
       sendDraft: (draft) => this.sendDraft(draft),
       post: (input) => this.post(input),
       reply: (noteId, text, name?: string) => this.reply(noteId, text, name),
@@ -995,6 +1058,7 @@ export class YorkieAnnotations extends HTMLElement {
     this.layer?.destroy();
     this.layer = undefined;
     this.annotating = false;
+    this.touchDraw = false;
     this.renderTools();
   }
 
