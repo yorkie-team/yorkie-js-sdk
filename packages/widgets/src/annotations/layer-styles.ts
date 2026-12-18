@@ -29,11 +29,11 @@ const eraserCursor = `url("data:image/svg+xml,${encodeURIComponent(
 /**
  * `layerStyles` is the annotations layer's stylesheet: the sketch canvas,
  * the capture layer while annotating, the numbered markers, peers' "is
- * annotating" tags and the cards. Markers carry the author's palette color
- * with a white edge (`--marker-edge`) and a soft board-ink rim, like the
- * presence cursor, so they read on light and dark pages. The cards are the board: Board Ink
- * ground, Flap White figures, read from the widget so a host's theme
- * reaches them.
+ * annotating" tags and the cards. Markers carry their sketch's color (the
+ * author's for a pin) with a white edge (`--marker-edge`) and a soft
+ * board-ink rim, like the presence cursor, so they read on light and dark
+ * pages. The cards are the board: Board Ink ground, Flap White figures,
+ * read from the widget so a host's theme reaches them.
  */
 export const layerStyles = `
 :host {
@@ -175,6 +175,19 @@ canvas {
   pointer-events: auto;
   transition: transform 160ms var(--ease);
 }
+/* Size, color and number settle together, so a resolved marker opens and
+   closes as one move. Reduced motion drops them all below. */
+.marker {
+  transition:
+    transform 160ms var(--ease),
+    left 160ms var(--ease),
+    top 160ms var(--ease),
+    width 160ms var(--ease),
+    height 160ms var(--ease),
+    background-color 160ms var(--ease),
+    border-color 160ms var(--ease),
+    color 160ms var(--ease);
+}
 .marker:hover,
 .marker[aria-expanded='true'] {
   transform: scale(1.15);
@@ -186,12 +199,32 @@ canvas {
   outline-offset: 0;
   box-shadow: 0 0 0 4px var(--marker-edge);
 }
-/* Resolved: the figures' flap white with the author's color as a ring, so
+/* Resolved: the figures' flap white with the note's color as a ring, so
    open notes keep the eye. */
 .marker.resolved {
   background: #f1f0ea;
   color: #16181b;
   border-color: var(--c);
+}
+/* Until it is looked at, a resolved marker is a 12px hollow dot at the same
+   spot, so closed business stays on the page without crowding it. Hover,
+   keyboard focus and the open card give the full marker back. The pseudo
+   element keeps the dot a 24px target; its number fades out with it. */
+.marker.resolved:not(:hover, :focus-visible, [aria-expanded='true']) {
+  left: -6px;
+  top: -6px;
+  width: 12px;
+  height: 12px;
+  background: transparent;
+  color: transparent;
+  border: 2px solid var(--c);
+  box-shadow: 0 0 0 1px var(--marker-edge);
+}
+.marker.resolved:not(:hover, :focus-visible, [aria-expanded='true'])::after {
+  content: '';
+  position: absolute;
+  inset: -8px;
+  border-radius: 50%;
 }
 /* Drawn at another width: a dashed edge and less weight, since the sketch
    may sit off its spot. */
@@ -214,6 +247,10 @@ canvas {
   font: 700 10px/16px var(--ui);
   font-variant-numeric: tabular-nums;
   text-align: center;
+  transition: opacity 160ms var(--ease);
+}
+.marker.resolved:not(:hover, :focus-visible, [aria-expanded='true']) .badge {
+  opacity: 0;
 }
 /* The visitor's unposted pin: no number yet, in the board's ink like its
    compose card, its edge dashed while pending. */

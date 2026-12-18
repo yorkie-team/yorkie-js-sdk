@@ -24,6 +24,7 @@ import {
   type LayerOptions,
   type PostInput,
 } from '../../src/annotations/layer';
+import { layerStyles } from '../../src/annotations/layer-styles';
 import {
   addNote,
   addReply,
@@ -36,6 +37,7 @@ import {
   type Stroke,
 } from '../../src/annotations/model';
 import { penColors } from '../../src/annotations/pens';
+import { textOn } from '../../src/presence/names';
 
 // jsdom has no layout and no animation frames: the clock, the frames and
 // every rect are driven by hand.
@@ -1100,5 +1102,152 @@ describe('AnnotationsLayer', () => {
     layer.destroy();
     expect(host.isConnected).toBe(false);
     expect(() => key('Escape')).not.toThrow();
+  });
+
+  describe('markers', () => {
+    const violet = penColors[3].color;
+
+    /**
+     * `rules` lists the layer stylesheet's rules as selector and
+     * declarations, flattening media blocks, for what jsdom cannot
+     * cascade: a shadow root's own sheet, and :hover or :focus-visible.
+     */
+    function rules() {
+      const style = document.createElement('style');
+      style.textContent = layerStyles;
+      document.head.append(style);
+      const sheet = style.sheet!;
+      const out: Array<{ selector: string; style: CSSStyleDeclaration }> = [];
+      const walk = (list: CSSRuleList) => {
+        for (const rule of [...list]) {
+          const r = rule as CSSStyleRule & { cssRules?: CSSRuleList };
+          if (r.selectorText) {
+            out.push({
+              selector: r.selectorText.replace(/\s+/g, ' '),
+              style: r.style,
+            });
+          }
+          if (r.cssRules) walk(r.cssRules);
+        }
+      };
+      walk(sheet.cssRules);
+      style.remove();
+      return out;
+    }
+
+    it('fills a marker with its first stroke’s color, not the author’s', () => {
+      const { layer, $ } = make();
+      // Ada is sky; her sketch is violet, then coral.
+      layer.setNotes(
+        notesOf({
+          color: sky,
+          strokes: [
+            { ...stroke([10000, 10000, 20000, 20000]), color: violet },
+            stroke([30000, 30000, 40000, 40000]),
+          ],
+        }),
+      );
+      const marker = $<HTMLButtonElement>('.marker');
+      expect(marker.style.getPropertyValue('--c')).toBe(violet);
+      expect(marker.style.getPropertyValue('--t')).toBe(textOn(violet));
+      // Authorship stays in the label.
+      expect(marker.getAttribute('aria-label')).toContain('by Ada');
+    });
+
+    it('keeps the author’s color on a text-only pin', () => {
+      const { layer, $ } = make();
+      layer.setNotes(notesOf({ color: sky, strokes: [] }));
+      const marker = $<HTMLButtonElement>('.marker');
+      expect(marker.style.getPropertyValue('--c')).toBe(sky);
+      expect(marker.style.getPropertyValue('--t')).toBe(textOn(sky));
+    });
+
+    it('follows the first stroke when the note changes', () => {
+      const { layer, $ } = make();
+      layer.setNotes(notesOf({ color: sky, strokes: [] }));
+      const marker = $<HTMLButtonElement>('.marker');
+      expect(marker.style.getPropertyValue('--c')).toBe(sky);
+      layer.setNotes(notesOf({ color: sky }));
+      expect(marker.style.getPropertyValue('--c')).toBe(coral);
+    });
+
+    it('collapses a resolved marker to a 12px hollow dot', () => {
+      const collapsed = rules().find(
+        ({ selector }) =>
+          selector.includes('.marker.resolved') && selector.includes(':not('),
+      );
+      expect(collapsed).toBeDefined();
+      const { style, selector } = collapsed!;
+      // Open it and the dot is a full marker: hover, keyboard focus and
+      // the open card each take the dot's rule off.
+      for (const state of [
+        ':hover',
+        ':focus-visible',
+        "[aria-expanded='true']",
+      ]) {
+        expect(selector).toContain(state);
+      }
+      expect(style.width).toBe('12px');
+      expect(style.height).toBe('12px');
+      expect(style.background || style.backgroundColor).toBe('transparent');
+      expect(style.color).toBe('transparent');
+      expect(style.border).toContain('2px solid');
+      expect(style.border).toContain('var(--c)');
+    });
+
+    it('animates the dot over 160ms on the house ease, and not under reduced motion', () => {
+      const all = rules();
+      const marker = all.find(({ selector }) => selector === '.marker');
+      const transition = marker!.style.transition;
+      for (const property of ['width', 'height', 'transform']) {
+        expect(transition).toMatch(
+          new RegExp(`${property} 160ms var\\(--ease\\)`),
+        );
+      }
+      // The reduced-motion block takes every transition off, over any
+      // rule's own.
+      const calm = all.find(
+        ({ selector, style }) =>
+          selector === '*, *::before, *::after' &&
+          style.getPropertyValue('transition') === 'none',
+      );
+      expect(calm).toBeDefined();
+      expect(layerStyles).toMatch(
+        /prefers-reduced-motion: reduce\)[^@]*transition: none !important/,
+      );
+    });
+
+    it('keeps a resolved marker a labeled button the keyboard reaches', () => {
+      const root = {} as AnnotationsRoot;
+      addNote(root, note({ id: 'a', name: 'Ana', text: 'Fix this' }));
+      setResolved(root, 'a', true);
+      const { layer, shadow, $ } = make();
+      layer.setNotes(readNotes(root, 'me'));
+      const marker = $<HTMLButtonElement>('.marker');
+      expect(marker.classList.contains('resolved')).toBe(true);
+      expect(marker.tagName).toBe('BUTTON');
+      expect(marker.tabIndex).toBe(0);
+      expect(marker.getAttribute('aria-label')).toBe(
+        'Note 1 by Ana, resolved: Fix this',
+      );
+      // Its number stays in the DOM for the card, the dot only hides it.
+      expect(marker.textContent).toBe('1');
+      marker.focus();
+      expect(shadow.activeElement).toBe(marker);
+    });
+
+    it('opens a resolved marker at full size with its card', () => {
+      const root = {} as AnnotationsRoot;
+      addNote(root, note({ id: 'a' }));
+      setResolved(root, 'a', true);
+      const { layer, $ } = make();
+      layer.setNotes(readNotes(root, 'me'));
+      const marker = $<HTMLButtonElement>('.marker');
+      expect(marker.getAttribute('aria-expanded')).toBe('false');
+      marker.click();
+      expect(marker.getAttribute('aria-expanded')).toBe('true');
+      marker.click();
+      expect(marker.getAttribute('aria-expanded')).toBe('false');
+    });
   });
 });

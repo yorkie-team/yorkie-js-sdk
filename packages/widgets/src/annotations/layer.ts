@@ -548,8 +548,11 @@ export class AnnotationsLayer {
         badge.setAttribute('aria-hidden', 'true');
         button.append(badge);
       }
-      button.style.setProperty('--c', note.color);
-      button.style.setProperty('--t', textOn(note.color));
+      // A marker wears its sketch's color, the first stroke's, so the two
+      // read as one object; a pin with no sketch keeps its author's.
+      const fill = note.strokes[0]?.color ?? note.color;
+      button.style.setProperty('--c', fill);
+      button.style.setProperty('--t', textOn(fill));
       button.classList.toggle('resolved', note.resolved);
       button.setAttribute('aria-expanded', String(this.openId === note.id));
       const excerpt = note.text
