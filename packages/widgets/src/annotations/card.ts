@@ -40,7 +40,7 @@ function isMac(): boolean {
  * `composing` reports whether a key event belongs to an IME composition,
  * whose Enter commits a syllable rather than submitting.
  */
-function composing(event: KeyboardEvent): boolean {
+export function composing(event: KeyboardEvent): boolean {
   return event.isComposing || event.keyCode === 229;
 }
 

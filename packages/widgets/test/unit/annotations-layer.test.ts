@@ -184,7 +184,15 @@ function draw(capture: HTMLElement, ...points: Array<[number, number]>) {
   pointer('pointerup', points.at(-1)![0], points.at(-1)![1], capture);
 }
 
-const key = (k: string, target: EventTarget = document, shiftKey = false) =>
+/**
+ * `key` dispatches a keydown from `target`, by default the focused element
+ * as a browser would.
+ */
+const key = (
+  k: string,
+  target: EventTarget = document.activeElement ?? document,
+  shiftKey = false,
+) =>
   target.dispatchEvent(
     new KeyboardEvent('keydown', {
       key: k,
@@ -524,6 +532,49 @@ describe('AnnotationsLayer', () => {
     document.body.append(later);
     advance(400);
     expect($<HTMLElement>('.markers').hidden).toBe(false);
+  });
+
+  it('leaves Escape in the host page’s own fields alone', () => {
+    const { layer, capture, sent, $ } = make();
+    const search = document.createElement('input');
+    document.body.append(search);
+    layer.setAnnotating(true);
+    pointer('pointerdown', 300, 400, capture);
+    pointer('pointerup', 300, 400, capture);
+    advance(16);
+    search.focus();
+    const event = new KeyboardEvent('keydown', {
+      key: 'Escape',
+      bubbles: true,
+      composed: true,
+      cancelable: true,
+    });
+    search.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(false);
+    expect($<HTMLElement>('.compose').hidden).toBe(false);
+    advance(100);
+    expect(sent.at(-1)).not.toBeNull();
+  });
+
+  it('moves focus to the strip when the open note is deleted elsewhere', () => {
+    const { layer, hooks, $ } = make();
+    layer.setNotes(
+      notesOf({ id: 'a', createdAt: 1 }, { id: 'b', createdAt: 2 }),
+    );
+    advance(16);
+    const [first, second] = [
+      ...layer.host.shadowRoot!.querySelectorAll<HTMLButtonElement>('.marker'),
+    ];
+    // A peer deletes an earlier note: the focused later marker keeps focus.
+    second.focus();
+    layer.setNotes(notesOf({ id: 'b', createdAt: 2 }));
+    expect(layer.host.shadowRoot!.activeElement).toBe(second);
+    expect(first.isConnected).toBe(false);
+    // The open note goes while focus is in its card.
+    second.click();
+    expect(layer.host.shadowRoot!.activeElement).toBe($('.note'));
+    layer.setNotes([]);
+    expect(hooks.focusStrip).toHaveBeenCalled();
   });
 
   it('removes the host and its listeners on destroy', () => {

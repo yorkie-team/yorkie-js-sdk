@@ -16,7 +16,7 @@
 import { AreaLayer } from '../area-layer';
 import { el } from '../dom';
 import { textOn } from '../presence/names';
-import { ComposeCard, NoteCard } from './card';
+import { ComposeCard, composing, NoteCard } from './card';
 import { layerStyles } from './layer-styles';
 import {
   anchorOf,
@@ -75,8 +75,10 @@ const cardGap = 22;
 const sketchOffset = 12;
 // Half a marker (px): markers are kept this far inside the area.
 const markerRadius = 14;
-// While `area` matches nothing, it is looked up again this often (ms).
-const areaRetry = 300;
+// While `area` matches nothing, it is looked up again after this long
+// (ms), doubling up to `areaRetryMax`.
+const areaRetryFirst = 300;
+const areaRetryMax = 5000;
 
 /**
  * `PostInput` is a note the visitor posts from the compose card.
@@ -191,6 +193,7 @@ export class AnnotationsLayer {
   private placeQueued = true;
   private canvasDirty = true;
   private areaRetry?: ReturnType<typeof setTimeout>;
+  private areaRetryMs = areaRetryFirst;
   private destroyed = false;
 
   constructor(options: LayerOptions) {
@@ -251,7 +254,7 @@ export class AnnotationsLayer {
     window.addEventListener('pointerup', this.onUp, true);
     window.addEventListener('blur', this.onBlur);
     this.motion?.addEventListener?.('change', this.onMotion);
-    document.addEventListener('keydown', this.onKey, true);
+    document.addEventListener('keydown', this.onKey);
     document.addEventListener('pointermove', this.onHover, {
       capture: true,
       passive: true,
@@ -399,15 +402,18 @@ export class AnnotationsLayer {
 
   /**
    * `restore` puts a note the server refused back as the draft, with its
-   * text in the compose card.
+   * text in the compose card, and reports whether it did: a draft the
+   * visitor is drawing now is never overwritten.
    */
-  restore(input: PostInput): void {
+  restore(input: PostInput): boolean {
+    if (this.draft || this.live) return false;
     this.draft = { x: input.x, y: input.y, strokes: input.strokes };
     this.draftDirty = true;
     this.openCompose(false);
     if (!this.compose.text) this.compose.text = input.text;
     this.canvasDirty = true;
     this.kick();
+    return true;
   }
 
   /**
@@ -423,7 +429,7 @@ export class AnnotationsLayer {
     window.removeEventListener('pointerup', this.onUp, true);
     window.removeEventListener('blur', this.onBlur);
     this.motion?.removeEventListener?.('change', this.onMotion);
-    document.removeEventListener('keydown', this.onKey, true);
+    document.removeEventListener('keydown', this.onKey);
     document.removeEventListener('pointermove', this.onHover, true);
     this.noteCard.hide();
     this.layer.destroy();
@@ -432,9 +438,17 @@ export class AnnotationsLayer {
   // --- Markers and cards ---------------------------------------------
 
   private renderMarkers(): void {
-    const seen = new Set<string>();
+    // Stale markers go first: moving a focused marker past them to reorder
+    // the list would drop its focus.
+    const seen = new Set(this.notes.map((note) => note.id));
+    for (const [id, marker] of this.markers) {
+      if (seen.has(id)) continue;
+      const focused = marker.li.contains(this.layer.shadow.activeElement);
+      marker.li.remove();
+      this.markers.delete(id);
+      if (focused) this.options.focusStrip();
+    }
     this.notes.forEach((note, index) => {
-      seen.add(note.id);
       let marker = this.markers.get(note.id);
       if (!marker) {
         const li = el('li');
@@ -468,14 +482,6 @@ export class AnnotationsLayer {
       const at = this.list.children[index];
       if (at !== li) this.list.insertBefore(li, at ?? null);
     });
-    for (const [id, marker] of this.markers) {
-      if (seen.has(id)) continue;
-      if (marker.li.contains(this.layer.shadow.activeElement)) {
-        this.options.focusStrip();
-      }
-      marker.li.remove();
-      this.markers.delete(id);
-    }
     this.placeMarkers();
   }
 
@@ -571,7 +577,11 @@ export class AnnotationsLayer {
     this.noteCard.hide();
     const marker = this.markers.get(id)?.button;
     marker?.setAttribute('aria-expanded', 'false');
-    if ((refocus || inside) && marker) marker.focus({ preventScroll: true });
+    if (refocus || inside) {
+      // A note deleted by someone else has no marker left to return to.
+      if (marker) marker.focus({ preventScroll: true });
+      else this.options.focusStrip();
+    }
     this.canvasDirty = true;
     this.kick();
   }
@@ -599,7 +609,7 @@ export class AnnotationsLayer {
   private placeCard(
     card: HTMLElement,
     at: { x: number; y: number },
-    rect: { left: number; width: number },
+    rect: { left: number; top: number; width: number },
     docked: boolean,
   ): void {
     card.classList.toggle('docked', docked);
@@ -617,7 +627,16 @@ export class AnnotationsLayer {
       Math.min(left, view - 8 - rect.left - width),
     );
     card.style.left = `${left}px`;
-    card.style.top = `${Math.max(0, at.y - 16)}px`;
+    // Kept inside the viewport while its marker is on screen, so a pin
+    // dropped near the bottom does not open its card below the fold.
+    let top = at.y - 16;
+    const markerY = rect.top + at.y;
+    if (markerY >= 0 && markerY <= window.innerHeight) {
+      const height = card.offsetHeight;
+      top = Math.min(top, window.innerHeight - 8 - rect.top - height);
+      top = Math.max(top, 8 - rect.top);
+    }
+    card.style.top = `${top}px`;
   }
 
   private setReplay(play: boolean): void {
@@ -995,11 +1014,26 @@ export class AnnotationsLayer {
     this.compose.focus();
   };
 
+  /**
+   * `onKey` takes Escape that belongs to the widget: from the layer, the
+   * strip or its pen row, or with focus nowhere while annotating. It
+   * closes an open note card, else discards the draft, else leaves annotate
+   * mode. Escape in the host page's own fields and dialogs is theirs.
+   */
   private onKey = (event: KeyboardEvent) => {
-    if (event.key !== 'Escape' || event.isComposing) return;
+    if (event.key !== 'Escape' || event.defaultPrevented) return;
+    if (composing(event)) return;
+    const path = event.composedPath();
+    const idle =
+      !document.activeElement || document.activeElement === document.body;
+    const ours =
+      path.includes(this.layer.host) ||
+      path.includes(this.options.strip) ||
+      (this.annotating && idle);
+    if (!ours) return;
     if (this.openId) {
-      // Focus goes back to the marker only from inside the card.
       event.preventDefault();
+      // Focus goes back to the marker only from inside the card.
       this.closeCard(false);
     } else if (this.draft || this.live) {
       event.preventDefault();
@@ -1048,11 +1082,14 @@ export class AnnotationsLayer {
       const resized = this.layer.place();
       this.placeMarkers();
       // An area that is not on the page yet is looked up again soon.
-      if (!this.layer.area && !this.areaRetry) {
+      if (this.layer.area) {
+        this.areaRetryMs = areaRetryFirst;
+      } else if (!this.areaRetry) {
         this.areaRetry = setTimeout(() => {
           this.areaRetry = undefined;
           this.queuePlace();
-        }, areaRetry);
+        }, this.areaRetryMs);
+        this.areaRetryMs = Math.min(areaRetryMax, this.areaRetryMs * 2);
       }
       if (resized) {
         this.canvasDirty = true;

@@ -163,8 +163,11 @@ canvas {
   transform: scale(1.15);
 }
 .marker:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
+  /* Board Ink on the white edge, then white again outside it: a two-tone
+     ring that reads on light and dark pages alike. */
+  outline: 2px solid #16181b;
+  outline-offset: 0;
+  box-shadow: 0 0 0 4px #fff;
 }
 /* Resolved: the figures' flap white with the author's color as a ring, so
    open notes keep the eye. */
@@ -391,7 +394,7 @@ textarea {
   min-height: 36px;
   margin: 0;
   padding: 7px 9px;
-  border: 1px solid color-mix(in srgb, var(--board-fg) 35%, transparent);
+  border: 1px solid color-mix(in srgb, var(--board-fg) 50%, transparent);
   border-radius: var(--radius);
   background: var(--tile);
   color: var(--board-fg);
