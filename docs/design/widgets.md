@@ -697,7 +697,7 @@ are cached per note and string, since a posted sketch never changes.
 | Annotations: a hostile selector throws or hangs the page | Only the shape the writer builds is looked up (`isSafeSelector`): a `:scope` or `#id` root, `nth-of-type` steps, at most 8 combinators and 300 characters, in a try/catch; anything else counts as no anchor |
 | Annotations: a page that mutates every frame costs every viewer | Re-placement runs at most once a frame; scroll frames only read boxes, and only a DOM change or a changed note looks selectors up again, at most 200 of them, the render cap |
 | Annotations: a long sketch costs every viewer | Points stored as strings, one element per stroke; strokes decoded once per note; the canvas draws only sketches on screen and is released when there are none |
-| Annotations: the entry grows | The element and its strip (pen chip and popover, caption, author announcements) add about 11 KB gzip to the entry (144 KB, 41.5 KB gzip with all four); the layer, cards, anchoring and model are a lazy chunk (93 KB, 27.0 KB gzip) loaded only when the widget connects |
+| Annotations: the entry grows | The element and its strip (pen chip and popover, caption, author announcements) add about 11 KB gzip to the entry (144 KB, 41.5 KB gzip with all four); the layer, cards, anchoring and model are a lazy chunk (95 KB, 27.5 KB gzip) loaded only when the widget connects |
 
 ### Design Decisions
 
