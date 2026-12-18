@@ -30,8 +30,8 @@ const eraserCursor = `url("data:image/svg+xml,${encodeURIComponent(
  * `layerStyles` is the annotations layer's stylesheet: the sketch canvas,
  * the capture layer while annotating, the numbered markers, peers' "is
  * annotating" tags and the cards. Markers carry the author's palette color
- * with a white edge and a soft board-ink rim, like the presence cursor, so
- * they read on light and dark pages. The cards are the board: Board Ink
+ * with a white edge (`--marker-edge`) and a soft board-ink rim, like the
+ * presence cursor, so they read on light and dark pages. The cards are the board: Board Ink
  * ground, Flap White figures, read from the widget so a host's theme
  * reaches them.
  */
@@ -53,6 +53,8 @@ export const layerStyles = `
   --tile: color-mix(in srgb, var(--board-bg), #fff 8%);
   --muted: color-mix(in srgb, var(--board-fg) 72%, var(--board-bg));
   --focus: #16181b;
+  /* The white edge of markers and the keyboard pin, on any page. */
+  --marker-edge: #fff;
   --danger: #ff8a7a;
   --danger-ink: #16181b;
   --radius: 4px;
@@ -107,7 +109,7 @@ canvas {
   width: 26px;
   height: 26px;
   margin: -13px 0 0 -13px;
-  border: 2px solid #fff;
+  border: 2px solid var(--marker-edge);
   border-radius: 50%;
   outline: 2px solid var(--focus);
   pointer-events: none;
@@ -138,6 +140,7 @@ canvas {
   display: none;
 }
 .marker,
+.pending,
 .num {
   display: inline-grid;
   place-items: center;
@@ -147,7 +150,8 @@ canvas {
   font: 700 12px/1 var(--ui);
   font-variant-numeric: tabular-nums;
 }
-.marker {
+.marker,
+.pending {
   position: absolute;
   left: -14px;
   top: -14px;
@@ -155,7 +159,7 @@ canvas {
   height: 28px;
   margin: 0;
   padding: 0;
-  border: 2px solid #fff;
+  border: 2px solid var(--marker-edge);
   box-shadow: 0 0 0 1px rgba(22, 24, 27, 0.35);
   cursor: pointer;
   pointer-events: auto;
@@ -170,7 +174,7 @@ canvas {
      ring that reads on light and dark pages alike. */
   outline: 2px solid #16181b;
   outline-offset: 0;
-  box-shadow: 0 0 0 4px #fff;
+  box-shadow: 0 0 0 4px var(--marker-edge);
 }
 /* Resolved: the figures' flap white with the author's color as a ring, so
    open notes keep the eye. */
@@ -184,6 +188,30 @@ canvas {
 .marker.drift {
   border-style: dashed;
   opacity: 0.7;
+}
+/* Replies: their count in the board's figures at the top-right. */
+.marker .badge {
+  position: absolute;
+  top: -7px;
+  right: -9px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--board-bg);
+  color: var(--board-fg);
+  box-shadow: 0 0 0 1px var(--marker-edge);
+  font: 700 10px/16px var(--ui);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+/* The visitor's unposted pin: no number yet, in the board's ink like its
+   compose card, its edge dashed while pending. */
+.pending {
+  background: var(--board-bg);
+  border-style: dashed;
+  pointer-events: none;
+  transition: none;
 }
 .tag {
   position: absolute;
@@ -520,6 +548,9 @@ textarea:focus-visible {
   .card,
   .tag {
     border: 1px solid CanvasText;
+  }
+  .pending {
+    border: 1px dashed CanvasText;
   }
 }
 `;

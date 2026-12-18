@@ -21,6 +21,7 @@ import {
 } from '../../src/annotations/layer';
 import {
   addNote,
+  addReply,
   type AnnotationsRoot,
   maxStrokes,
   type NoteInput,
@@ -744,6 +745,54 @@ describe('AnnotationsLayer', () => {
     expect(layer.host.shadowRoot!.activeElement).toBe($('.note'));
     layer.setNotes([]);
     expect(hooks.focusStrip).toHaveBeenCalled();
+  });
+
+  it('shows an unposted pin as a dashed marker until it is posted', () => {
+    const { layer, capture, $ } = make();
+    const pending = $<HTMLElement>('.pending');
+    layer.setAnnotating(true);
+    expect(pending.hidden).toBe(true);
+    pointer('pointerdown', 300, 400, capture);
+    pointer('pointerup', 300, 400, capture);
+    expect(pending.hidden).toBe(false);
+    expect(pending.getAttribute('aria-hidden')).toBe('true');
+    expect(pending.style.transform).toBe('translate(300px, 400px)');
+    // An empty pin goes with one Escape.
+    key('Escape');
+    expect(pending.hidden).toBe(true);
+    pointer('pointerdown', 300, 400, capture);
+    pointer('pointerup', 300, 400, capture);
+    $<HTMLTextAreaElement>('#compose-text').value = 'Typo';
+    $<HTMLElement>('.compose form').dispatchEvent(
+      new Event('submit', { cancelable: true }),
+    );
+    expect(pending.hidden).toBe(true);
+  });
+
+  it('counts replies on a marker and in its label', () => {
+    const { layer, $ } = make();
+    const root = {} as AnnotationsRoot;
+    addNote(root, note({ name: 'Ana', text: '' }));
+    for (const id of ['r1', 'r2', 'r3']) {
+      addReply(root, 'note-1', {
+        id,
+        author: 'other',
+        name: 'Bo',
+        text: 'Yes',
+        createdAt: 1_700_000_100_000,
+      });
+    }
+    layer.setNotes(readNotes(root, 'me'));
+    const marker = $<HTMLButtonElement>('.marker');
+    expect(marker.querySelector('.badge')!.textContent).toBe('3');
+    expect(marker.querySelector('.badge')!.getAttribute('aria-hidden')).toBe(
+      'true',
+    );
+    expect(marker.getAttribute('aria-label')).toBe(
+      'Note 1 by Ana, 3 replies, a sketch',
+    );
+    layer.setNotes(notesOf({}));
+    expect(marker.querySelector('.badge')).toBeNull();
   });
 
   it('removes the host and its listeners on destroy', () => {

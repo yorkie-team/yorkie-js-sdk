@@ -151,7 +151,7 @@ type Marker = { li: HTMLLIElement; button: HTMLButtonElement };
  *   there is one to draw, since a canvas as tall as a long page would cost
  *   hundreds of megabytes;
  * - numbered marker buttons in a list, in note order, placed at each
- *   note's anchor;
+ *   note's anchor, and a dashed one for the visitor's unposted pin;
  * - while annotating, a capture layer over the area that takes the pen,
  *   lets the widget's strip through, and takes arrow keys and Enter to
  *   drop a pin from the keyboard;
@@ -168,6 +168,7 @@ export class AnnotationsLayer {
   private readonly capture: HTMLElement;
   private readonly crosshair: HTMLElement;
   private readonly list: HTMLOListElement;
+  private readonly pending: HTMLElement;
   private readonly noteCard: NoteCard;
   private readonly compose: ComposeCard;
 
@@ -229,6 +230,11 @@ export class AnnotationsLayer {
     this.capture.append(this.crosshair);
     this.list = el('ol', 'markers');
     this.list.setAttribute('aria-label', 'Notes on this page');
+    // The unposted pin: announced when dropped, and the compose card is
+    // its dialog, so it is drawn only.
+    this.pending = el('span', 'pending');
+    this.pending.setAttribute('aria-hidden', 'true');
+    this.pending.hidden = true;
     this.noteCard = new NoteCard({
       close: () => this.closeCard(true),
       replay: (play) => this.setReplay(play),
@@ -247,6 +253,7 @@ export class AnnotationsLayer {
       this.canvas,
       this.capture,
       this.list,
+      this.pending,
       this.noteCard.el,
       this.compose.el,
     );
@@ -419,6 +426,7 @@ export class AnnotationsLayer {
     this.draftDirty = true;
     this.openCompose(false);
     if (!this.compose.text) this.compose.text = input.text;
+    this.placePending();
     this.canvasDirty = true;
     this.kick();
     return true;
@@ -472,7 +480,17 @@ export class AnnotationsLayer {
         this.markers.set(note.id, marker);
       }
       const { li, button } = marker;
-      button.textContent = String(note.number);
+      const replies = note.replies.length + note.earlier;
+      button.replaceChildren(String(note.number));
+      if (replies > 0) {
+        const badge = el(
+          'span',
+          'badge',
+          replies > 99 ? '99+' : String(replies),
+        );
+        badge.setAttribute('aria-hidden', 'true');
+        button.append(badge);
+      }
       button.style.setProperty('--c', note.color);
       button.style.setProperty('--t', textOn(note.color));
       button.classList.toggle('resolved', note.resolved);
@@ -480,9 +498,13 @@ export class AnnotationsLayer {
       const excerpt = note.text
         ? `: ${[...note.text].slice(0, 80).join('')}`
         : ', a sketch';
+      const count =
+        replies === 0
+          ? ''
+          : `, ${replies} ${replies === 1 ? 'reply' : 'replies'}`;
       button.setAttribute(
         'aria-label',
-        `Note ${note.number} by ${note.name}${note.resolved ? ', resolved' : ''}${excerpt}`,
+        `Note ${note.number} by ${note.name}${note.resolved ? ', resolved' : ''}${count}${excerpt}`,
       );
       button.title = note.text
         ? [...note.text].slice(0, 120).join('')
@@ -525,8 +547,24 @@ export class AnnotationsLayer {
         drift(note.w, width) > driftLimit,
       );
     }
+    this.placePending();
     this.placeTags();
     this.placeCards();
+  }
+
+  /**
+   * `placePending` shows the dashed marker of an unposted pin at its spot,
+   * so the visitor sees where the note goes before posting it. A sketch
+   * shows itself.
+   */
+  private placePending(): void {
+    // A stroke being drawn is never a pin.
+    const draft = this.live ? undefined : this.draft;
+    const pin = !!draft && draft.strokes.length === 0 && this.layer.width > 0;
+    this.pending.hidden = !pin;
+    if (!pin) return;
+    const at = this.markerPoint(draft.x, draft.y, false);
+    this.pending.style.transform = `translate(${at.x}px, ${at.y}px)`;
   }
 
   /**
@@ -810,6 +848,7 @@ export class AnnotationsLayer {
   private changed(): void {
     this.draftDirty = true;
     this.canvasDirty = true;
+    this.placePending();
     this.kick();
   }
 
@@ -857,6 +896,7 @@ export class AnnotationsLayer {
     this.draftDirty = false;
     this.fullSaid = false;
     this.compose.close();
+    this.placePending();
     this.canvasDirty = true;
     this.kick();
     this.options.onAnnotateEnd();
