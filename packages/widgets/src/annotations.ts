@@ -369,21 +369,23 @@ export class YorkieAnnotations extends HTMLElement {
 
   /**
    * `onLoaded` draws the notes and the layer once the document is here,
-   * and sends a draft drawn while it attached, which `sendDraft` dropped.
+   * and sends the draft as it is now: one drawn or discarded while the
+   * document attached was dropped by `sendDraft`.
    */
   private onLoaded(): void {
     this.ensureLib();
     this.render();
     this.renderVisitors();
     this.syncLayer();
-    const draft = this.layer?.encodedDraft();
-    if (draft) this.sendDraft(draft);
+    if (this.layer) this.sendDraft(this.layer.encodedDraft());
   }
 
   /**
    * `ensureLib` loads the layer chunk if it is not here yet. A failure
-   * while the notes are loaded is the error phase, whose "Try again"
-   * connects afresh and loads it again; before that, `onLoaded` retries.
+   * while the notes are loaded closes the session for the error phase, as
+   * `recover` does, so a stream or online event cannot bring back a live
+   * strip without its layer; "Try again" connects afresh and loads it
+   * again. Before the notes are loaded, `onLoaded` retries.
    */
   private ensureLib(): void {
     if (this.lib) return;
@@ -398,6 +400,7 @@ export class YorkieAnnotations extends HTMLElement {
       .catch((err) => {
         this.core.warn(err);
         if (!this.core.loaded || this.lib) return;
+        this.core.close(false);
         this.core.failure =
           'The widget’s code didn’t load. Check your connection.';
         this.core.setPhase('error');

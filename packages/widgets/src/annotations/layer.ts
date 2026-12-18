@@ -627,16 +627,17 @@ export class AnnotationsLayer {
       Math.min(left, view - 8 - rect.left - width),
     );
     card.style.left = `${left}px`;
-    // Kept inside the viewport while its marker is on screen, so a pin
-    // dropped near the bottom does not open its card below the fold.
-    let top = at.y - 16;
+    // Kept inside the viewport, so a pin dropped near the bottom does not
+    // open its card below the fold, but always level with its marker, so
+    // it scrolls away with the marker instead of jumping.
     const markerY = rect.top + at.y;
-    if (markerY >= 0 && markerY <= window.innerHeight) {
-      const height = card.offsetHeight;
-      top = Math.min(top, window.innerHeight - 8 - rect.top - height);
-      top = Math.max(top, 8 - rect.top);
-    }
-    card.style.top = `${top}px`;
+    const height = card.offsetHeight;
+    let top = Math.max(
+      8,
+      Math.min(markerY - 16, window.innerHeight - 8 - height),
+    );
+    top = Math.min(markerY - 16, Math.max(top, markerY + 16 - height));
+    card.style.top = `${top - rect.top}px`;
   }
 
   private setReplay(play: boolean): void {
@@ -1024,12 +1025,14 @@ export class AnnotationsLayer {
     if (event.key !== 'Escape' || event.defaultPrevented) return;
     if (composing(event)) return;
     const path = event.composedPath();
+    // Safari and Firefox on macOS do not focus a clicked button, so a card
+    // opened with the mouse leaves focus on the body.
     const idle =
       !document.activeElement || document.activeElement === document.body;
     const ours =
       path.includes(this.layer.host) ||
       path.includes(this.options.strip) ||
-      (this.annotating && idle);
+      (idle && (this.annotating || !!this.openId || !!this.draft));
     if (!ours) return;
     if (this.openId) {
       event.preventDefault();

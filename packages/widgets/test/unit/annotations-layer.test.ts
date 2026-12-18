@@ -556,6 +556,19 @@ describe('AnnotationsLayer', () => {
     expect(sent.at(-1)).not.toBeNull();
   });
 
+  it('closes a card opened by a click that left focus on the body', () => {
+    // Safari and Firefox on macOS do not focus a clicked button.
+    const { layer, $ } = make();
+    layer.setNotes(notesOf({ id: 'a', createdAt: 1 }));
+    advance(16);
+    layer.host.shadowRoot!.querySelector<HTMLButtonElement>('.marker')!.click();
+    expect($<HTMLElement>('.note').hidden).toBe(false);
+    (layer.host.shadowRoot!.activeElement as HTMLElement).blur();
+    expect(document.activeElement).toBe(document.body);
+    key('Escape', document.body);
+    expect($<HTMLElement>('.note').hidden).toBe(true);
+  });
+
   it('moves focus to the strip when the open note is deleted elsewhere', () => {
     const { layer, hooks, $ } = make();
     layer.setNotes(
