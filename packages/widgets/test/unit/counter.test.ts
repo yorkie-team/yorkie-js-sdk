@@ -146,12 +146,12 @@ describe('<yorkie-counter> without a server', () => {
     const root = node.shadowRoot!;
     show(node, 1248, 3);
     expect(faces(root, 'views')).toEqual(['1', '2', '4', '8']);
-    expect(faces(root, 'readers')).toEqual(['0', '3']);
+    expect(faces(root, 'readers')).toEqual(['', '3']);
     expect(sr(root, 'views')).toBe('1,248 views.');
     expect(sr(root, 'readers')).toBe('3 reading now.');
 
     show(node, 1, 1);
-    expect(faces(root, 'views')).toEqual(['0', '1']);
+    expect(faces(root, 'views')).toEqual(['', '1']);
     expect(sr(root, 'views')).toBe('1 view.');
     expect(sr(root, 'readers')).toBe('1 reading now.');
   });

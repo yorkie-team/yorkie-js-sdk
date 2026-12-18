@@ -14,6 +14,12 @@ colors:
   ink-rule: "color-mix(in srgb, currentColor 18%, transparent)"
   danger: "#b42318"
   danger-dark: "#ff8a7a"
+  danger-on-board: "color-mix(in srgb, var(--danger) 60%, var(--board-fg))"
+  marker-edge: "#fff"
+  pen-coral: "#e05a51"
+  pen-sky: "#228ec3"
+  pen-leaf: "#5e9438"
+  pen-violet: "#9372e1"
 typography:
   board-label:
     fontFamily: "ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif"
@@ -57,6 +63,7 @@ typography:
     fontSize: "0.92em"
 rounded:
   tile: "2px"
+  toggle: "3px"
   control: "4px"
   pill: "13px"
   dot: "50%"
@@ -228,7 +235,7 @@ Flat. There are no drop shadows. Depth comes from the board's fill against the h
 
 ## Shapes
 
-Small, mechanical corners: tiles at 2px, the board, fields, Post, Delete and the setup notice at `--yorkie-radius` (4px by default), reaction chips as full pills (13px on a 26px height), the live dot a circle. Lines are one device pixel (`1px`, halving to `0.5px` at 2dppx) in Ink Rule or Ink Soft. Pending rows and the setup notice use a dashed hairline; everything settled is solid. In forced-colors mode every filled object (board, flap tiles, arriving time tiles, Post, pressed chip) gains a 1px CanvasText border.
+Small, mechanical corners: tiles at 2px, the strip's 24px toggles at 3px, the board, fields, Post, Delete and the setup notice at `--yorkie-radius` (4px by default), reaction chips as full pills (13px on a 26px height), the live dot a circle. Lines are one device pixel (`1px`, halving to `0.5px` at 2dppx) in Ink Rule or Ink Soft. Pending rows and the setup notice use a dashed hairline; everything settled is solid. In forced-colors mode every filled object (board, flap tiles, arriving time tiles, Post, pressed chip, the annotations' pen popover and caption, markers, cards and tags) gains a 1px CanvasText border, and the unposted pin a dashed one. Rings drawn as box-shadows drop out there, so Annotate and the pen chip take a 1px ButtonText border, a pressed toggle fills with Highlight, and the picked pen a 2px Highlight border.
 
 ## Components
 
@@ -243,6 +250,7 @@ The arrivals board, in two forms.
 ### Flap Tile (signature)
 - **Anatomy:** 1em by 1.45em, 2px corners, upper leaf 8% and lower leaf 4% toward white, a 1px Board Ink gap across the middle behind the figure, never a stroke through it (a line across "0" read as a slashed zero).
 - **Motion:** when a digit changes, the figure flips down from `perspective(60px) rotateX(-72deg)` with a brief brightness flash over 460ms on the house ease `cubic-bezier(0.16, 1, 0.3, 1)`.
+- **Blank tiles:** a count with one digit keeps two tiles, and the leading one is blank, like an unused position on an arrivals board: `[ ][3]`, never `[0][3]`, which read as a code on every strip. A blank tile has the same size, leaves and gap and no figure; the last tile always shows one. A blank that gains a digit flips it in (9 to 10 flips the blank to 1); a tile that empties just goes blank. The accessible text is unchanged. Forced colors keep the blank tile's 1px border. Compact views (`1.2M`) and time tiles (`02:49`, `DEC 09`) are unchanged.
 
 ### Time Tiles
 Right-aligned on the time line. The face reads `14:02` today, `DEC 09` earlier this year and `DEC 09 ’25` for an older year; the full timestamp stays in the title and the screen-reader label.
@@ -295,11 +303,31 @@ Until a post saves a name in this browser, one Ink Text label-type line closes t
 - **Ink:** 3px strokes in the drawer's color with round joins, in six bands rising from 35% to full alpha toward the head, so the tail fades as it is eaten. Bands meet with butt caps; the head ends in a full-alpha dot. While drawing, the pointer is a Board Ink pen with a Flap White edge.
 - **Motion:** cursors glide on a critically damped spring and snap on long jumps, on reappearance and always under reduced motion; the toggles take the 160ms color transition. Nothing else moves.
 
+### Annotations
+`<yorkie-annotations>` is the presence strip's sibling for review: notes pinned over `area`, each with an optional sketch. Its markers, sketches and cards are, with presence's cursors, the only things a widget draws outside its own box, so they follow the same overlay rules.
+- **Anatomy:** the compact strip with the live dot, "Notes" with its flap tiles (open notes) and "Open" inside one button (the count; "Go to next open note", Shift for the previous), then the Annotate toggle (a pen icon and the word, the strip's main action), the Hide notes toggle (an eye struck through, with Quiet's masked gap) and the pen chip, and the status word with "Try again" in the error phase. Annotate wears a hairline outline in the board's figures (40%, about 3.5:1) at rest and fills when pressed; the count takes the same hairline only on hover and never dims. The pen chip closes the toggles: the current swatch and a size dot as wide as the stroke (or the eraser icon) with a caret. It keeps its slot at the strip's end in both modes, with a mouse or on touch, invisible and inert at rest and shown while annotating, so the strip wraps the same either way and annotate mode never moves `area` under the pen. At rest on touch the strip is one 34px row at 360, 375 and 393px. A labeled group ("Notes on this page"); the screen-reader sentence carries the counts: "2 open notes, 1 resolved."
+- **Pen popover:** the chip opens a second board that hangs 4px below the widget's box in line with the chip, kept 8px inside the viewport: four color swatches, three size dots and the eraser, each a 24px toggle with 3px corners, split by hairline separators. On touch the popover starts with "Pin only" (a pin icon and the words, the default, and the chip's face while it is picked) and its items are 32px; up to 480px wide it wraps to two rows, "Pin only" with the colors, then the sizes and the eraser. One selection style for all of them: the picked one is ringed (1.5px inset) in the board's figures, never filled. Arrow keys, Home and End move through it; a pick, Escape (focus back on the chip, and the layer leaves annotate mode alone) or a press outside closes it. It is cut out of the capture surface while open.
+- **Caption:** while annotating, until the first stroke or pin of that time in annotate mode, one line hangs 4px below the strip: "Draw on the page or click to pin a note · Esc to stop" (touch, pin only: "Tap the page to pin a note · Done to stop"; touch, drawing: "Drag to draw · tap to pin · Done to scroll"), on the board's ground in its figures, 12px system sans, 3px 8px padding, `--yorkie-radius` corners, kept 8px inside the viewport. It hangs over the page, out of the flow, because a line pushed into the page would move `area` under the pen; it is cut out of the capture surface like the strip, and gives way to the open pen popover. Entry is announced once.
+- **Pen colors:** four of the presence palette (coral, sky, leaf, violet), each clearing 3:1 against white and against Board Ink, so a stroke reads on light and dark pages. A stored stroke paints only palette colors; anything else falls back to coral. Sizes are 2, 4 and 8 CSS pixels, never scaled with the area, so a sketch keeps its weight in a narrower window.
+- **Markers:** 28px circles at the note's spot, or 12px outside the top-right corner of its sketch, kept 14px inside the area. Filled with the color of the note's first stroke (the author's palette color for a pin) and the number in Board Ink, with a 2px white edge (`--marker-edge`, the one named white of the layer) and a 1px Board Ink rim at 35%, like the presence cursor, so they read on any page. The card's number disc stays in the author's color; the label and the card still name the author. Resolved: a 12px hollow dot, a 2px edge in the marker color inside a 1px `--marker-edge` ring, no number, its reply badge faded out, still a button with the same label and a 24px hit area (`::after`, inset -8px). On hover, keyboard focus (`:focus-visible`, not a mouse click's `:focus`) or while its card is open it grows to the full marker in Flap White with the colored edge and the number; Escape on a resolved card returns focus to the marker, so it stays full size until blur. Forced colors draw the dot with a CanvasText border and no fill. A note that fell back to area fractions and was drawn at an area width more than 10% away from the viewer's: a dashed edge at 70% opacity; an anchored note is never dashed. Hover and the open note scale the marker 1.15 over 160ms.
+- **Reply badge:** a marker with replies carries their count at its top-right: a 16px pill in the board's ground and figures, 700 10px tabular figures, with a 1px `--marker-edge` ring; its label says it ("Note 2 by Ana, 3 replies: …").
+- **Unposted pin:** the visitor's own pin before Post is a marker with no number, in the board's ink like its compose card, its edge dashed while pending (the system's pending rule). It is drawn only (`aria-hidden`; the compose card is its dialog), removed on discard and replaced by the numbered marker once posted.
+- **Sketches:** quadratic-smoothed strokes with round caps and joins at full alpha, drawn on one viewport canvas clipped to `area`. Open notes always show; resolved ones only while their card is open. Replay redraws the strokes at the pace they were drawn, with pauses between strokes capped at 600ms; it is hidden under reduced motion.
+- **"Is annotating" tags:** a peer's unposted sketch draws as it grows, with a tag above and right of it in the presence name-tag style (the visitor's color, Board Ink text, 600 12px system sans, 4px corners), kept 8px inside the viewport. Tags are `aria-hidden`; the sketch has no marker until it is posted.
+- **Cards:** the note card and the compose card are the board, opened: Board Ink ground (read from the strip, so a host's `--yorkie-board-bg` and the dark lift reach them), Flap White text, `--yorkie-radius` corners, 12px padding, 320px wide, no shadow. They sit 22px beside their marker, on the side of the sketch nearer the marker first, then below or above it, and never over the strip, its caption or the pen popover; only when nothing fits do they cover their own sketch, still off the strip. Under a 560px viewport they dock to the bottom of the screen, 8px in from each edge; opening a note or its replay scrolls a sketch the card would cover up above it, and while the sketch replays the docked card shrinks to its head and buttons. Buttons are 28px outline controls in the board's figures; Post and Reply fill with the figures. Delete arms to Danger on a first press, as in comments.
+- **Note card head:** the number, author and time, then Previous and Next open note (28px icon buttons, shown with more than one open note, "Open note 2 of 5" for screen readers) and Close. A resolved note shows a line under the author, the check in the number's column: "Resolved by **Ana** · 12:04" in Board Muted with the name and check in the figures.
+- **Reply form:** a name field only while this browser has no saved name, with the placeholder "Your name (else Amber Otter)" (the compose card's name field takes the same pattern), the reply field, and "⌘ Enter to reply" as a label-type line under it, hidden on touch.
+- **Armed discard:** on a sketch or a note with text, the first Escape replaces the compose card's hint with "Press Esc again to discard." in Danger text, 600 12px, and Discard turns Danger; a second Escape within 4s discards, any other key or press disarms. Danger as text on the board is mixed 60% toward the figures (`danger-on-board`): a light host's dark red falls to about 2.7:1 on Board Ink, the mix clears 5.4:1. Fills keep the danger itself.
+- **Touch:** on coarse pointers card buttons, Post, Reply and the reply field are at least 44px tall and the head's icon buttons 44px square.
+- **Pointer:** while annotating, the pointer over `area` is a Board Ink pen with a Flap White edge (the presence draw cursor), or a translucent ring for the eraser. Without a fine pointer it is a plain crosshair; in Pin only drags scroll the page, and once a pen tool is picked on touch one-finger drags draw (the capture surface takes `touch-action: none` only then). Over the widget's own strip, caption and popover it passes through, so the toggles stay usable.
+- **Keyboard pin:** a crosshair with the marker's white edge, shown only for keyboard focus on the page area (not when focus comes back after a mouse click on Post or Discard), starting in the middle of the part of `area` on screen whenever it is new or has scrolled away.
+- **Motion:** marker scale and the 160ms color transitions; a resolved marker collapses to its dot and opens again over 160ms on the house ease, animating width, height, left and top rather than scale so the 2px edge does not thin, and under reduced motion it swaps instantly; the replay is the only drawn motion and runs only on request.
+
 ### Heading
 A visually hidden `<h2>Comments</h2>` opens the section and labels it, so heading navigation finds the thread; the board stays the visible title.
 
 ### Motion
-Motion is limited to the flips, the board opening from its quiet line, the arrival mark and its settle, and 160ms color transitions on Post and chips, all on `cubic-bezier(0.16, 1, 0.3, 1)` except the ease-in fade of the mark and the tiles. Under `prefers-reduced-motion: reduce` every animation and transition is removed and values swap instantly.
+Motion is limited to the flips, the board opening from its quiet line, the arrival mark and its settle, 160ms color transitions on Post and chips, and the 160ms collapse of resolved markers, all on `cubic-bezier(0.16, 1, 0.3, 1)` except the ease-in fade of the mark and the tiles. Under `prefers-reduced-motion: reduce` every animation and transition is removed and values swap instantly.
 
 ## Do's and Don'ts
 
@@ -315,7 +343,7 @@ Motion is limited to the flips, the board opening from its quiet line, the arriv
 ### Don't:
 - **Don't** use signal amber for anything that is not live: not for focus, hover, links, errors or a stale count.
 - **Don't** set the font, text color or background of the composer, rows or notices; they belong to the host.
-- **Don't** add drop shadows, cards, avatars or bordered message boxes. The presence strip's avatar dots are the one exception, on the board only.
+- **Don't** add drop shadows, cards, avatars or bordered message boxes. The presence strip's avatar dots are one exception, on the board only; the annotation cards are the other, drawn as the board itself and only over the page, never in the host's column.
 - **Don't** strike a line through a flap figure; the split is a gap behind it.
 - **Don't** fill Delete before it is armed.
 - **Don't** give the counter outer margins, a block display or a link of its own; it is a guest in a line of the host's text.

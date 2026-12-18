@@ -13,10 +13,12 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import { YorkieAnnotations } from './annotations';
 import { YorkieComments } from './element';
 import { YorkieCounter } from './counter';
 import { YorkiePresence } from './presence';
 
+export { YorkieAnnotations } from './annotations';
 export { YorkieComments, defaultRpcAddr } from './element';
 export { YorkieCounter } from './counter';
 export { YorkiePresence } from './presence';
@@ -27,6 +29,7 @@ declare global {
     'yorkie-comments': YorkieComments;
     'yorkie-counter': YorkieCounter;
     'yorkie-presence': YorkiePresence;
+    'yorkie-annotations': YorkieAnnotations;
   }
 }
 
@@ -47,4 +50,10 @@ if (
   !customElements.get('yorkie-presence')
 ) {
   customElements.define('yorkie-presence', YorkiePresence);
+}
+if (
+  typeof customElements !== 'undefined' &&
+  !customElements.get('yorkie-annotations')
+) {
+  customElements.define('yorkie-annotations', YorkieAnnotations);
 }

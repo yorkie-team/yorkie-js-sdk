@@ -14,12 +14,16 @@
  * limitations under the License.
  */
 import { el } from './dom';
+import { blank } from './format';
 
 /**
  * `renderFlaps` shows `faces` on the split-flap tiles in `flaps`, one tile
  * per face. Tiles are added or dropped on the left, so the ones digit keeps
- * its tile, and a tile flips only when it changes from one figure to
- * another: the first figures and the unknown dash land without motion.
+ * its tile. A blank face leaves the tile standing without a figure (the
+ * `blank` class), like an unused position on an arrivals board. A tile
+ * flips when it changes from one figure to another, and when a blank gains
+ * a figure (9 to 10 flips the blank to 1); the first figures and the unknown
+ * dash land without motion, and a tile that empties just goes blank.
  */
 export function renderFlaps(flaps: Element, faces: Array<string>): void {
   while (flaps.children.length > faces.length) flaps.lastElementChild!.remove();
@@ -31,8 +35,17 @@ export function renderFlaps(flaps: Element, faces: Array<string>): void {
   faces.forEach((face, i) => {
     const flap = flaps.children[i] as HTMLElement;
     const digit = flap.firstElementChild as HTMLElement;
-    if (digit.textContent === face) return;
-    const animate = digit.textContent !== '' && digit.textContent !== '–';
+    if (face === blank) {
+      flap.classList.add('blank');
+      flap.classList.remove('flip');
+      digit.textContent = blank;
+      return;
+    }
+    const before = digit.textContent;
+    const animate =
+      flap.classList.contains('blank') || (before !== '' && before !== '–');
+    flap.classList.remove('blank');
+    if (before === face) return;
     digit.textContent = face;
     if (!animate) return;
     flap.classList.remove('flip');

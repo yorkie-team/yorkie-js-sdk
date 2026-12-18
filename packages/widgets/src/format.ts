@@ -16,11 +16,21 @@
 import { maxTime, type ReactionEmoji } from './thread';
 
 /**
- * `digits` splits a count into flap tiles, padded to at least `min` digits.
+ * `blank` is the face of an unused tile: the tile stays, with no figure, like
+ * an unused position on an arrivals board.
+ */
+export const blank = '';
+
+/**
+ * `digits` splits a count into flap tiles, at least `min` of them. The
+ * positions the count does not reach are blank, never a zero, so 2 reads
+ * as a lone 2 and not as "zero two". The last tile always shows a figure,
+ * so 0 is a blank and a 0.
  */
 export function digits(count: number, min = 2): Array<string> {
-  const n = Math.max(0, Math.floor(count));
-  return String(n).padStart(min, '0').split('');
+  const figures = String(Math.max(0, Math.floor(count))).split('');
+  const unused = Math.max(0, min - figures.length);
+  return [...Array<string>(unused).fill(blank), ...figures];
 }
 
 // Compact units for view counts, largest first. Counts under a million are
@@ -33,12 +43,13 @@ const units: Array<[number, string]> = [
 
 /**
  * `viewFaces` splits a view count into flap tiles. Counts up to 999,999 show
- * every digit, padded to two tiles. From a million on, the count is compact:
- * `1.2M`, `12M`, `120M`, `1.2B`, with one decimal only under 10 and a `.0`
- * dropped (`1M`). The cut truncates rather than rounds, so 1,999,999 reads
- * `1.9M` and the face never overstates the count. A negative count shows as
- * zero, like `digits`; NaN or an infinite count is unknown and shows dashes,
- * the same as a count that could not be read.
+ * every digit, with a blank tile in front of a single one. From a million
+ * on, the count is compact: `1.2M`, `12M`, `120M`, `1.2B`, with one decimal
+ * only under 10 and a `.0` dropped (`1M`). The cut truncates rather than
+ * rounds, so 1,999,999 reads `1.9M` and the face never overstates the
+ * count. A negative count shows as zero, like `digits`; NaN or an infinite
+ * count is unknown and shows dashes, the same as a count that could not be
+ * read.
  */
 export function viewFaces(count: number): Array<string> {
   if (!Number.isFinite(count)) return ['–', '–'];

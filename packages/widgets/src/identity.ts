@@ -150,6 +150,13 @@ export class IdentityStore {
 }
 
 /**
+ * `identities` is the page's one identity store, shared by every widget
+ * that signs what a visitor writes: a name set in comments shows on the
+ * next note, and the other way round, without a reload.
+ */
+export const identities = new IdentityStore();
+
+/**
  * `defaultStorage` is `localStorage`, or undefined where reading it throws.
  */
 function defaultStorage(): Storage | undefined {

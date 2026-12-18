@@ -15,7 +15,7 @@
  */
 import type { Document } from '@yorkie-js/sdk';
 import { styles } from './styles';
-import { IdentityStore, identityStorageKey, nameMax, newId } from './identity';
+import { identities, identityStorageKey, nameMax, newId } from './identity';
 import { el, fromTemplate } from './dom';
 import { renderFlaps, unfoldBoard } from './flaps';
 import { Phase, Sdk, Session, WidgetCore, widgetAttributes } from './widget';
@@ -60,9 +60,6 @@ const pageSize = 50;
 // Live arrivals widen the window at most this far, so one bulk write of
 // thousands of comments cannot render them all in an open tab.
 const arrivalCeiling = 4 * pageSize;
-
-// One identity per browser, shared by every widget on the page.
-const identities = new IdentityStore();
 
 type Chip = { button: HTMLButtonElement; count: HTMLSpanElement };
 

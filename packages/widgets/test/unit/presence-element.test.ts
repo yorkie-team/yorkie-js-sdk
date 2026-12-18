@@ -137,7 +137,7 @@ describe('<yorkie-presence>', () => {
       { clientID: 'a', presence: {} },
       { clientID: 'b', presence: peer('Brave Fox') },
     ]);
-    expect(faces(node)).toEqual(['0', '2']);
+    expect(faces(node)).toEqual(['', '2']);
     expect(avatars(node)).toEqual([
       { initial: me.name[0], title: `${me.name} (you)`, self: true },
       { initial: 'B', title: 'Brave Fox', self: false },
@@ -148,7 +148,7 @@ describe('<yorkie-presence>', () => {
       (word, i) => ({ clientID: `p${i}`, presence: peer(`${word} Owl`) }),
     );
     show(node, 'a', [{ clientID: 'a', presence: {} }, ...many]);
-    expect(faces(node)).toEqual(['0', '8']);
+    expect(faces(node)).toEqual(['', '8']);
     expect(avatars(node).map((a) => a.initial)).toEqual([
       me.name[0],
       'C',
@@ -208,7 +208,7 @@ describe('<yorkie-presence>', () => {
       palette.some((p) => p.color === hostile.style.getPropertyValue('--c')),
     ).toBe(true);
     // Presences that are not objects are skipped, not counted as visitors.
-    expect(faces(node)).toEqual(['0', '2']);
+    expect(faces(node)).toEqual(['', '2']);
   });
 
   it('shows Quiet only with cursors and Draw only with ink', () => {

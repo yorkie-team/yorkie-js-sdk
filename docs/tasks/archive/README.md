@@ -1,5 +1,5 @@
 ---
-updated: 2026-12-16
+updated: 2026-12-18
 ---
 
 # Tasks Archive
@@ -8,12 +8,13 @@ Completed task records, grouped by year/month.
 
 - Back to tasks index: [../README.md](../README.md)
 
-Total archived tasks: 88
+Total archived tasks: 89
 
-## 2026/12 (11 tasks)
+## 2026/12 (12 tasks)
 
 | Task | Todo | Lessons |
 |---|---|---|
+| Widgets: `<yorkie-annotations>` (2026-12-18) | [20261218-widgets-annotations-todo.md](./2026/12/20261218-widgets-annotations-todo.md) | [20261218-widgets-annotations-lessons.md](./2026/12/20261218-widgets-annotations-lessons.md) |
 | Move the workspace to pnpm 12 (2026-12-15) | [20261215-pnpm-12-todo.md](./2026/12/20261215-pnpm-12-todo.md) | [20261215-pnpm-12-lessons.md](./2026/12/20261215-pnpm-12-lessons.md) |
 | Change events on `Document.update` (2026-12-14) | [20261214-change-events-todo.md](./2026/12/20261214-change-events-todo.md) | [20261214-change-events-lessons.md](./2026/12/20261214-change-events-lessons.md) |
 | Widgets: `<yorkie-presence>` (2026-12-13) | [20261213-widgets-presence-todo.md](./2026/12/20261213-widgets-presence-todo.md) | [20261213-widgets-presence-lessons.md](./2026/12/20261213-widgets-presence-lessons.md) |
