@@ -501,6 +501,22 @@ describe('anchored notes in the layer', () => {
       expect(rect.mock.calls.length).toBe(once);
     });
 
+    it('reads only boxes on a scroll frame, and looks selectors up after a mutation', async () => {
+      const { layer, main } = make();
+      layer.setNotes(notesOf({ id: 'a', anchor }, { id: 'b', anchor }));
+      advance(16);
+      const lookup = vi.spyOn(main, 'querySelector');
+      window.dispatchEvent(new Event('scroll'));
+      advance(16);
+      window.dispatchEvent(new Event('scroll'));
+      advance(16);
+      expect(lookup).not.toHaveBeenCalled();
+      main.append(document.createElement('div'));
+      await flush();
+      advance(16);
+      expect(lookup).toHaveBeenCalledTimes(2);
+    });
+
     it('stops watching when destroyed', async () => {
       const disconnect = vi.spyOn(MutationObserver.prototype, 'disconnect');
       const { layer, para, main } = make();
@@ -540,6 +556,24 @@ describe('anchored notes in the layer', () => {
           strokes: [],
         },
       ]);
+    });
+
+    it('keeps the anchor taken on screen when the spot scrolls away before Post', () => {
+      const { layer, capture, posts, shadow, main, para } = make();
+      const host = layer.host;
+      const spy = hits(() => [host, para, main, document.body]);
+      layer.setAnnotating(true);
+      pointer('pointerdown', 300, 400, capture);
+      pointer('pointerup', 300, 400, capture);
+      // Typing raised the keyboard and scrolled: nothing is hit there now.
+      spy.mockImplementation(() => []);
+      submit(shadow, 'Typo here');
+      expect(posts[0].anchor).toEqual({
+        sel: '#para',
+        fx: 25000,
+        fy: 50000,
+        h: 1000,
+      });
     });
 
     it('anchors a pin dropped by touch', () => {

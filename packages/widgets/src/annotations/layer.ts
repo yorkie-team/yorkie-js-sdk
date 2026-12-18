@@ -16,7 +16,7 @@
 import { AreaLayer } from '../area-layer';
 import { el } from '../dom';
 import { textOn } from '../presence/names';
-import { AnchorWatch, findAnchor, resolveAnchor } from './anchor';
+import { AnchorWatch, findAnchor, resolveAnchor, spotIn } from './anchor';
 import { ComposeCard, composing, NoteCard } from './card';
 import { layerStyles } from './layer-styles';
 import {
@@ -223,6 +223,12 @@ export class AnnotationsLayer {
   // Where each note lands, worked out once per placed frame.
   private placements = new Map<string, Placement>();
   private readonly anchors: AnchorWatch;
+  // The element each anchored note's selector found, kept until an element
+  // is added or removed inside the area, so a scroll frame only reads boxes.
+  private found = new Map<string, { key: string; element: Element }>();
+  private foundArea?: Element;
+  // The draft's anchor, taken while its spot was on screen.
+  private draftAnchor?: { x: number; y: number; anchor?: Anchor };
   private markers = new Map<string, Marker>();
   private visitors: Array<{ clientID: string; visitor: Visitor }> = [];
   private tags = new Map<string, HTMLElement>();
@@ -270,7 +276,10 @@ export class AnnotationsLayer {
     // Elements added or removed under the area, or anchored ones resized:
     // every note is placed again next frame, and the canvas is redrawn when
     // a sketch moved.
-    this.anchors = new AnchorWatch(this.queuePlace);
+    this.anchors = new AnchorWatch(() => {
+      this.found.clear();
+      this.queuePlace();
+    }, this.queuePlace);
     this.layer = new AreaLayer({
       tag: 'yorkie-annotations-layer',
       styles: layerStyles,
@@ -516,6 +525,7 @@ export class AnnotationsLayer {
   restore(input: PostInput): boolean {
     if (this.draft || this.live) return false;
     this.draft = { x: input.x, y: input.y, strokes: input.strokes };
+    this.draftAnchor = { x: input.x, y: input.y, anchor: input.anchor };
     this.undone = [];
     this.draftDirty = true;
     this.openCompose(false);
@@ -561,6 +571,7 @@ export class AnnotationsLayer {
     clearTimeout(this.areaRetry);
     clearTimeout(this.armTimer);
     this.anchors.destroy();
+    this.found.clear();
     window.removeEventListener('resize', this.onResize);
     window.removeEventListener('scroll', this.onScroll, true);
     window.removeEventListener('pointerup', this.onUp, true);
@@ -715,7 +726,7 @@ export class AnnotationsLayer {
     const area = this.layer.area;
     const found =
       note.anchor && width > 0 && area?.isConnected
-        ? resolveAnchor(area, note.anchor)
+        ? this.resolveFor(note.id, note.anchor, area)
         : undefined;
     if (!found) {
       const frame = { left: 0, top: 0, width, height };
@@ -745,6 +756,32 @@ export class AnnotationsLayer {
       anchored: true,
       element: found.element,
     };
+  }
+
+  /**
+   * `resolveFor` finds where note `id`'s anchor lands, looking its selector
+   * up again only when nothing was kept for it: the area changed, an
+   * element was added or removed inside it, or the kept one left it.
+   */
+  private resolveFor(id: string, anchor: Anchor, area: Element) {
+    if (area !== this.foundArea) {
+      this.found.clear();
+      this.foundArea = area;
+    }
+    const key = `${anchor.sel}|${anchor.k ?? ''}`;
+    const kept = this.found.get(id);
+    if (
+      kept &&
+      kept.key === key &&
+      kept.element.isConnected &&
+      area.contains(kept.element)
+    ) {
+      return spotIn(kept.element, anchor);
+    }
+    const resolved = resolveAnchor(area, anchor);
+    if (resolved) this.found.set(id, { key, element: resolved.element });
+    else this.found.delete(id);
+    return resolved;
   }
 
   /**
@@ -1187,8 +1224,28 @@ export class AnnotationsLayer {
   private changed(): void {
     this.draftDirty = true;
     this.canvasDirty = true;
+    this.rememberAnchor();
     this.placePending();
     this.kick();
+  }
+
+  /**
+   * `rememberAnchor` takes the draft's anchor when its spot moved, while
+   * the spot is still on screen to be hit-tested; `post` uses it.
+   */
+  private rememberAnchor(): void {
+    const draft = this.draft;
+    if (!draft) {
+      this.draftAnchor = undefined;
+      return;
+    }
+    const kept = this.draftAnchor;
+    if (kept?.anchor && kept.x === draft.x && kept.y === draft.y) return;
+    this.draftAnchor = {
+      x: draft.x,
+      y: draft.y,
+      anchor: this.pinAnchor(draft),
+    };
   }
 
   /**
@@ -1231,7 +1288,12 @@ export class AnnotationsLayer {
       this.compose.focus();
       return false;
     }
-    const anchor = this.pinAnchor(draft);
+    // The spot may have scrolled off screen while the text was typed: the
+    // anchor taken while it was on screen stands.
+    const kept = this.draftAnchor;
+    const anchor =
+      (kept?.x === draft.x && kept.y === draft.y ? kept.anchor : undefined) ??
+      this.pinAnchor(draft);
     const posted = this.options.post({
       name,
       text,
@@ -1248,6 +1310,7 @@ export class AnnotationsLayer {
     // The post cleared the draft from presence in the same update.
     const inside = this.compose.el.contains(this.layer.shadow.activeElement);
     this.draft = undefined;
+    this.draftAnchor = undefined;
     this.live = undefined;
     this.undone = [];
     this.draftDirty = false;
@@ -1269,6 +1332,7 @@ export class AnnotationsLayer {
     if (!this.draft && !this.live) return;
     const inside = this.compose.el.contains(this.layer.shadow.activeElement);
     this.draft = undefined;
+    this.draftAnchor = undefined;
     this.live = undefined;
     this.undone = [];
     this.erasing = undefined;

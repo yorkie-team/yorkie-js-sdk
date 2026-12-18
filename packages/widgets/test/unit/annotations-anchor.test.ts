@@ -204,6 +204,28 @@ describe('isSafeSelector', () => {
     }
   });
 
+  it('rejects a selector with no :scope or #id root, which selectorFor never writes', () => {
+    expect(isSafeSelector('p:nth-of-type(1)')).toBe(false);
+    expect(isSafeSelector('div > div > p')).toBe(false);
+  });
+
+  it('turns away an escape-heavy id at once, however it is built', () => {
+    // Hex escapes that could each be read two ways made a failing match
+    // take 2^n steps: 98 of them never returned.
+    const payloads = [
+      '#' + '\\aa'.repeat(98) + '!',
+      '#' + '\\aaaaaa'.repeat(42) + '!',
+      '#' + 'a\\a'.repeat(74) + '!',
+    ];
+    const start = performance.now();
+    for (const sel of payloads) expect(isSafeSelector(sel)).toBe(false);
+    expect(performance.now() - start).toBeLessThan(50);
+    // What CSS.escape writes still passes.
+    for (const sel of ['#\\31 23', '#-\\31 x > p:nth-of-type(1)', '#a\\:b']) {
+      expect(isSafeSelector(sel), sel).toBe(true);
+    }
+  });
+
   it('rejects anything a hostile writer could use to throw or hang', () => {
     const tooMany = [':scope', ...Array(maxDepth + 1).fill('p')].join(' > ');
     for (const sel of [
@@ -371,6 +393,16 @@ describe('fingerprint', () => {
     expect(resolveAnchor($('main'), anchor)).toMatchObject({
       element: $('#p'),
     });
+  });
+
+  it('stays within int32, which Yorkie stores as a number', () => {
+    html('<main></main>');
+    for (let i = 0; i < 200; i++) {
+      const p = document.createElement('p');
+      p.textContent = `paragraph ${i}`;
+      const k = fingerprint(p);
+      expect(Number.isInteger(k) && k >= 0 && k <= 0x7fffffff).toBe(true);
+    }
   });
 
   it('reads only the opening text, whitespace collapsed', () => {
@@ -541,11 +573,12 @@ describe('readAnchor', () => {
   it('keeps the element’s hash, and drops one it cannot use', () => {
     const base = { sel: ':scope > p:nth-of-type(2)', fx: 1, fy: 2 };
     expect(readAnchor({ ...base, k: 0 })).toEqual({ ...base, k: 0 });
-    expect(readAnchor({ ...base, k: 0xffffffff })).toEqual({
+    // Yorkie reads a number past int32 back as a bigint: none is written.
+    expect(readAnchor({ ...base, k: 0x7fffffff })).toEqual({
       ...base,
-      k: 0xffffffff,
+      k: 0x7fffffff,
     });
-    for (const k of [-1, 1.5, 2 ** 32, NaN, '7', null, {}]) {
+    for (const k of [-1, 1.5, 2 ** 31, 2 ** 32, NaN, '7', 7n, null, {}]) {
       expect(readAnchor({ ...base, k })).toEqual(base);
     }
   });

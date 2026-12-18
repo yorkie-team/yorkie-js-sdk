@@ -51,15 +51,16 @@ const replaced = new Set([
 // sub-pixel layouts.
 const slop = 1;
 
-// What `selectorFor` writes: a root, an `#id` or `:scope` (the area) or a
-// first step, then steps joined by ` > `. An id is a CSS identifier as
-// `CSS.escape` writes it. Nothing else is run, so a hostile selector can
-// neither throw nor take long: no `:has(`, no descendant combinators, no
-// attribute or pseudo-class but `:nth-of-type`.
-const ident = String.raw`(?:[\w-]|\P{ASCII}|\\(?:[0-9a-fA-F]{1,6} ?|[^\n\r\f0-9a-fA-F]))+`;
+// What `selectorFor` writes: a root, an `#id` or `:scope` (the area), then
+// steps joined by ` > `. An id is a CSS identifier as `CSS.escape` writes
+// it: a hex escape always ends in a space, so no part of an id can be read
+// two ways and a failing match stays linear. Nothing else is run, so a
+// hostile selector can neither throw nor take long: no `:has(`, no
+// descendant combinators, no attribute or pseudo-class but `:nth-of-type`.
+const ident = String.raw`(?:[\w-]|\P{ASCII}|\\(?:[0-9a-fA-F]{1,6} |[^\n\r\f0-9a-fA-F]))+`;
 const step = String.raw`[a-zA-Z][\w-]*(?::nth-of-type\(\d{1,4}\))?`;
 const shape = new RegExp(
-  String.raw`^(?::scope|#${ident}|${step})(?: > ${step})*$`,
+  String.raw`^(?::scope|#${ident})(?: > ${step})*$`,
   'u',
 );
 
@@ -160,7 +161,9 @@ const fingerprintText = 80;
 
 /**
  * `fingerprint` hashes `el`'s tag and the first `fingerprintText`
- * characters of its text, whitespace collapsed (FNV-1a, 32 bits). It tells
+ * characters of its text, whitespace collapsed (FNV-1a, kept to 31 bits:
+ * Yorkie stores a number past int32 as a Long and reads it back as a
+ * bigint). It tells
  * a path-anchored element from the sibling a path lands on after another
  * one is inserted before it. Only text nodes up to the limit are read, so a
  * long section costs no more than a paragraph.
@@ -178,7 +181,7 @@ export function fingerprint(el: Element): number {
     hash ^= key.charCodeAt(i);
     hash = Math.imul(hash, 0x01000193);
   }
-  return hash >>> 0;
+  return hash & 0x7fffffff;
 }
 
 /**
@@ -322,7 +325,14 @@ export function resolveAnchor(
     anchor.k === undefined || fingerprint(found) === anchor.k
       ? found
       : siblingWith(found, anchor.k);
-  if (!element) return undefined;
+  return element && spotIn(element, anchor);
+}
+
+/**
+ * `spotIn` puts an anchor's spot in `element`'s box, or is undefined when
+ * the box is empty.
+ */
+export function spotIn(element: Element, anchor: Anchor): Resolved | undefined {
   const box = element.getBoundingClientRect();
   if (!(box.width > 0 && box.height > 0)) return undefined;
   return {
@@ -333,11 +343,12 @@ export function resolveAnchor(
 }
 
 /**
- * `AnchorWatch` calls `onChange` when the page under the notes may have
- * moved them: elements added or removed inside the area, or the anchored
- * elements resized. The callback only has to queue a re-placement, which
- * the layer already runs at most once a frame. The area's own size and the
- * body's are watched by the area layer.
+ * `AnchorWatch` calls `onMutate` when elements are added or removed inside
+ * the area, which may change what a selector finds, and `onResize` when an
+ * anchored element is resized, which only moves it. The callbacks only
+ * have to queue a re-placement, which the layer already runs at most once
+ * a frame. The area's own size and the body's are watched by the area
+ * layer.
  */
 export class AnchorWatch {
   private readonly mutations?: MutationObserver;
@@ -345,14 +356,14 @@ export class AnchorWatch {
   private area?: Element;
   private watched = new Set<Element>();
 
-  constructor(onChange: () => void) {
+  constructor(onMutate: () => void, onResize: () => void = onMutate) {
     this.mutations =
       typeof MutationObserver === 'function'
-        ? new MutationObserver(() => onChange())
+        ? new MutationObserver(() => onMutate())
         : undefined;
     this.resizes =
       typeof ResizeObserver === 'function'
-        ? new ResizeObserver(() => onChange())
+        ? new ResizeObserver(() => onResize())
         : undefined;
   }
 

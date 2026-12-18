@@ -246,7 +246,7 @@ export function fromUnit(value: number, size: number): number {
  * `readAnchor` reads a note's anchor: a selector no longer than
  * `maxSelector` and two finite fractions within `scale`, the area's height
  * when posted if that is a positive number, and the element's hash if it is
- * a 32-bit unsigned integer. Anything else, and anything that throws on
+ * a non-negative int32. Anything else, and anything that throws on
  * read, is no anchor (an unusable height or hash is only left out). How the selector is resolved is `anchor.ts`'s to guard.
  */
 export function readAnchor(raw: unknown): Anchor | undefined {
@@ -268,7 +268,7 @@ export function readAnchor(raw: unknown): Anchor | undefined {
       typeof k === 'number' &&
       Number.isInteger(k) &&
       k >= 0 &&
-      k <= 0xffffffff
+      k <= 0x7fffffff
     ) {
       anchor.k = k;
     }
