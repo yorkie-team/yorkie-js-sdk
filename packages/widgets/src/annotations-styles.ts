@@ -18,9 +18,10 @@ import { boardStyles, motionStyles, themeStyles } from './base-styles';
 /**
  * `annotationsStyles` is `<yorkie-annotations>`'s Shadow DOM stylesheet:
  * the shared board strip set compact like the presence strip, with the
- * Annotate and Hide notes toggles and, while annotating, the pen's colors,
- * sizes and eraser. Swatches are the only color the strip adds, from the
- * visitor palette checked against the board.
+ * count as a button to the next open note, the Annotate and Hide notes
+ * toggles and, while annotating, the pen chip with its popover of colors,
+ * sizes and eraser, and a caption under the strip. Swatches are the only
+ * color the strip adds, from the visitor palette checked against the board.
  */
 export const annotationsStyles = `
 :host {
@@ -36,6 +37,7 @@ ${themeStyles}
 ${boardStyles}
 
 .w {
+  position: relative;
   font-size: max(13px, 1em);
   line-height: 1.2;
 }
@@ -60,6 +62,37 @@ ${boardStyles}
   font-size: 1.3em;
 }
 
+.w {
+  /* The outline of the board's controls, as on the cards' buttons: about
+     3.5:1 against the default board. */
+  --outline: color-mix(in srgb, var(--board-fg) 40%, transparent);
+}
+
+/* The count opens the next open note. It keeps the unit's look; a hairline
+   ring on hover says it acts, and it never dims, even with nothing open. */
+.count {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45em;
+  margin: -3px -5px;
+  padding: 3px 5px;
+  border: 0;
+  border-radius: 3px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  cursor: pointer;
+  transition: box-shadow 160ms var(--ease);
+}
+.count:hover:not(:disabled) {
+  box-shadow: inset 0 0 0 1px var(--outline);
+}
+.count:disabled {
+  cursor: default;
+}
+
 /* Toggles: the presence strip's, with Annotate spelled out since it is the
    strip's main action. 24px targets that overhang the strip's padding. */
 .tools {
@@ -68,12 +101,9 @@ ${boardStyles}
   gap: 2px;
   margin-block: -4px;
 }
-.board {
-  position: relative;
-}
-/* The pen row hangs below the strip while annotating, a second board, so
-   turning Annotate on never widens the strip and reflows the host's line
-   (or the area under the notes). */
+/* The pen popover hangs below the widget's box, under the caption and in
+   line with its chip: a second board, only while picking, so the strip
+   never carries the whole row. */
 .pens {
   position: absolute;
   top: calc(100% + 4px);
@@ -86,6 +116,10 @@ ${boardStyles}
   border-radius: var(--radius);
   background: var(--board-bg);
   color: var(--board-fg);
+  font-size: 0.75em;
+}
+.pens :focus-visible {
+  outline-color: var(--board-fg);
 }
 .pens[hidden] {
   display: none;
@@ -117,8 +151,15 @@ ${boardStyles}
     background-color 160ms var(--ease),
     color 160ms var(--ease);
 }
+/* Annotate reads as the strip's action at rest: its word in the figures
+   inside a hairline outline. Pressed, it fills like the other toggles. */
 .tool.annotate {
   padding-inline: 0.5em 0.6em;
+  color: var(--board-fg);
+  box-shadow: inset 0 0 0 1px var(--outline);
+}
+.tool .icon {
+  display: contents;
 }
 .tool svg {
   display: block;
@@ -128,9 +169,11 @@ ${boardStyles}
   background: var(--tile);
   color: var(--board-fg);
 }
-.tool[aria-pressed='true'] {
+.tool[aria-pressed='true'],
+.tool.annotate.on {
   background: var(--board-fg);
   color: var(--board-bg);
+  box-shadow: none;
 }
 .tool:disabled {
   opacity: 0.5;
@@ -140,7 +183,23 @@ ${boardStyles}
   background: none;
   color: var(--muted);
 }
-/* A swatch: the pen's color as a dot, ringed in the figures when picked. */
+.tool.annotate:disabled:hover {
+  color: var(--board-fg);
+}
+/* The pen chip: the current swatch and size, or the eraser, with a caret
+   for the popover it opens. */
+.chip {
+  gap: 5px;
+  padding-inline: 6px 5px;
+  color: var(--board-fg);
+}
+.chip svg:last-child {
+  color: var(--muted);
+}
+.chip[aria-expanded='true'] {
+  background: var(--tile);
+}
+.chip-swatch,
 .swatch::before {
   content: '';
   width: 12px;
@@ -148,17 +207,36 @@ ${boardStyles}
   border-radius: 50%;
   background: var(--c);
 }
-.swatch[aria-pressed='true'] {
-  background: none;
-  box-shadow: inset 0 0 0 1.5px var(--board-fg);
-}
 /* A size: a dot as wide as the stroke. */
+.chip-size,
 .size::before {
   content: '';
   width: calc(var(--s) * 1px + 2px);
   height: calc(var(--s) * 1px + 2px);
   border-radius: 50%;
   background: currentColor;
+}
+/* One selection style in the popover: the picked swatch, size or eraser is
+   ringed in the figures, never filled. */
+.pens .tool[aria-pressed='true'] {
+  background: none;
+  color: var(--board-fg);
+  box-shadow: inset 0 0 0 1.5px var(--board-fg);
+}
+.pens .tool[aria-pressed='true']:hover {
+  background: var(--tile);
+}
+
+/* While annotating, one line under the strip says what to do. It takes the
+   host's ink like every other line below the board, and the strip's width
+   rather than its own, so it never widens the widget. */
+.caption {
+  inline-size: 0;
+  min-inline-size: 100%;
+  margin: 6px 0 0;
+  color: var(--ink-text);
+  font: max(12px, 0.75em) / 1.4 var(--ui);
+  letter-spacing: normal;
 }
 
 .w[data-phase='live'] .end {
@@ -202,11 +280,24 @@ ${motionStyles}
   .flap {
     border: 1px solid CanvasText;
   }
-  .tool[aria-pressed='true'] {
+  .tool[aria-pressed='true'],
+  .tool.annotate.on {
     background: Highlight;
     color: HighlightText;
   }
-  .swatch::before {
+  /* Outlines and rings are box-shadows, which forced colors drop; borders
+     leave the outline to the focus ring. */
+  .tool.annotate,
+  .chip {
+    border: 1px solid ButtonText;
+  }
+  .pens .tool[aria-pressed='true'] {
+    background: none;
+    color: ButtonText;
+    border: 2px solid Highlight;
+  }
+  .swatch::before,
+  .chip-swatch {
     forced-color-adjust: none;
   }
 }

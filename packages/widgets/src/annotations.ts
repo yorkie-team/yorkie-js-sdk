@@ -54,7 +54,8 @@ function loadLib(): Promise<Lib> {
 
 /**
  * `coarsePointer` reports whether the primary pointer is a finger. Drawing
- * is for fine pointers in this version; touch can read, reply and resolve.
+ * is for fine pointers in this version; touch pins text notes, reads,
+ * replies and resolves.
  */
 function coarsePointer(): boolean {
   return !!window.matchMedia?.('(pointer: coarse)').matches;
@@ -87,43 +88,62 @@ const eraserIcon = svg(
   '<path d="M6 13.5h7.5"/><path d="M2.6 9.4l6-6a1.5 1.5 0 0 1 2.1 0l2.4 2.4a1.5 1.5 0 0 1 0 2.1L8.3 12.7H5.9z"/><path d="M5.5 6.5l4.5 4.5"/>',
 );
 
+// A map pin, for the touch toggle: touch pins notes and never draws.
+const pinIcon = svg(
+  '<path d="M8 14.5s4.5-4.1 4.5-7.6a4.5 4.5 0 0 0-9 0c0 3.5 4.5 7.6 4.5 7.6z"/><circle cx="8" cy="6.9" r="1.6"/>',
+);
+const caretIcon =
+  '<svg viewBox="0 0 8 8" width="8" height="8" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"><path d="M1.5 3l2.5 2.5L6.5 3"/></svg>';
+
+// The pen popover: one row of 24px toggles, each picked one ringed.
 const pens = [
   ...penColors.map(
     ({ color, name }) =>
-      `<button class="tool swatch" data-color="${color}" type="button" aria-pressed="false" aria-label="${name} pen" title="${name}" style="--c: ${color}"></button>`,
+      `<button class="tool swatch" data-color="${color}" type="button" tabindex="-1" aria-pressed="false" aria-label="${name}" title="${name}" style="--c: ${color}"></button>`,
   ),
   '<span class="sep" aria-hidden="true"></span>',
   ...penSizes.map(
     ({ size, name }) =>
-      `<button class="tool size" data-size="${size}" type="button" aria-pressed="false" aria-label="${name} pen" title="${name}" style="--s: ${size}"></button>`,
+      `<button class="tool size" data-size="${size}" type="button" tabindex="-1" aria-pressed="false" aria-label="${name}" title="${name}" style="--s: ${size}"></button>`,
   ),
   '<span class="sep" aria-hidden="true"></span>',
-  `<button class="tool" data-tool="eraser" type="button" aria-pressed="false" aria-label="Eraser" title="Eraser: erase strokes of the note you are drawing">${eraserIcon}</button>`,
+  `<button class="tool" data-tool="eraser" type="button" tabindex="-1" aria-pressed="false" aria-label="Eraser" title="Eraser: erase strokes of the note you are drawing">${eraserIcon}</button>`,
 ].join('');
 
+// What the caption under the strip says while annotating.
+const captions = {
+  draw: 'Draw on the page or click to pin a note · Esc to stop',
+  pin: 'Tap the page to pin a note · Done to stop',
+};
+
 // The status word moves to the accessible text while live, as on the
-// counter and the presence strip: the amber dot says it.
+// counter and the presence strip: the amber dot says it. The count is a
+// button that opens the next open note.
 const shell = `
 <div class="w" data-phase="idle" data-strip="full" role="group" aria-label="Notes on this page">
   <i class="probe" hidden></i>
   <div class="board">
     <span class="unit">
       <span class="dot" aria-hidden="true"></span>
-      <span class="notes-label" aria-hidden="true">Notes</span>
-      <span class="flaps" data-count="open" aria-hidden="true"></span>
-      <span class="open-label" aria-hidden="true">Open</span>
+      <button class="count" type="button" aria-label="Go to next open note" aria-describedby="notes-sr" title="Go to next open note (Shift for the previous)" disabled>
+        <span class="notes-label" aria-hidden="true">Notes</span>
+        <span class="flaps" data-count="open" aria-hidden="true"></span>
+        <span class="open-label" aria-hidden="true">Open</span>
+      </button>
     </span>
-    <span class="sr" data-sr="notes"></span>
+    <span class="sr" data-sr="notes" id="notes-sr"></span>
     <span class="tools">
-      <button class="tool annotate" data-tool="annotate" type="button" aria-pressed="false" title="Draw on the page or click to pin a note (Esc to stop)" disabled>${annotateIcon}<span>Annotate</span></button>
+      <button class="tool annotate" data-tool="annotate" type="button" aria-pressed="false" title="Draw on the page or click to pin a note (Esc to stop)" disabled><span class="icon">${annotateIcon}</span><span class="word">Annotate</span></button>
+      <button class="tool chip" data-tool="pen" type="button" aria-expanded="false" aria-controls="pens" hidden><span class="chip-swatch" aria-hidden="true"></span><span class="chip-size" aria-hidden="true"></span><span class="chip-eraser" aria-hidden="true" hidden>${eraserIcon}</span>${caretIcon}</button>
       <button class="tool" data-tool="hide" type="button" aria-pressed="false" aria-label="Hide notes" title="Hide notes" disabled>${hideIcon}</button>
     </span>
-    <span class="pens" role="group" aria-label="Pen" hidden>${pens}</span>
     <span class="end">
       <span class="status"></span>
       <button class="again" type="button" hidden>Try again</button>
     </span>
   </div>
+  <p class="caption" hidden></p>
+  <div class="pens" id="pens" role="toolbar" aria-label="Pen" hidden>${pens}</div>
   <p class="notice" hidden></p>
   <div class="sr" data-status aria-live="polite" aria-atomic="true"></div>
 </div>`;
@@ -154,12 +174,16 @@ export class YorkieAnnotations extends HTMLElement {
   private notice: HTMLParagraphElement;
   private annotateButton: HTMLButtonElement;
   private hideButton: HTMLButtonElement;
+  private countButton: HTMLButtonElement;
+  private penChip: HTMLButtonElement;
   private pensGroup: HTMLElement;
+  private caption: HTMLElement;
   private identity = loadIdentity();
   private lib?: Lib;
   private cache?: StrokeCache;
   private layer?: AnnotationsLayer;
   private annotating = false;
+  private pensOpen = false;
   private shown = true;
   private pen: Pen = defaultPen;
   private open = -1;
@@ -209,11 +233,37 @@ export class YorkieAnnotations extends HTMLElement {
     this.notice = this.core.$('.notice');
     this.annotateButton = this.core.$('[data-tool="annotate"]');
     this.hideButton = this.core.$('[data-tool="hide"]');
+    this.countButton = this.core.$('.count');
+    this.penChip = this.core.$('[data-tool="pen"]');
     this.pensGroup = this.core.$('.pens');
+    this.caption = this.core.$('.caption');
     this.annotateButton.addEventListener('click', (event) =>
       this.setAnnotating(!this.annotating, event.detail === 0),
     );
     this.hideButton.addEventListener('click', () => this.setShown(!this.shown));
+    this.countButton.addEventListener('click', (event) =>
+      this.openNext(event.shiftKey ? -1 : 1),
+    );
+    // Shift+Enter goes back; a plain Enter clicks.
+    this.countButton.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter' || !event.shiftKey) return;
+      event.preventDefault();
+      this.openNext(-1);
+    });
+    this.penChip.addEventListener('click', () =>
+      this.setPensOpen(!this.pensOpen),
+    );
+    this.penChip.addEventListener('keydown', (event) => {
+      if (event.key === 'ArrowDown' && !this.pensOpen) {
+        event.preventDefault();
+        this.setPensOpen(true);
+      } else if (event.key === 'Escape' && this.pensOpen) {
+        // Closes the popover only; the layer would stop annotating.
+        event.preventDefault();
+        event.stopPropagation();
+        this.setPensOpen(false);
+      }
+    });
     this.pensGroup.addEventListener('click', (event) => {
       const button = (event.target as Element).closest<HTMLElement>('button');
       if (!button) return;
@@ -223,6 +273,16 @@ export class YorkieAnnotations extends HTMLElement {
         this.setPen({ ...this.pen, tool: 'pen', size: +button.dataset.size });
       } else if (button.dataset.tool === 'eraser') {
         this.setPen({ ...this.pen, tool: 'eraser' });
+      }
+      this.setPensOpen(false, true);
+    });
+    this.pensGroup.addEventListener('keydown', (event) =>
+      this.onPensKey(event),
+    );
+    this.pensGroup.addEventListener('focusout', (event) => {
+      const next = event.relatedTarget as Node | undefined;
+      if (next && !this.pensGroup.contains(next) && next !== this.penChip) {
+        this.setPensOpen(false);
       }
     });
     this.renderCount();
@@ -514,49 +574,207 @@ export class YorkieAnnotations extends HTMLElement {
       label += '.';
     }
     this.core.$('[data-sr="notes"]').textContent = label;
+    this.countButton.disabled = !this.layer || this.open <= 0;
   }
 
   private renderTools(): void {
     const ready = !!this.layer;
-    this.annotateButton.hidden = coarsePointer();
-    this.annotateButton.disabled = !ready;
-    this.annotateButton.setAttribute('aria-pressed', String(this.annotating));
+    const touch = coarsePointer();
+    const button = this.annotateButton;
+    button.disabled = !ready;
+    // Touch pins notes only; its toggle reads Pin, then Done to stop. The
+    // word changes, so it is a plain button there rather than a toggle.
+    const mode = touch ? 'pin' : 'draw';
+    if (button.dataset.mode !== mode) {
+      button.dataset.mode = mode;
+      button.querySelector('.icon')!.innerHTML = touch ? pinIcon : annotateIcon;
+      button.title = touch
+        ? 'Tap the page to pin a note'
+        : 'Draw on the page or click to pin a note (Esc to stop)';
+    }
+    button.querySelector('.word')!.textContent = !touch
+      ? 'Annotate'
+      : this.annotating
+        ? 'Done'
+        : 'Pin';
+    if (touch) button.removeAttribute('aria-pressed');
+    else button.setAttribute('aria-pressed', String(this.annotating));
+    button.classList.toggle('on', this.annotating);
     this.hideButton.disabled = !ready;
     this.hideButton.setAttribute('aria-pressed', String(!this.shown));
-    this.pensGroup.hidden = !this.annotating;
+    this.caption.textContent = touch ? captions.pin : captions.draw;
+    this.caption.hidden = !this.annotating;
+    this.penChip.hidden = !this.annotating || touch;
+    if (this.penChip.hidden) this.setPensOpen(false);
+    this.renderPen();
+    this.countButton.disabled = !ready || this.open <= 0;
+  }
+
+  /**
+   * `renderPen` shows the pen on its chip and rings the picked swatch, size
+   * or eraser in the popover.
+   */
+  private renderPen(): void {
+    const { tool, color, size } = this.pen;
+    const eraser = tool === 'eraser';
+    const colorName = penColors.find((c) => c.color === color)?.name;
+    const sizeName = penSizes.find((s) => s.size === size)?.name;
+    const chip = this.penChip;
+    chip.style.setProperty('--c', color);
+    chip.style.setProperty('--s', String(size));
+    chip.querySelector<HTMLElement>('.chip-swatch')!.hidden = eraser;
+    chip.querySelector<HTMLElement>('.chip-size')!.hidden = eraser;
+    chip.querySelector<HTMLElement>('.chip-eraser')!.hidden = !eraser;
+    const label = eraser
+      ? 'Eraser'
+      : `${colorName}, ${sizeName?.toLowerCase()}`;
+    chip.setAttribute('aria-label', `Pen: ${label}`);
+    chip.title = `Pen: ${label}`;
     for (const button of this.pensGroup.querySelectorAll<HTMLElement>(
       'button',
     )) {
-      const { color, size, tool } = button.dataset;
+      const data = button.dataset;
       const pressed =
-        tool === 'eraser'
-          ? this.pen.tool === 'eraser'
-          : this.pen.tool === 'pen' &&
-            (color ? color === this.pen.color : Number(size) === this.pen.size);
+        data.tool === 'eraser'
+          ? eraser
+          : !eraser &&
+            (data.color ? data.color === color : Number(data.size) === size);
       button.setAttribute('aria-pressed', String(pressed));
     }
   }
 
   /**
+   * `setPensOpen` opens or closes the pen popover under the chip. Opening
+   * focuses the picked swatch; `refocus` puts focus back on the chip, after
+   * a pick or Escape. The layer cuts the popover out of its capture
+   * surface, so it re-places its cuts.
+   */
+  private setPensOpen(open: boolean, refocus = false): void {
+    open = open && !this.penChip.hidden;
+    const was = this.pensOpen;
+    this.pensOpen = open;
+    this.penChip.setAttribute('aria-expanded', String(open));
+    this.pensGroup.hidden = !open;
+    if (open && !was) {
+      this.placePens();
+      window.addEventListener('pointerdown', this.onOutside, true);
+      const picked =
+        this.pensGroup.querySelector<HTMLElement>('[aria-pressed="true"]') ??
+        this.pensItems()[0];
+      this.rove(picked);
+    } else if (!open && was) {
+      window.removeEventListener('pointerdown', this.onOutside, true);
+    }
+    if (refocus) this.penChip.focus();
+    if (open !== was) this.layer?.refreshArea();
+  }
+
+  /**
+   * `placePens` hangs the popover below the widget's box, under the chip
+   * and kept 8px inside the viewport.
+   */
+  private placePens(): void {
+    const pop = this.pensGroup;
+    const boxLeft = this.core.w.getBoundingClientRect().left;
+    const chipLeft = this.penChip.getBoundingClientRect().left;
+    const width = pop.getBoundingClientRect().width;
+    const max = window.innerWidth - 8 - width;
+    const left = Math.max(8, Math.min(chipLeft - 6, max));
+    pop.style.left = `${left - boxLeft}px`;
+  }
+
+  private pensItems(): Array<HTMLElement> {
+    return [...this.pensGroup.querySelectorAll<HTMLElement>('button')];
+  }
+
+  /**
+   * `rove` makes `item` the popover's one tab stop and focuses it.
+   */
+  private rove(item: HTMLElement): void {
+    for (const other of this.pensItems()) {
+      other.tabIndex = other === item ? 0 : -1;
+    }
+    item.focus();
+  }
+
+  /**
+   * `onPensKey` moves through the popover with the arrow keys, Home and
+   * End, and closes it on Escape with focus back on the chip, before the
+   * layer would take that Escape to stop annotating.
+   */
+  private onPensKey(event: KeyboardEvent): void {
+    const items = this.pensItems();
+    const at = items.indexOf(event.target as HTMLElement);
+    let next = -1;
+    switch (event.key) {
+      case 'ArrowRight':
+      case 'ArrowDown':
+        next = (at + 1) % items.length;
+        break;
+      case 'ArrowLeft':
+      case 'ArrowUp':
+        next = (at - 1 + items.length) % items.length;
+        break;
+      case 'Home':
+        next = 0;
+        break;
+      case 'End':
+        next = items.length - 1;
+        break;
+      case 'Escape':
+        event.preventDefault();
+        event.stopPropagation();
+        this.setPensOpen(false, true);
+        return;
+      default:
+        return;
+    }
+    event.preventDefault();
+    this.rove(items[next]);
+  }
+
+  // A press outside the chip and the popover closes it, leaving focus
+  // where the press puts it.
+  private onOutside = (event: PointerEvent) => {
+    const path = event.composedPath();
+    if (path.includes(this.pensGroup) || path.includes(this.penChip)) return;
+    this.setPensOpen(false);
+  };
+
+  /**
+   * `openNext` opens the next open note, or the previous one, showing the
+   * notes if they were hidden.
+   */
+  private openNext(direction: 1 | -1): void {
+    const layer = this.layer;
+    if (!layer || this.open <= 0) return;
+    if (!this.shown) this.setShown(true);
+    if (!layer.openNext(direction)) this.core.say('No open notes.');
+  }
+
+  /**
    * `setAnnotating` enters or leaves annotate mode. Entering shows the
-   * notes; from the keyboard, it moves focus to the page for the keyboard
-   * pin.
+   * notes and the caption under the strip; from the keyboard, it moves
+   * focus to the page for the keyboard pin. Touch pins notes only.
    */
   private setAnnotating(annotating: boolean, keyboard = false): void {
     const layer = this.layer;
-    const next = annotating && !!layer && !coarsePointer();
+    const next = annotating && !!layer;
     const focusInLayer = !!layer && document.activeElement === layer.host;
+    const was = this.annotating;
     this.annotating = next;
     if (next) this.setShown(true);
     layer?.setAnnotating(next, keyboard);
     this.renderTools();
-    if (next) {
+    if (next && !was) {
       this.core.say(
-        keyboard
-          ? 'Annotating. Move the pin with the arrow keys and press Enter, or draw with a pointer. Escape stops.'
-          : 'Annotating. Draw on the page, or click to pin a note. Escape stops.',
+        coarsePointer()
+          ? 'Annotating. Tap the page to pin a note. Done stops.'
+          : keyboard
+            ? 'Annotating. Move the pin with the arrow keys and press Enter, or draw with a pointer. Escape stops.'
+            : 'Annotating. Draw on the page, or click to pin a note. Escape stops.',
       );
-    } else if (focusInLayer) {
+    } else if (!next && focusInLayer) {
       this.focusStrip();
     }
   }
@@ -613,6 +831,8 @@ export class YorkieAnnotations extends HTMLElement {
     this.layer = new lib.AnnotationsLayer({
       area: () => this.findArea(),
       strip: this,
+      // The element's box holds the strip, its pen chip and the caption;
+      // the pen popover hangs below it while open.
       stripBoxes: () =>
         [this, this.pensGroup]
           .filter((el) => !el.hidden)

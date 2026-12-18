@@ -88,9 +88,16 @@ function fakeDoc(root: AnnotationsRoot, presences: Array<unknown> = []) {
 
 /**
  * `load` makes `node` act as if its session loaded `doc` and the layer
- * chunk arrived.
+ * chunk arrived, with `override` replacing parts of the chunk.
  */
-async function load(node: HTMLElement, doc: ReturnType<typeof fakeDoc>) {
+async function load(
+  node: HTMLElement,
+  doc: ReturnType<typeof fakeDoc>,
+  override: Record<string, unknown> = {},
+) {
+  // Imported first: a chunk load the element started itself would make
+  // the layer with the real chunk once the session reads as loaded.
+  const lib = await import('../../src/annotations/layer');
   const internals = node as unknown as Internals;
   internals.core.loaded = true;
   internals.core.session = {
@@ -98,9 +105,44 @@ async function load(node: HTMLElement, doc: ReturnType<typeof fakeDoc>) {
     doc,
     unsubs: [],
   };
-  internals.lib = await import('../../src/annotations/layer');
+  internals.lib = { ...lib, ...override };
   internals.syncLayer();
 }
+
+/**
+ * `layerOf` is the element's layer with the options it was made with.
+ */
+const layerOf = (node: HTMLElement) =>
+  (
+    node as unknown as {
+      layer: {
+        options: {
+          resolve: (id: string, resolved: boolean) => boolean;
+          reply: (id: string, text: string, name?: string) => boolean;
+          stripBoxes: () => Array<unknown>;
+        };
+        openNext?: (direction: 1 | -1) => boolean;
+      };
+    }
+  ).layer;
+
+const key = (target: Element, name: string, init: KeyboardEventInit = {}) =>
+  target.dispatchEvent(
+    new KeyboardEvent('keydown', {
+      key: name,
+      bubbles: true,
+      composed: true,
+      cancelable: true,
+      ...init,
+    }),
+  );
+
+const touchScreen = () =>
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: query === '(pointer: coarse)',
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+  }));
 
 const root = (node: HTMLElement) => node.shadowRoot!;
 const faces = (node: HTMLElement) =>
@@ -179,7 +221,7 @@ describe('<yorkie-annotations>', () => {
     await load(node, doc);
     tool(node, 'annotate').click();
     expect(tool(node, 'annotate').getAttribute('aria-pressed')).toBe('true');
-    expect(root(node).querySelector<HTMLElement>('.pens')!.hidden).toBe(false);
+    expect(tool(node, 'pen').hidden).toBe(false);
 
     const layer = layerRoot();
     const compose = layer.querySelector<HTMLElement>('.compose')!;
@@ -203,8 +245,6 @@ describe('<yorkie-annotations>', () => {
     expect(JSON.parse(localStorage.getItem(identityStorageKey)!).name).toBe(
       'Grace',
     );
-    // Posting ends annotate mode.
-    expect(tool(node, 'annotate').getAttribute('aria-pressed')).toBe('false');
   });
 
   it('puts back only notes the server never acknowledged', async () => {
@@ -301,16 +341,131 @@ describe('<yorkie-annotations>', () => {
     ]);
   });
 
-  it('hides Annotate on a touch screen', async () => {
-    vi.stubGlobal('matchMedia', (query: string) => ({
-      matches: query === '(pointer: coarse)',
-      addEventListener: () => undefined,
-      removeEventListener: () => undefined,
-    }));
+  it('offers Pin on a touch screen, with no pen', async () => {
+    touchScreen();
     const node = mount({ 'rpc-addr': 'http://127.0.0.1:1' });
     await load(node, fakeDoc({} as AnnotationsRoot));
-    expect(tool(node, 'annotate').hidden).toBe(true);
-    expect(tool(node, 'hide').disabled).toBe(false);
+    const pin = tool(node, 'annotate');
+    const caption = root(node).querySelector<HTMLElement>('.caption')!;
+    expect(pin.hidden).toBe(false);
+    expect(pin.textContent).toBe('Pin');
+    expect(pin.hasAttribute('aria-pressed')).toBe(false);
+    pin.click();
+    expect(pin.textContent).toBe('Done');
+    expect(caption.hidden).toBe(false);
+    expect(caption.textContent).toBe(
+      'Tap the page to pin a note · Done to stop',
+    );
+    expect(status(node)).toBe(
+      'Annotating. Tap the page to pin a note. Done stops.',
+    );
+    expect(tool(node, 'pen').hidden).toBe(true);
+    pin.click();
+    expect(pin.textContent).toBe('Pin');
+    expect(caption.hidden).toBe(true);
+  });
+
+  it('outlines Annotate and says what to do while annotating', async () => {
+    const node = mount({ 'rpc-addr': 'http://127.0.0.1:1' });
+    await load(node, fakeDoc({} as AnnotationsRoot));
+    const annotate = tool(node, 'annotate');
+    const caption = root(node).querySelector<HTMLElement>('.caption')!;
+    expect(annotate.textContent).toBe('Annotate');
+    expect(caption.hidden).toBe(true);
+    // A pointer click (`detail` 1), not the keyboard's.
+    annotate.dispatchEvent(
+      new MouseEvent('click', { bubbles: true, detail: 1 }),
+    );
+    expect(caption.hidden).toBe(false);
+    expect(caption.textContent).toBe(
+      'Draw on the page or click to pin a note · Esc to stop',
+    );
+    expect(status(node)).toBe(
+      'Annotating. Draw on the page, or click to pin a note. Escape stops.',
+    );
+    annotate.click();
+    expect(caption.hidden).toBe(true);
+    expect(tool(node, 'pen').hidden).toBe(true);
+  });
+
+  it('picks the pen from a popover under its chip', async () => {
+    const node = mount({ 'rpc-addr': 'http://127.0.0.1:1' });
+    await load(node, fakeDoc({} as AnnotationsRoot));
+    tool(node, 'annotate').click();
+    const chip = tool(node, 'pen');
+    const pens = root(node).querySelector<HTMLElement>('.pens')!;
+    const focused = () => root(node).activeElement as HTMLElement;
+    expect(chip.getAttribute('aria-label')).toBe('Pen: Coral, medium');
+    expect(pens.hidden).toBe(true);
+    expect(layerOf(node).options.stripBoxes()).toHaveLength(1);
+
+    chip.click();
+    expect(chip.getAttribute('aria-expanded')).toBe('true');
+    expect(pens.hidden).toBe(false);
+    // The popover is cut out of the layer with the strip.
+    expect(layerOf(node).options.stripBoxes()).toHaveLength(2);
+    // Focus starts on the picked swatch; the arrows move through the row.
+    expect(focused().dataset.color).toBe(penColors[0].color);
+    key(focused(), 'ArrowRight');
+    expect(focused().dataset.color).toBe(sky);
+    key(focused(), 'ArrowLeft');
+    key(focused(), 'ArrowLeft');
+    expect(focused().dataset.tool).toBe('eraser');
+    // Escape closes the popover only, with focus back on the chip.
+    key(focused(), 'Escape');
+    expect(pens.hidden).toBe(true);
+    expect(focused()).toBe(chip);
+    expect(tool(node, 'annotate').getAttribute('aria-pressed')).toBe('true');
+
+    // A pick closes it and shows on the chip; sizes ring like swatches.
+    chip.click();
+    pens.querySelector<HTMLElement>(`[data-color="${sky}"]`)!.click();
+    expect(pens.hidden).toBe(true);
+    expect(focused()).toBe(chip);
+    expect(chip.getAttribute('aria-label')).toBe('Pen: Sky, medium');
+    chip.click();
+    pens.querySelector<HTMLElement>('[data-size="8"]')!.click();
+    expect(chip.getAttribute('aria-label')).toBe('Pen: Sky, thick');
+    const pressed = [...pens.querySelectorAll('[aria-pressed="true"]')];
+    expect(pressed.map((b) => b.getAttribute('aria-label'))).toEqual([
+      'Sky',
+      'Thick',
+    ]);
+
+    // A press outside closes it.
+    chip.click();
+    document.body.dispatchEvent(
+      new Event('pointerdown', { bubbles: true, composed: true }),
+    );
+    expect(pens.hidden).toBe(true);
+    expect(chip.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('goes to the next open note from the count', async () => {
+    const data = {} as AnnotationsRoot;
+    const node = mount({ 'rpc-addr': 'http://127.0.0.1:1' });
+    await load(node, fakeDoc(data));
+    const count = root(node).querySelector<HTMLButtonElement>('.count')!;
+    expect(count.disabled).toBe(true);
+    addNote(data, note({ id: 'a', createdAt: 1 }));
+    addNote(data, note({ id: 'b', createdAt: 2 }));
+    (node as unknown as Internals).render();
+    expect(count.disabled).toBe(false);
+    expect(count.getAttribute('aria-label')).toBe('Go to next open note');
+    const openNext = vi.fn(() => true);
+    layerOf(node).openNext = openNext;
+    tool(node, 'hide').click();
+    count.click();
+    expect(openNext).toHaveBeenLastCalledWith(1);
+    // Going to a note shows the notes again.
+    expect(tool(node, 'hide').getAttribute('aria-pressed')).toBe('false');
+    count.dispatchEvent(
+      new MouseEvent('click', { bubbles: true, shiftKey: true }),
+    );
+    expect(openNext).toHaveBeenLastCalledWith(-1);
+    key(count, 'Enter', { shiftKey: true });
+    expect(openNext).toHaveBeenCalledTimes(3);
+    expect(openNext).toHaveBeenLastCalledWith(-1);
   });
 
   it('removes the layer when the element leaves the page', async () => {
