@@ -20,7 +20,6 @@ Track task-specific plan/review and lessons files using the active/archive layou
 
 | Task | Todo | Lessons |
 |---|---|---|
-| Widgets: `<yorkie-annotations>` (2026-12-18) | [20261218-widgets-annotations-todo.md](./active/20261218-widgets-annotations-todo.md) | [20261218-widgets-annotations-lessons.md](./active/20261218-widgets-annotations-lessons.md) |
 | Name only nodes no peer can have collected (2026-12-16) | [20261216-gc-safe-anchors-todo.md](./active/20261216-gc-safe-anchors-todo.md) | [20261216-gc-safe-anchors-lessons.md](./active/20261216-gc-safe-anchors-lessons.md) |
 | Read every name the install check lists as its bytes (2026-11-14) | [20261114-name-encoding-todo.md](./active/20261114-name-encoding-todo.md) | [20261114-name-encoding-lessons.md](./active/20261114-name-encoding-lessons.md) |
 | Judge a symbolic link by where each step of its target leads (2026-11-14) | [20261114-link-resolution-todo.md](./active/20261114-link-resolution-todo.md) | [20261114-link-resolution-lessons.md](./active/20261114-link-resolution-lessons.md) |
@@ -29,5 +28,5 @@ Track task-specific plan/review and lessons files using the active/archive layou
 
 ## Archive
 
-- Archived task count: 88
+- Archived task count: 89
 - Archive index: [archive/README.md](./archive/README.md)
