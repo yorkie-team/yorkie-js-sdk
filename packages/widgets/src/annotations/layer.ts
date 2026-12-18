@@ -395,8 +395,8 @@ export class AnnotationsLayer {
       this.annotating = annotating;
       this.root.classList.toggle('annotating', annotating);
       this.capture.tabIndex = annotating ? 0 : -1;
-      // The pen chip shows or hides with annotate mode: cut it out next
-      // frame.
+      // The strip and what hangs below it are cut out only while
+      // annotating: place the cut next frame.
       this.queuePlace();
       if (!annotating) {
         this.endStroke();

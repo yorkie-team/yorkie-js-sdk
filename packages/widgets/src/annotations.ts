@@ -171,8 +171,8 @@ const shell = `
     <span class="sr" data-sr="notes" id="notes-sr"></span>
     <span class="tools">
       <button class="tool annotate" data-tool="annotate" type="button" aria-pressed="false" title="Draw on the page or click to pin a note (Esc to stop)" disabled><span class="icon">${annotateIcon}</span><span class="word">Annotate</span></button>
-      <button class="tool chip" data-tool="pen" type="button" aria-expanded="false" aria-controls="pens" hidden><span class="chip-swatch" aria-hidden="true"></span><span class="chip-size" aria-hidden="true"></span><span class="chip-eraser" aria-hidden="true" hidden>${eraserIcon}</span>${caretIcon}</button>
       <button class="tool" data-tool="hide" type="button" aria-pressed="false" aria-label="Hide notes" title="Hide notes" disabled>${hideIcon}</button>
+      <button class="tool chip" data-tool="pen" type="button" aria-expanded="false" aria-controls="pens" inert><span class="chip-swatch" aria-hidden="true"></span><span class="chip-size" aria-hidden="true"></span><span class="chip-eraser" aria-hidden="true" hidden>${eraserIcon}</span>${caretIcon}</button>
     </span>
     <span class="end">
       <span class="status"></span>
@@ -673,8 +673,12 @@ export class YorkieAnnotations extends HTMLElement {
     button.classList.toggle('on', this.annotating);
     this.hideButton.disabled = !ready;
     this.hideButton.setAttribute('aria-pressed', String(!this.shown));
-    this.penChip.hidden = !this.annotating || touch;
-    if (this.penChip.hidden) this.setPensOpen(false);
+    // With a mouse the chip keeps its place at the strip's end and only
+    // shows while annotating, so the strip wraps the same in both modes and
+    // annotate mode never moves the page under the pen. Touch has no chip.
+    this.penChip.hidden = touch;
+    this.penChip.toggleAttribute('inert', !this.annotating);
+    if (!this.penShown()) this.setPensOpen(false);
     this.renderPen();
     this.renderCaption();
     this.countButton.disabled = !ready || this.open <= 0;
@@ -737,7 +741,7 @@ export class YorkieAnnotations extends HTMLElement {
    * surface, so it re-places its cuts.
    */
   private setPensOpen(open: boolean, refocus = false): void {
-    open = open && !this.penChip.hidden;
+    open = open && this.penShown();
     const was = this.pensOpen;
     this.pensOpen = open;
     this.penChip.setAttribute('aria-expanded', String(open));
@@ -757,6 +761,14 @@ export class YorkieAnnotations extends HTMLElement {
       this.renderCaption();
       this.layer?.refreshArea();
     }
+  }
+
+  /**
+   * `penShown` tells whether the pen chip shows: while annotating with a
+   * mouse. At rest it keeps its slot in the strip, invisible and inert.
+   */
+  private penShown(): boolean {
+    return !this.penChip.hidden && !this.penChip.hasAttribute('inert');
   }
 
   /**
@@ -927,8 +939,9 @@ export class YorkieAnnotations extends HTMLElement {
     this.layer = new lib.AnnotationsLayer({
       area: () => this.findArea(),
       strip: this,
-      // The element's box holds the strip and its pen chip; the caption
-      // and the pen popover hang below it while shown.
+      // The element's box holds the strip and the pen chip's slot (the
+      // chip shows there while annotating, when the cut applies); the
+      // caption and the pen popover hang below it while shown.
       stripBoxes: () =>
         [this, this.caption, this.pensGroup]
           .filter((el) => !el.hidden)

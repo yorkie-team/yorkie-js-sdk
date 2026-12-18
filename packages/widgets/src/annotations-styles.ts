@@ -193,6 +193,11 @@ ${boardStyles}
   padding-inline: 6px 5px;
   color: var(--board-fg);
 }
+/* With a mouse the chip keeps its slot at rest, so turning Annotate on
+   does not rewrap the strip and move the page. */
+.chip[inert] {
+  visibility: hidden;
+}
 .chip svg:last-child {
   color: var(--muted);
 }

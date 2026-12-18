@@ -64,6 +64,9 @@ that others watch grow live and can replay stroke by stroke. Ported from
 - [x] Touch pins text notes (Pin / Done); 44px card targets on touch
 - [x] Docs: README, DESIGN.md, PRODUCT.md, widgets design doc
 - [x] Browser check at 1280 and 390 px and a touch context
+- [x] With a mouse the pen chip keeps its slot (invisible, inert) at rest,
+      so the strip no longer wraps to two lines at 390 px when annotating
+      and the page no longer moves 21 px under the pen
 - [ ] CI green on #1612
 
 ## Decided
@@ -98,9 +101,6 @@ that others watch grow live and can replay stroke by stroke. Ported from
   sketch can carry a violet marker (critique).
 - Resolved markers stay on the page; auto-hiding them, or a filter, is
   undecided (critique).
-- With a mouse at 390 px the pen chip wraps the strip to two lines while
-  annotating, which moves the page by one line (21 px on the dev page);
-  the caption no longer does (integration browser check).
 - The presence overlay could move onto `AreaLayer`, which this change
   extracted from it.
 - Markers and sketches are clipped to `area`'s rect only, not to its

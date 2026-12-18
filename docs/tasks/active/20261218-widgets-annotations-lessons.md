@@ -105,3 +105,9 @@ Design: [widgets.md](../../design/widgets.md)
   first repeat found the discard armed, so one long press threw the work
   away. Repeated Escapes are now ignored. Left open: at 390 px with a
   mouse the pen chip wraps the strip to two lines while annotating.
+- The pen chip, shown with `hidden` only while annotating, rewrapped the
+  strip at 390 px and moved the page 21 px, the same bug as the caption
+  in another element. With a mouse it now keeps its slot at the strip's
+  end, `visibility: hidden` and `inert` at rest. Lesson: anything annotate
+  mode shows either hangs out of the flow or holds its space at rest; the
+  unit test for the caption covered only the widget's direct children.

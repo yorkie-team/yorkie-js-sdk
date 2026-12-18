@@ -232,7 +232,7 @@ describe('<yorkie-annotations>', () => {
     await load(node, doc);
     tool(node, 'annotate').click();
     expect(tool(node, 'annotate').getAttribute('aria-pressed')).toBe('true');
-    expect(tool(node, 'pen').hidden).toBe(false);
+    expect(tool(node, 'pen').hasAttribute('inert')).toBe(false);
 
     const layer = layerRoot();
     const compose = layer.querySelector<HTMLElement>('.compose')!;
@@ -404,7 +404,7 @@ describe('<yorkie-annotations>', () => {
     expect(layerOf(node).options.stripBoxes()).toHaveLength(1);
     annotate.click();
     expect(caption.hidden).toBe(true);
-    expect(tool(node, 'pen').hidden).toBe(true);
+    expect(tool(node, 'pen').hasAttribute('inert')).toBe(true);
     // The next time starts with it again.
     annotate.click();
     expect(caption.hidden).toBe(false);
@@ -456,6 +456,48 @@ describe('<yorkie-annotations>', () => {
       style.remove();
       probe.remove();
     }
+  });
+
+  it('keeps the pen chip in the strip with a mouse, inert at rest', async () => {
+    const node = mount({ 'rpc-addr': 'http://127.0.0.1:1' });
+    await load(node, fakeDoc({} as AnnotationsRoot));
+    const chip = tool(node, 'pen');
+    // Shadow styles do not compute in jsdom, so a copy is styled in the
+    // light DOM.
+    const style = document.createElement('style');
+    style.textContent = annotationsStyles;
+    const copy = document.createElement('button');
+    copy.className = 'tool chip';
+    document.head.append(style);
+    document.body.append(copy);
+    const looks = () => {
+      copy.hidden = chip.hidden;
+      copy.toggleAttribute('inert', chip.hasAttribute('inert'));
+      const computed = getComputedStyle(copy);
+      return [chip.hidden, computed.display !== 'none', computed.visibility];
+    };
+    try {
+      // At rest it keeps its slot, so the strip wraps the same in both
+      // modes, but it is invisible and inert: not focusable, not announced,
+      // not clickable.
+      expect(chip.hasAttribute('inert')).toBe(true);
+      expect(looks()).toEqual([false, true, 'hidden']);
+      tool(node, 'annotate').click();
+      expect(chip.hasAttribute('inert')).toBe(false);
+      expect(looks()).toEqual([false, true, 'visible']);
+      // The popover opens only from the shown chip.
+      chip.click();
+      expect(chip.getAttribute('aria-expanded')).toBe('true');
+      tool(node, 'annotate').click();
+      expect(chip.getAttribute('aria-expanded')).toBe('false');
+      expect(looks()).toEqual([false, true, 'hidden']);
+    } finally {
+      style.remove();
+      copy.remove();
+    }
+    // The chip sits after Hide, at the strip's end, so its empty slot at
+    // rest trails the toggles; DOM order is the visual order.
+    expect(chip.previousElementSibling).toBe(tool(node, 'hide'));
   });
 
   it('picks the pen from a popover under its chip', async () => {
