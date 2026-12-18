@@ -22,6 +22,10 @@ import { textMax, type NoteView } from './model';
 const closeIcon = `<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>`;
 const playIcon = `<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" fill="currentColor"><path d="M4.5 2.8v10.4L13 8z"/></svg>`;
 const stopIcon = `<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" fill="currentColor"><rect x="3.5" y="3.5" width="9" height="9" rx="1"/></svg>`;
+const prevIcon = `<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10l4-4 4 4"/></svg>`;
+const nextIcon = `<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6l4 4 4-4"/></svg>`;
+// Drawn 22px wide so the line's text starts under the author's name.
+const checkIcon = `<svg viewBox="0 0 22 16" width="22" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 8.5l3 3 6-7"/></svg>`;
 
 // An armed Delete goes back to Delete after this long (ms), as in comments.
 const disarmAfter = 12000;
@@ -42,6 +46,21 @@ function isMac(): boolean {
  */
 export function composing(event: KeyboardEvent): boolean {
   return event.isComposing || event.keyCode === 229;
+}
+
+/**
+ * `keysHint` is the reply shortcut as the line under the field says it.
+ */
+function keysHint(): string {
+  return isMac() ? '⌘ Enter to reply' : 'Ctrl+Enter to reply';
+}
+
+/**
+ * `namePlaceholder` is a name field's placeholder: the name a post or reply
+ * goes out under when the field is left empty.
+ */
+export function namePlaceholder(fallback: string): string {
+  return `Your name (else ${fallback})`;
 }
 
 /**
@@ -70,7 +89,14 @@ export type NoteCardHooks = {
   replay: (play: boolean) => void;
   resolve: (resolved: boolean) => void;
   remove: () => boolean;
-  reply: (text: string) => boolean;
+  // Sends a reply. `name` is what the reply's name field holds, '' while
+  // the field is hidden because this browser has a saved name.
+  reply: (text: string, name: string) => boolean;
+  // Opens the next (1) or previous (-1) open note.
+  step: (direction: 1 | -1) => void;
+  // The name saved in this browser ('' before the first post or reply) and
+  // the visitor's random one.
+  names: () => { saved: string; fallback: string };
   say: (text: string) => void;
 };
 
@@ -84,17 +110,25 @@ export type NoteCardState = {
   // The area's width now and when the note was drawn, when they differ
   // past the limit.
   drift?: { drawn: number; now: number };
+  // This note's place among the open notes, from 1 (0 when the note is not
+  // open), and how many there are. Previous and next show past one.
+  position?: { index: number; total: number };
 };
 
 const noteShell = `
-<section class="card note" role="dialog" aria-modal="false" aria-labelledby="note-who" aria-describedby="note-text" tabindex="-1">
+<section class="card note" role="dialog" aria-modal="false" aria-labelledby="note-who" aria-describedby="note-state note-text" tabindex="-1">
   <div class="head">
     <span class="num" aria-hidden="true"></span>
     <h2 class="who" id="note-who"></h2>
-    <span class="state" hidden>Resolved</span>
     <time class="when"></time>
-    <button class="close" type="button" aria-label="Close" title="Close (Esc)">${closeIcon}</button>
+    <div class="nav" role="group" aria-labelledby="note-pos" hidden>
+      <span class="sr" id="note-pos"></span>
+      <button class="icon prev" type="button" aria-label="Previous open note" title="Previous open note">${prevIcon}</button>
+      <button class="icon next" type="button" aria-label="Next open note" title="Next open note">${nextIcon}</button>
+    </div>
+    <button class="icon close" type="button" aria-label="Close" title="Close (Esc)">${closeIcon}</button>
   </div>
+  <p class="state" id="note-state" hidden>${checkIcon}<span class="by"></span></p>
   <p class="drift-note" hidden></p>
   <p class="text" id="note-text"></p>
   <div class="actions">
@@ -105,10 +139,16 @@ const noteShell = `
   <p class="earlier" hidden></p>
   <ol class="replies" aria-label="Replies" hidden></ol>
   <form class="reply-form" novalidate>
+    <div class="name-field" hidden>
+      <label class="sr" for="reply-name">Your name</label>
+      <input id="reply-name" maxlength="${nameMax}" autocomplete="nickname" spellcheck="false" aria-describedby="reply-name-note">
+    </div>
     <label class="sr" for="reply-text">Reply</label>
-    <textarea id="reply-text" rows="1" maxlength="${textMax}" placeholder="Reply"></textarea>
+    <textarea id="reply-text" rows="1" maxlength="${textMax}" placeholder="Add a reply" aria-describedby="reply-keys"></textarea>
+    <p class="hint name-note" id="reply-name-note" hidden>Your name is shown with your reply and saved in this browser.</p>
+    <p class="error" role="alert" hidden></p>
     <div class="row">
-      <p class="error" role="alert" hidden></p>
+      <p class="hint keys" id="reply-keys"></p>
       <button class="btn primary" type="submit">Reply</button>
     </div>
   </form>
@@ -126,8 +166,11 @@ export class NoteCard {
   private readonly hooks: NoteCardHooks;
   private num: HTMLElement;
   private who: HTMLElement;
-  private state: HTMLElement;
   private when: HTMLTimeElement;
+  private nav: HTMLElement;
+  private pos: HTMLElement;
+  private state: HTMLElement;
+  private stateText: HTMLElement;
   private driftNote: HTMLElement;
   private text: HTMLElement;
   private replayButton: HTMLButtonElement;
@@ -136,6 +179,9 @@ export class NoteCard {
   private earlier: HTMLElement;
   private replies: HTMLOListElement;
   private form: HTMLFormElement;
+  private nameField: HTMLElement;
+  private nameNote: HTMLElement;
+  private nameInput: HTMLInputElement;
   private input: HTMLTextAreaElement;
   private error: HTMLElement;
   private playing = false;
@@ -149,8 +195,11 @@ export class NoteCard {
     const $ = <T extends Element>(s: string) => this.el.querySelector(s) as T;
     this.num = $('.num');
     this.who = $('.who');
-    this.state = $('.state');
     this.when = $('.when');
+    this.nav = $('.nav');
+    this.pos = $('#note-pos');
+    this.state = $('.state');
+    this.stateText = $('.state .by');
     this.driftNote = $('.drift-note');
     this.text = $('.text');
     this.replayButton = $('.replay');
@@ -159,11 +208,21 @@ export class NoteCard {
     this.earlier = $('.earlier');
     this.replies = $('.replies');
     this.form = $('form');
+    this.nameField = $('.name-field');
+    this.nameNote = $('.name-note');
+    this.nameInput = $('#reply-name');
     this.input = $('textarea');
     this.error = $('.error');
+    $('.keys').textContent = keysHint();
 
     $<HTMLButtonElement>('.close').addEventListener('click', () =>
       hooks.close(),
+    );
+    $<HTMLButtonElement>('.prev').addEventListener('click', () =>
+      hooks.step(-1),
+    );
+    $<HTMLButtonElement>('.next').addEventListener('click', () =>
+      hooks.step(1),
     );
     this.replayButton.addEventListener('click', () =>
       hooks.replay(!this.playing),
@@ -184,10 +243,13 @@ export class NoteCard {
         this.send();
       }
     });
-    // The shortcut is for keyboards; a touch screen's placeholder skips it.
-    this.input.placeholder = window.matchMedia?.('(pointer: coarse)').matches
-      ? 'Reply'
-      : `Reply (${isMac() ? '⌘' : 'Ctrl+'}Enter)`;
+    this.nameInput.addEventListener('keydown', (event) => {
+      if (composing(event)) return;
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        this.input.focus();
+      }
+    });
   }
 
   /**
@@ -208,8 +270,9 @@ export class NoteCard {
     this.who.textContent = note.name;
     this.who.setAttribute('aria-label', `Note ${note.number} by ${note.name}`);
     fillTime(this.when, note.createdAt);
+    this.renderPosition(state.position);
     this.resolved = note.resolved;
-    this.state.hidden = !note.resolved;
+    this.renderState(note);
     this.text.textContent = note.text;
     this.text.hidden = !note.text;
     if (state.drift) {
@@ -225,6 +288,7 @@ export class NoteCard {
     this.resolveButton.textContent = note.resolved ? 'Reopen' : 'Resolve';
     this.deleteButton.hidden = !note.mine;
     this.renderReplies(note);
+    this.syncName();
   }
 
   /**
@@ -260,6 +324,57 @@ export class NoteCard {
     this.error.hidden = !text;
   }
 
+  /**
+   * `renderPosition` shows Previous and Next when there is another open
+   * note, with the note's place among them for screen readers.
+   */
+  private renderPosition(position: NoteCardState['position']): void {
+    const shown = !!position && position.total > 1;
+    this.nav.hidden = !shown;
+    if (!shown) {
+      this.pos.textContent = '';
+      return;
+    }
+    const { index, total } = position;
+    this.pos.textContent =
+      index > 0 ? `Open note ${index} of ${total}` : `${total} open notes`;
+  }
+
+  /**
+   * `renderState` shows who resolved the note and when, as far as known.
+   */
+  private renderState(note: NoteView): void {
+    this.state.hidden = !note.resolved;
+    if (!note.resolved) {
+      this.stateText.replaceChildren();
+      return;
+    }
+    const parts: Array<Node | string> = [];
+    if (note.resolvedBy) {
+      parts.push('Resolved by ', el('b', undefined, note.resolvedBy.name));
+    } else {
+      parts.push('Resolved');
+    }
+    if (note.resolvedAt !== undefined) {
+      const when = document.createElement('time');
+      fillTime(when, note.resolvedAt);
+      if (!when.hidden) parts.push(' · ', when);
+    }
+    this.stateText.replaceChildren(...parts);
+  }
+
+  /**
+   * `syncName` shows the reply's name field only while this browser has no
+   * saved name, with the name a reply would go out under as placeholder.
+   */
+  private syncName(): void {
+    const { saved, fallback } = this.hooks.names();
+    const ask = !saved;
+    this.nameField.hidden = !ask;
+    this.nameNote.hidden = !ask;
+    this.nameInput.placeholder = namePlaceholder(fallback);
+  }
+
   private renderReplies(note: NoteView): void {
     const items = note.replies.map((reply) => {
       const li = el('li');
@@ -287,13 +402,16 @@ export class NoteCard {
       this.input.focus();
       return;
     }
-    if (!this.hooks.reply(text)) {
+    const name = this.nameField.hidden ? '' : this.nameInput.value;
+    if (!this.hooks.reply(text, name)) {
       this.setError('Couldn’t send your reply. Try again.');
       return;
     }
     this.input.value = '';
     this.setError('');
     this.hooks.say('Reply sent.');
+    // A name sent with the reply is saved now: the field steps aside.
+    this.syncName();
   }
 
   private onDelete(): void {
@@ -332,7 +450,8 @@ const composeShell = `
     <input id="compose-name" maxlength="${nameMax}" autocomplete="nickname" spellcheck="false">
     <label class="sr" for="compose-text">Note</label>
     <textarea id="compose-text" rows="2" maxlength="${textMax}" placeholder="Add a note"></textarea>
-    <p class="hint" id="compose-hint">Your name is shown with the note and saved in this browser. Esc discards.</p>
+    <p class="hint" id="compose-hint">Your name is shown with the note and saved in this browser.</p>
+    <p class="armed" hidden>Press Esc again to discard.</p>
     <p class="error" role="alert" hidden></p>
     <div class="row">
       <button class="btn discard" type="button">Discard</button>
@@ -350,6 +469,9 @@ export class ComposeCard {
   private readonly hooks: ComposeHooks;
   private nameInput: HTMLInputElement;
   private input: HTMLTextAreaElement;
+  private hint: HTMLElement;
+  private armedLine: HTMLElement;
+  private discardButton: HTMLButtonElement;
   private error: HTMLElement;
 
   constructor(hooks: ComposeHooks) {
@@ -359,15 +481,16 @@ export class ComposeCard {
     const $ = <T extends Element>(s: string) => this.el.querySelector(s) as T;
     this.nameInput = $('input');
     this.input = $('textarea');
+    this.hint = $('.hint');
+    this.armedLine = $('.armed');
+    this.discardButton = $('.discard');
     this.error = $('.error');
     this.input.setAttribute('aria-describedby', 'compose-hint');
     $<HTMLFormElement>('form').addEventListener('submit', (event) => {
       event.preventDefault();
       this.post();
     });
-    $<HTMLButtonElement>('.discard').addEventListener('click', () =>
-      hooks.discard(),
-    );
+    this.discardButton.addEventListener('click', () => hooks.discard());
     this.input.addEventListener('keydown', (event) => {
       if (composing(event)) return;
       if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
@@ -386,13 +509,13 @@ export class ComposeCard {
 
   /**
    * `open` shows the card. The name field starts with the saved name, or
-   * empty with the visitor's random name as its placeholder.
+   * empty with a placeholder naming the random name it would post under.
    */
   open(saved: string, fallback: string): void {
     if (!this.el.hidden) return;
     this.el.hidden = false;
     if (!this.nameInput.value) this.nameInput.value = saved;
-    this.nameInput.placeholder = fallback;
+    this.nameInput.placeholder = namePlaceholder(fallback);
   }
 
   /**
@@ -402,6 +525,17 @@ export class ComposeCard {
     this.el.hidden = true;
     if (!keep) this.input.value = '';
     this.setError('');
+    this.setArmed(false);
+  }
+
+  /**
+   * `setArmed` shows that the next Escape discards the note: a line in
+   * place of the hint, and Discard in Danger. The layer announces it.
+   */
+  setArmed(armed: boolean): void {
+    this.armedLine.hidden = !armed;
+    this.hint.hidden = armed;
+    this.discardButton.toggleAttribute('data-armed', armed);
   }
 
   /**

@@ -215,6 +215,10 @@ canvas {
   color: var(--board-fg);
   pointer-events: auto;
   font: 400 14px/1.45 var(--ui);
+  /* Danger as text on the board: a light host's danger (a dark red) falls
+     to about 2.7:1 on Board Ink, so it is mixed toward the figures. Fills
+     keep the danger itself. */
+  --danger-text: color-mix(in srgb, var(--danger) 60%, var(--board-fg));
 }
 .card:focus {
   outline: none;
@@ -259,39 +263,65 @@ canvas {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.when,
-.state {
+.when {
   flex: none;
   color: var(--muted);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
-.state {
-  padding: 1px 6px;
-  border: 1px solid currentColor;
-  border-radius: 9px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  font-size: 10px;
+/* Previous, Next and Close: 28px icon buttons at the head's right end. */
+.nav {
+  flex: none;
+  display: flex;
+  margin-left: auto;
 }
-.close {
+.icon {
   flex: none;
   display: inline-grid;
   place-items: center;
   width: 28px;
   height: 28px;
-  margin: -4px -4px -4px auto;
+  margin: -4px 0;
   padding: 0;
   border: 0;
   border-radius: var(--radius);
   background: none;
   color: var(--muted);
   cursor: pointer;
+  transition:
+    background-color 160ms var(--ease),
+    color 160ms var(--ease);
 }
-.close:hover {
+.icon:hover {
   background: var(--tile);
   color: var(--board-fg);
+}
+.close {
+  margin: -4px -4px -4px auto;
+}
+.nav:not([hidden]) + .close {
+  margin-left: 0;
+}
+/* Resolved by whom and when, under the author's name: the check sits in
+   the number's column. */
+.state {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: -2px 0 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.state svg {
+  flex: none;
+  color: var(--board-fg);
+}
+.state b {
+  color: var(--board-fg);
+  font-weight: 600;
+}
+.state time {
+  font-variant-numeric: tabular-nums;
 }
 .text {
   margin: 0 0 8px;
@@ -415,7 +445,24 @@ textarea {
 @media (pointer: coarse) {
   .card input,
   .card textarea {
+    min-height: 44px;
     font-size: 16px;
+  }
+  /* Touch targets: buttons and fields at least 44px tall. */
+  .card .btn {
+    min-height: 44px;
+    padding: 0 14px;
+  }
+  .card .icon {
+    width: 44px;
+    height: 44px;
+    margin: -11px 0;
+  }
+  .card .close {
+    margin: -11px -10px -11px auto;
+  }
+  .card .nav:not([hidden]) + .close {
+    margin-left: 0;
   }
 }
 input::placeholder,
@@ -432,9 +479,21 @@ textarea:focus-visible {
   color: var(--muted);
   font-size: 12px;
 }
+/* A touch keyboard has no shortcut to name. */
+@media (hover: none) and (pointer: coarse) {
+  .keys {
+    display: none;
+  }
+}
+/* The next Escape discards the note. */
+.armed {
+  margin: 0;
+  color: var(--danger-text);
+  font: 600 12px/1.45 var(--ui);
+}
 .error {
   margin: 0;
-  color: var(--danger);
+  color: var(--danger-text, var(--danger));
   font-size: 12px;
 }
 .sr {
