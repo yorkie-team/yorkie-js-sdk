@@ -18,7 +18,9 @@ import '../../src/index';
 import { YorkieAnnotations } from '../../src/annotations';
 import {
   addNote,
+  addReply,
   type AnnotationsRoot,
+  type NoteView,
   type NoteInput,
   setResolved,
 } from '../../src/annotations/model';
@@ -125,6 +127,14 @@ const layerOf = (node: HTMLElement) =>
       };
     }
   ).layer;
+
+/**
+ * `remote` marks the next render as one for a change from elsewhere.
+ */
+const remote = (node: HTMLElement) => {
+  (node as unknown as { remoteChanged: boolean }).remoteChanged = true;
+  (node as unknown as Internals).render();
+};
 
 const key = (target: Element, name: string, init: KeyboardEventInit = {}) =>
   target.dispatchEvent(
@@ -466,6 +476,88 @@ describe('<yorkie-annotations>', () => {
     key(count, 'Enter', { shiftKey: true });
     expect(openNext).toHaveBeenCalledTimes(3);
     expect(openNext).toHaveBeenLastCalledWith(-1);
+  });
+
+  it('writes who resolves and the name a reply is posted under', async () => {
+    const data = {} as AnnotationsRoot;
+    addNote(data, note({ id: 'a' }));
+    const doc = fakeDoc(data);
+    const setResolved = vi.fn(() => true);
+    const node = mount({ 'rpc-addr': 'http://127.0.0.1:1' });
+    await load(node, doc, { setResolved });
+    const { options } = layerOf(node);
+
+    expect(options.resolve('a', true)).toBe(true);
+    const me = identities.load()!;
+    const [, , , by] = setResolved.mock.calls[0] as unknown as [
+      unknown,
+      string,
+      boolean,
+      { id: string; name: string },
+    ];
+    expect(by.id).toBe(me.id);
+    // No saved name yet: the visitor's random one.
+    expect(by.name).not.toBe('');
+
+    expect(options.reply('a', 'Done, thanks', 'Grace')).toBe(true);
+    const [reply] = Object.values(data.n_a.replies ?? {}) as Array<{
+      name: string;
+      author: string;
+    }>;
+    expect(reply).toMatchObject({ name: 'Grace', author: me.id });
+    expect(identities.load()!.name).toBe('Grace');
+    expect(doc.updates.at(-1)).toEqual([{ name: 'Grace' }]);
+    options.resolve('a', false);
+    expect(setResolved).toHaveBeenLastCalledWith(data, 'a', false, {
+      id: me.id,
+      name: 'Grace',
+    });
+  });
+
+  it('tells the author what others did to their notes', async () => {
+    localStorage.setItem(
+      identityStorageKey,
+      JSON.stringify({ id: 'me-1', name: 'Grace' }),
+    );
+    identities.forget();
+    const data = {} as AnnotationsRoot;
+    addNote(data, note({ id: 'mine', author: 'me-1', name: 'Grace' }));
+    const reply = (id: string, author: string, name: string) =>
+      addReply(data, 'mine', { id, author, name, text: 'Hi', createdAt: 2 });
+    reply('r0', 'ana', 'Ana');
+    const lib = await import('../../src/annotations/layer');
+    // The model's resolve attribution, as the card shows it.
+    const readNotes = (...args: Parameters<typeof lib.readNotes>) =>
+      lib
+        .readNotes(...args)
+        .map((n: NoteView) =>
+          n.resolved ? { ...n, resolvedBy: { id: 'ana', name: 'Ana' } } : n,
+        );
+    const node = mount({ 'rpc-addr': 'http://127.0.0.1:1' });
+    await load(node, fakeDoc(data), { readNotes });
+    // Nothing on the first render.
+    expect(status(node)).toBe('');
+
+    // The visitor's own reply is never told back.
+    reply('r1', 'me-1', 'Grace');
+    remote(node);
+    expect(status(node)).toBe('');
+
+    reply('r2', 'ana', 'Ana');
+    remote(node);
+    expect(status(node)).toBe('Ana replied to your note 1.');
+
+    // The visitor's own resolve neither.
+    setResolved(data, 'mine', true);
+    (node as unknown as Internals).render();
+    expect(status(node)).toBe('Ana replied to your note 1.');
+
+    setResolved(data, 'mine', false);
+    remote(node);
+    expect(status(node)).toBe('Your note 1 was reopened.');
+    setResolved(data, 'mine', true);
+    remote(node);
+    expect(status(node)).toBe('Ana resolved your note 1.');
   });
 
   it('removes the layer when the element leaves the page', async () => {

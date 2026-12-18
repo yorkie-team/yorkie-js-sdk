@@ -61,6 +61,45 @@ function coarsePointer(): boolean {
   return !!window.matchMedia?.('(pointer: coarse)').matches;
 }
 
+/**
+ * `toAuthor` says what others did to one of the visitor's own notes since
+ * it was `seen`: replies from other identities, and a resolve or reopen
+ * that came from elsewhere. The visitor's own replies and toggles are
+ * never told back to them.
+ */
+function toAuthor(
+  note: NoteView,
+  seen: { replies: Set<string>; resolved: boolean },
+  viewer: string | undefined,
+  remote: boolean,
+): Array<string> {
+  const said: Array<string> = [];
+  const replies = note.replies.filter(
+    (r) => !seen.replies.has(r.id) && r.authorId !== viewer,
+  );
+  const names = [...new Set(replies.map((r) => r.name))];
+  if (replies.length === 1 || names.length === 1) {
+    said.push(`${names[0]} replied to your note ${note.number}.`);
+  } else if (replies.length > 1) {
+    said.push(`${replies.length} new replies to your note ${note.number}.`);
+  }
+  if (remote && note.resolved !== seen.resolved) {
+    // `resolvedBy` comes with the model's resolve attribution; an id of
+    // this browser's identity means another tab of the visitor's.
+    const by = (
+      note as NoteView & { resolvedBy?: { id?: string; name: string } }
+    ).resolvedBy;
+    if (!note.resolved) {
+      said.push(`Your note ${note.number} was reopened.`);
+    } else if (by?.name && by.id !== viewer) {
+      said.push(`${by.name} resolved your note ${note.number}.`);
+    } else if (!by?.name) {
+      said.push(`Your note ${note.number} was resolved.`);
+    }
+  }
+  return said;
+}
+
 // The board tokens the layer's cards and markers take from the strip.
 const themeVars = [
   '--board-bg',
@@ -191,6 +230,14 @@ export class YorkieAnnotations extends HTMLElement {
   // Note ids seen so far, to announce arrivals; undefined before the first
   // render of a session.
   private known?: Set<string>;
+  // The visitor's own notes as last rendered (reply ids and whether
+  // resolved), to tell the author what others did to them.
+  private mineSeen = new Map<
+    string,
+    { replies: Set<string>; resolved: boolean }
+  >();
+  // Whether a change from elsewhere arrived since the last render.
+  private remoteChanged = false;
   // Notes posted in this session that the server has not acknowledged
   // yet, each with its change's client sequence, to put back or report if
   // the server refuses them.
@@ -354,9 +401,11 @@ export class YorkieAnnotations extends HTMLElement {
       doc.subscribe((event) => {
         if (
           event.type === sdk.DocEventType.RemoteChange ||
-          event.type === sdk.DocEventType.LocalChange ||
           event.type === sdk.DocEventType.Snapshot
         ) {
+          this.remoteChanged = true;
+          this.scheduleRender();
+        } else if (event.type === sdk.DocEventType.LocalChange) {
           this.scheduleRender();
         }
       }),
@@ -505,7 +554,8 @@ export class YorkieAnnotations extends HTMLElement {
 
   /**
    * `render` reads the notes, counts them on the board, hands them to the
-   * layer and announces notes that others just posted.
+   * layer and announces notes that others just posted, and what others
+   * did to the visitor's own notes.
    */
   private render(): void {
     const doc = this.session?.doc;
@@ -513,6 +563,8 @@ export class YorkieAnnotations extends HTMLElement {
     if (!doc || !lib || !this.core.loaded) return;
     this.cache ??= new lib.StrokeCache();
     const viewer = identities.load()?.id;
+    const remote = this.remoteChanged;
+    this.remoteChanged = false;
     let notes: Array<NoteView>;
     try {
       notes = lib.readNotes(doc.getRoot(), viewer, this.cache);
@@ -524,15 +576,33 @@ export class YorkieAnnotations extends HTMLElement {
     this.setCounts(notes.length - resolved, resolved);
     this.layer?.setNotes(notes);
     const known = this.known;
+    const mineSeen = this.mineSeen;
     this.known = new Set(notes.map((n) => n.id));
+    this.mineSeen = new Map(
+      notes
+        .filter((n) => n.mine)
+        .map((n) => [
+          n.id,
+          {
+            replies: new Set(n.replies.map((r) => r.id)),
+            resolved: n.resolved,
+          },
+        ]),
+    );
     if (!known) return;
+    const said: Array<string> = [];
     const arrived = notes.filter((n) => !known.has(n.id) && !n.mine);
     if (arrived.length === 1) {
       const [note] = arrived;
-      this.core.say(`New note ${note.number} from ${note.name}.`);
+      said.push(`New note ${note.number} from ${note.name}.`);
     } else if (arrived.length > 1) {
-      this.core.say(`${arrived.length} new notes.`);
+      said.push(`${arrived.length} new notes.`);
     }
+    for (const note of notes) {
+      const seen = mineSeen.get(note.id);
+      if (seen) said.push(...toAuthor(note, seen, viewer, remote));
+    }
+    if (said.length) this.core.say(said.join(' '));
   }
 
   /**
@@ -840,9 +910,11 @@ export class YorkieAnnotations extends HTMLElement {
       canDraw: !coarsePointer(),
       sendDraft: (draft) => this.sendDraft(draft),
       post: (input) => this.post(input),
-      reply: (noteId, text) => this.reply(noteId, text),
+      reply: (noteId, text, name?: string) => this.reply(noteId, text, name),
       resolve: (noteId, resolved) =>
-        this.write((root) => lib.setResolved(root, noteId, resolved)),
+        this.write((root) =>
+          lib.setResolved(root, noteId, resolved, this.attribution()),
+        ),
       remove: (noteId) => {
         const me = identities.load();
         return (
@@ -975,19 +1047,46 @@ export class YorkieAnnotations extends HTMLElement {
     return posted;
   }
 
-  private reply(noteId: string, text: string): boolean {
+  /**
+   * `reply` stores a reply under the name typed with it, saved in this
+   * browser as a note's is, else the saved or random name. A newly saved
+   * name goes to presence in the same update.
+   */
+  private reply(noteId: string, text: string, name = ''): boolean {
+    const doc = this.session?.doc;
     const lib = this.lib;
-    if (!lib) return false;
+    if (!doc || !lib || !this.core.loaded) return false;
+    const before = identities.load()?.name ?? '';
+    const me = identities.ensure(name);
+    const shown = me.name || this.identity.name;
+    let replied = false;
+    try {
+      doc.update((root, presence) => {
+        replied = lib.addReply(root, noteId, {
+          id: newId(),
+          author: me.id,
+          name: shown,
+          text,
+          createdAt: Date.now(),
+        });
+        if (replied && me.name !== before) {
+          presence.set({ name: shown } as Indexable);
+        }
+      }, 'reply to a note');
+    } catch (err) {
+      this.core.warn(err);
+      return false;
+    }
+    return replied;
+  }
+
+  /**
+   * `attribution` is who resolves a note: this browser's identity, under
+   * its saved name or else the random one.
+   */
+  private attribution(): { id: string; name: string } {
     const me = identities.ensure();
-    return this.write((root) =>
-      lib.addReply(root, noteId, {
-        id: newId(),
-        author: me.id,
-        name: me.name || this.identity.name,
-        text,
-        createdAt: Date.now(),
-      }),
-    );
+    return { id: me.id, name: me.name || this.identity.name };
   }
 
   /**
@@ -998,6 +1097,8 @@ export class YorkieAnnotations extends HTMLElement {
     this.layer?.setNotes([]);
     this.layer?.setVisitors([]);
     this.known = undefined;
+    this.mineSeen = new Map();
+    this.remoteChanged = false;
     this.pendingPosts = [];
     this.sendFailed = false;
     this.setCounts(-1, -1);
