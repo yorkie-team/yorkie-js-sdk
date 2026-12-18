@@ -557,6 +557,33 @@ describe('<yorkie-annotations>', () => {
     expect(chip.getAttribute('aria-expanded')).toBe('false');
   });
 
+  it('moves focus to Annotate when the chip goes inert under it', async () => {
+    const node = mount({ 'rpc-addr': 'http://127.0.0.1:1' });
+    await load(node, fakeDoc({} as AnnotationsRoot));
+    const annotate = tool(node, 'annotate');
+    const chip = tool(node, 'pen');
+    const end = () =>
+      (
+        layerOf(node) as unknown as { options: { onAnnotateEnd: () => void } }
+      ).options.onAnnotateEnd();
+
+    // Escape on the page ends annotate mode with focus on the chip.
+    annotate.click();
+    chip.focus();
+    expect(root(node).activeElement).toBe(chip);
+    end();
+    expect(chip.hasAttribute('inert')).toBe(true);
+    expect(root(node).activeElement).toBe(annotate);
+
+    // The same from inside the pen popover, which closes.
+    annotate.click();
+    chip.click();
+    expect(root(node).activeElement).not.toBe(chip);
+    end();
+    expect(root(node).querySelector<HTMLElement>('.pens')!.hidden).toBe(true);
+    expect(root(node).activeElement).toBe(annotate);
+  });
+
   it('goes to the next open note from the count', async () => {
     const data = {} as AnnotationsRoot;
     const node = mount({ 'rpc-addr': 'http://127.0.0.1:1' });

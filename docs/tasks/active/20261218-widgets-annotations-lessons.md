@@ -111,3 +111,9 @@ Design: [widgets.md](../../design/widgets.md)
   end, `visibility: hidden` and `inert` at rest. Lesson: anything annotate
   mode shows either hangs out of the flow or holds its space at rest; the
   unit test for the caption covered only the widget's direct children.
+- Ending annotate mode from the page (Escape) with focus on the pen chip
+  or in its popover left focus on an inert control, so it fell to `body`;
+  only focus in the layer went back to the strip. Now any strip control
+  that goes inert or hidden hands focus to Annotate. Lesson: when a mode
+  change makes controls inert, check where focus goes from each of them,
+  not only from the surface that ended the mode.

@@ -867,6 +867,7 @@ export class YorkieAnnotations extends HTMLElement {
     const layer = this.layer;
     const next = annotating && !!layer;
     const focusInLayer = !!layer && document.activeElement === layer.host;
+    const held = this.shadowRoot?.activeElement ?? undefined;
     const was = this.annotating;
     this.annotating = next;
     // Each time in annotate mode starts with the caption.
@@ -882,9 +883,18 @@ export class YorkieAnnotations extends HTMLElement {
             ? 'Annotating. Move the pin with the arrow keys and press Enter, or draw with a pointer. Escape stops.'
             : 'Annotating. Draw on the page, or click to pin a note. Escape stops.',
       );
-    } else if (!next && focusInLayer) {
+    } else if (!next && (focusInLayer || this.goneInert(held))) {
       this.focusStrip();
     }
+  }
+
+  /**
+   * `goneInert` tells whether `el`, which held focus in the strip, sits in
+   * a control that leaving annotate mode made inert or hid, like the pen
+   * chip and its popover, so focus would otherwise fall to the page.
+   */
+  private goneInert(el: Element | undefined): boolean {
+    return !!el?.closest('[inert], [hidden]');
   }
 
   private setShown(shown: boolean): void {
