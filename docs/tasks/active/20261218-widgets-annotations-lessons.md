@@ -63,4 +63,16 @@ Design: [widgets.md](../../design/widgets.md)
 - Lesson: each Escape fix widened or narrowed one condition and the next
   round found the case on the other side. Write the cases as a table
   first (where focus is × what is open × annotating) and test each row.
+- **After the PR** (found by the homepage agent rendering the branch):
+  the pen row could not be clicked where it hung over `area`, since the
+  capture layer passed pointers to the strip only after a hover, so
+  `elementFromPoint` and Playwright's hit check found the layer; it is
+  now cut out of the capture surface with an even-odd `clip-path`. A
+  peer's "is annotating" tag ran off the right edge, with no viewport
+  clamp. A card flipped left over its own sketch on narrow viewports; it
+  now goes right of the sketch, else left, else below or above, and a
+  docked card scrolls the sketch above itself and shrinks during replay.
+  Lesson: the browser check measured what it was told to look at (the
+  tag's text, a forced click) instead of geometry; check hit targets with
+  a plain click and assert boxes against the viewport and each other.
 

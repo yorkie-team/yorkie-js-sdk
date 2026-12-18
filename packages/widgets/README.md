@@ -262,7 +262,7 @@ kept in this browser; a visitor who has not set one posts under their
 random presence name. The derived key uses the prefix `annotations-`; do
 not share a key with the other widgets.
 
-The layer, the cards and the notes model are a separate file (about 17 KB
+The layer, the cards and the notes model are a separate file (about 19 KB
 gzip), loaded only when `<yorkie-annotations>` connects.
 
 ## Bundlers and TypeScript

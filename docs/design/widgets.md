@@ -559,8 +559,11 @@ sketch at the pace it was drawn. Pauses between strokes are capped at
 600 ms and single deltas at 1 s, so a sketch drawn over lunch replays in
 seconds. Replay is hidden under `prefers-reduced-motion`.
 
-**Input.** Drawing needs a fine pointer. A press that moves less than 4 px
-is a click: on an empty draft it drops a pin for a text-only note; on a
+**Input.** Drawing needs a fine pointer. While annotating, the capture
+surface over `area` has the strip and its pen row cut out of it (an
+even-odd `clip-path` polygon, placed each frame the layer is placed), so
+they take hover and clicks natively wherever they sit over the area. A
+press that moves less than 4 px is a click: on an empty draft it drops a pin for a text-only note; on a
 sketch it adds a dot. Points closer than 2 px are skipped. The eraser
 removes whole strokes of the unposted draft within 8 px. From the keyboard,
 turning Annotate on focuses the capture layer, where the arrow keys move a
@@ -604,7 +607,7 @@ are cached per note and string, since a posted sketch never changes.
 | Annotations: anyone with the key can post, resolve or flood notes | The README says so; limits are enforced on write and again on read (2000 characters, 40 strokes, 4000 points, 200 notes, 100 replies), so a flooded page stays usable. Only the server's size limits stop a flood from being stored |
 | Annotations: a sketch lands on the wrong content after a reflow or a redeploy | Positions are area fractions plus the drawn width; a viewer past 10% off sees a dashed marker and a note on the card. The README advises an `area` that does not reflow |
 | Annotations: a long sketch costs every viewer | Points stored as strings, one element per stroke; strokes decoded once per note; the canvas draws only sketches on screen and is released when there are none |
-| Annotations: the entry grows | The element and its strip add 5.7 KB gzip to the entry (127 KB, 36.1 KB gzip with all four); the layer, cards and model are a lazy chunk (60 KB, 17.4 KB gzip) loaded only when the widget connects |
+| Annotations: the entry grows | The element and its strip add 5.7 KB gzip to the entry (127 KB, 36.1 KB gzip with all four); the layer, cards and model are a lazy chunk (64 KB, 18.7 KB gzip) loaded only when the widget connects |
 
 ### Design Decisions
 
