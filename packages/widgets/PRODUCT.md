@@ -102,12 +102,15 @@ open-source, self-hostable server.
   resolve and reopen any note, and only the browser-local identity lets a
   visitor delete their own. A resolve records who (the visitor's id and
   name) and when, shown as "Resolved by Ana"; it is attribution, not
-  permission, since the id is browser-local. Positions are fractions of
-  `area` plus the width it had, so a note drifts when the page reflows or
-  a redeploy moves the layout, and the widget says so instead of hiding it.
-  Unposted sketches travel in presence only. Drawing needs a fine pointer
-  in the first release; touch screens pin text notes, read, reply and
-  resolve.
+  permission, since the id is browser-local. A note is pinned to the page
+  element under its spot, by an `id` or a path selector plus a fraction of
+  the element's box, so it follows that element when the page reflows or is
+  redeployed. Selectors come from anyone with the key, so only the shape the
+  widget writes is ever looked up. A note with no element, or whose element
+  is gone, falls back to fractions of `area` plus the width it had, and the
+  widget marks it when that width differs instead of hiding it. Unposted sketches travel
+  in presence only. Touch screens draw with a finger from the pen chip, pin,
+  read, reply and resolve.
 - Undecided: moderation and spam controls beyond server limits, comment
   threading depth, markdown support, pricing and Dashboard integration.
 

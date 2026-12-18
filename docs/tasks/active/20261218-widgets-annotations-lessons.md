@@ -117,3 +117,25 @@ Design: [widgets.md](../../design/widgets.md)
   that goes inert or hidden hands focus to Annotate. Lesson: when a mode
   change makes controls inert, check where focus goes from each of them,
   not only from the surface that ended the mode.
+
+## Open items round (anchoring, touch drawing, markers, flaps)
+
+- **jsdom caches `:scope >` lookups across mutations.** nwsapi kept the
+  result of `area.querySelector(':scope > p:nth-of-type(2)')` after a
+  paragraph was inserted, so a test that mutated the page and looked up
+  again saw the old element. The anchor tests rebuild the DOM between
+  steps instead of mutating it. Lesson: when a lookup test passes or fails
+  against what the page just did, rebuild it before trusting the result.
+- **Spreading a DOMRect copies nothing.** Its fields are getters on the
+  prototype, so `{ ...rect }` is `{}` in a browser. Rect mocks that are
+  plain objects hide this; `setRect` in the anchor layer test returns a real
+  `DOMRect`, so code that spreads one fails under jsdom as it would in
+  Chrome.
+- **A path selector retargets without a sound.** `p:nth-of-type(2)` finds
+  another paragraph when one is inserted before it, and the note sits on
+  the wrong text with nothing to say so; the first anchoring commit shipped
+  with that gap and the integrator closed it (a75522989). A path anchor now
+  carries a hash of the element's opening text, looks for its own element
+  among its siblings on a mismatch, and falls back to area fractions when
+  none matches. Lesson: a position-based selector needs a content check
+  beside it; test the page that shifts, not only the page that stays.

@@ -30,7 +30,7 @@ with no build step and no backend of your own. There are four widgets:
 The one script defines all four elements; use any of them. Pin an exact version in the URL, as above, and keep the full
 `/dist/yorkie-js-widgets.js` path: jsDelivr's bare package URL serves the
 entry from the package's parent directory, where it cannot find its SDK
-chunk. The entry file is small (about 40 KB gzip): it defines the elements and draws their frames, then loads a second
+chunk. The entry file is small (about 41 KB gzip): it defines the elements and draws their frames, then loads a second
 file with `@yorkie-js/sdk` (about 205 KB gzip) from next to itself while the
 page is idle. A range URL such as `@0` or no version at all can serve an
 entry from one release and, after a CDN cache refresh, ask for a chunk only
@@ -100,9 +100,10 @@ What it does not count:
   the count, so treat it as a rough signal, not analytics. If the stored
   value is not a counter, the widget shows dashes and leaves it alone.
 
-Up to 999,999 the board shows every digit; from a million it shows `1.2M`,
-`12M`, `1.2B` and so on, cut down rather than rounded up. Screen readers get
-the full number.
+Up to 999,999 the board shows every digit, with the first tile left blank
+for a single one (`[ ][3]`); from a million it shows `1.2M`, `12M`, `1.2B`
+and so on, cut down rather than rounded up. Screen readers get the full
+number.
 
 Comments and the counter each keep two streams open to the server;
 presence keeps one. Browsers allow six
@@ -120,7 +121,7 @@ same script as the other widgets:
 <yorkie-presence api-key="YOUR_PUBLIC_API_KEY"></yorkie-presence>
 ```
 
-Visitors see a small board strip, `● HERE NOW [0][3]`, with up to five
+Visitors see a small board strip, `● HERE NOW [ ][3]`, with up to five
 colored dots carrying each visitor's initial and `+K` for the rest. Their
 own dot comes first, marked as you. Hover a dot for the name; screen readers
 hear "You and 2 others are here." Like the counter, it connects once the
@@ -205,7 +206,7 @@ with other people: a designer circles a misaligned button, a reviewer pins
 | --------- | ------- | ---------------------------------------------------- |
 | `area`    | `body`  | CSS selector of the element notes are pinned over    |
 
-Visitors see a small board strip, `● NOTES [0][3] OPEN`, with two toggles:
+Visitors see a small board strip, `● NOTES [ ][3] OPEN`, with two toggles:
 
 - **Annotate.** Turns the pen on over `area`, with a caption under the strip
   ("Draw on the page or click to pin a note · Esc to stop") until the first
@@ -233,31 +234,62 @@ Otter is annotating" beside it. The sketch is not stored until it is posted:
 it vanishes if the visitor discards it or leaves first. Posting stores the
 sketch and the text together.
 
-Posted notes show as numbered markers over `area`, in the author's color,
-with their sketches; a marker with replies carries their count. Clicking a
+Posted notes show as numbered markers over `area`, in the color of the
+note's sketch (the author's color for a pin), with their sketches; a marker
+with replies carries their count. Clicking a
 marker opens the note: its text, author and time, a Replay button that
 redraws the sketch stroke by stroke at the speed it was drawn, the replies,
 a reply field (with a name field while the visitor has no saved name),
 Resolve or Reopen, and Delete for the note's author. Previous and next
 buttons step through the open notes. Resolving records who and when:
-"Resolved by Ana · 12:04". Resolved notes keep their marker in a lighter
-style and hide their sketch until opened. The strip counts the open notes.
+"Resolved by Ana · 12:04". Resolved notes shrink to a small hollow dot that
+opens on hover, focus or when the note is open, and hide their sketch until
+opened. The strip counts the open notes.
 
-**Where notes land.** A note's spot and sketch are stored as fractions of
-`area`'s width and height, plus the width `area` had when the note was
-drawn. Pick an `area` whose layout does not reflow with the window width,
-such as a fixed-width canvas or app frame: on reflowing text, a sketch can
-land on different words in a narrower window. When a viewer's `area` is
-more than 10% narrower or wider than when the note was drawn, the marker is
-dashed and the card says the sketch may not line up. A redeploy that moves
-the layout moves notes the same way. Like presence, pick an `area` that
-scrolls with the page itself, not inside a nested scroller. If `area`
-matches nothing yet, notes wait for it.
+**Where notes land.** A note follows the element it was pinned on. When it
+is posted, the widget finds the element under the note's spot inside `area`
+(a sketch uses its top-right corner) and stores a selector for it, either
+its `id` or a path of `:nth-of-type` steps from `area`, plus the spot as a
+fraction of the element's box. Markers and sketches are placed again when
+the page reflows, resizes or changes, so a note stays on its paragraph in a
+narrower window or after a redeploy. A sketch keeps the size it was drawn at
+and moves with its element. A path anchor also stores a hash of the
+element's opening text, so a paragraph inserted before it does not move the
+note onto the next one. Anyone with the API key can write a selector, so the
+widget only looks up selectors of the shape it writes.
 
-**Touch screens.** Phones and tablets can open notes, reply, resolve and
-replay, and pin text notes: the toggle reads **Pin** (then **Done**), a tap
-on the page drops a pin, and a drag scrolls the page as usual. Drawing needs
-a mouse, pen or trackpad in this version, so touch has no pen chip.
+Give landmark sections an `id`: an `id` anchor survives anything but
+removing the element or its `id`. A note with no anchor, or whose element is gone, stays at
+fractions of `area`'s width and height, plus the width `area` had when it
+was drawn; when a viewer's `area` is more than 10% narrower or wider, that
+marker is dashed and the card says the sketch may not line up. Anchored
+notes are never dashed. Like presence, pick an `area` that scrolls with the
+page itself, not inside a nested scroller. If `area` matches nothing yet,
+notes wait for it.
+
+Known limits:
+
+- A path anchor falls back when the first 80 characters of its element's
+  text change. An `id` anchor does not care.
+- A pin in a gap or margin with only `area` under it, or off screen when it
+  is dropped, gets no anchor. A spot that scrolls away while the note is
+  typed still posts anchored.
+- An element more than 8 steps below the nearest `id` or `area` anchors to
+  its nearest ancestor that fits, so the box is coarser.
+- After text reflows, a sketch moves with its element but may no longer
+  circle the same words.
+- Scrolling only reads boxes, but a page that adds or removes elements in
+  `area` every frame looks every anchored note's selector up again each
+  frame, up to 200 lookups.
+
+**Touch screens.** Phones and tablets can open notes, reply, resolve,
+replay, pin text notes and draw. The toggle reads **Pin** (then **Done**)
+and the pen chip is there too. Its popover starts with **Pin only**: a tap
+drops a pin and a drag scrolls the page as usual. Pick a color, a size or
+the eraser to draw: a one-finger drag draws, a tap still pins, and **Done**
+goes back to scrolling. A second finger cancels the stroke in progress. A
+stroke opens the note card without focusing its text, so the keyboard stays
+down.
 
 **Keyboard and screen readers.** The markers are buttons in note order,
 labeled with the author, the reply count and the start of the text ("Note 2
@@ -289,7 +321,7 @@ strokes and replies, `resolved`, and while resolved `resolvedBy`
 (`{id, name}` of the visitor who resolved it) and `resolvedAt` (epoch
 milliseconds); reopening removes both.
 
-The layer, the cards and the notes model are a separate file (about 23 KB
+The layer, the cards and the notes model are a separate file (about 27 KB
 gzip), loaded only when `<yorkie-annotations>` connects.
 
 ## Bundlers and TypeScript

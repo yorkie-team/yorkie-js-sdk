@@ -19,9 +19,9 @@ that others watch grow live and can replay stroke by stroke. Ported from
       100 replies a note rendered); a defensive draft reader for presence
 - [x] Sketch: decode with replay times, smooth drawing up to a time,
       eraser hit test, bounds and anchor
-- [x] Strip: `● NOTES [0][3] OPEN`, Annotate and Hide notes toggles, pen
-      tools in a row hung below the strip while annotating; Annotate hidden
-      on coarse pointers
+- [x] Strip: `● NOTES [ ][3] OPEN`, Annotate and Hide notes toggles, pen
+      tools in a row hung below the strip while annotating; Pin and Done on
+      coarse pointers
 - [x] Layer (lazy chunk): host on `document.body` over `area`; viewport
       canvas for sketches and live drafts; numbered marker buttons in a list;
       capture layer while annotating that lets the strip through; keyboard
@@ -69,12 +69,45 @@ that others watch grow live and can replay stroke by stroke. Ported from
       and the page no longer moves 21 px under the pen
 - [ ] CI green on #1612
 
+### Open items closed (touch, anchoring, markers, flaps)
+
+- [x] Leading flap tiles are blank, not zero, on all four widgets: `[ ][3]`;
+      a blank that gains a digit flips, a tile that empties goes blank
+      (ed59ee43b)
+- [x] A marker takes the color of its note's first stroke (a pin keeps the
+      author's); resolved markers collapse to a 12px hollow dot that opens on
+      hover, focus or an open card (a9cf4e102)
+- [x] Touch draws from the pen chip: its popover starts with Pin only (taps
+      pin, drags scroll), a pen tool turns on one-finger drawing, a second
+      finger cancels the stroke (87e8808ca)
+- [x] Notes anchor to the element under their spot: `#id` or an
+      `nth-of-type` path from `area`, plus fractions of its box, with the area
+      fractions as the fallback (9e19549ad)
+- [x] Path anchors carry a hash of the element's opening text and find their
+      own element when siblings are inserted or removed before it (a75522989)
+- [x] Browser check at 1280, 600 and 390 px: each anchored marker within
+      0.1 px of its paragraph, where area fractions alone were off by up to
+      39 px at 390; a paragraph inserted live kept the marker on its own
+- [x] Docs: README (touch, anchoring and its known limits, marker colors),
+      DESIGN.md, PRODUCT.md, widgets design doc; sizes now about 41 KB gzip
+      for the entry and 27 KB for the notes layer
+
 ## Decided
 
 - Each note under its own root key, like comments: a shared
   `root.notes` container created by two first posts at once would lose one
 - Positions are fractions of `area` (0..100000), plus the area width when
-  drawn, for the different-width warning
+  drawn, for the different-width warning; since anchoring they are the
+  fallback for a note with no anchor or whose element is gone
+- Anchors are `#id` or an `nth-of-type` path of at most 8 steps, the only
+  shapes the reader looks up, so a hostile selector cannot throw or hang;
+  path anchors carry a text hash because a sibling inserted before the
+  element moves the path onto its neighbor, and a mismatch falls back
+  rather than pinning to the wrong paragraph
+- A marker is colored by its note's first stroke; the card and label still
+  name the author
+- Touch starts as Pin only so the page keeps scrolling until a pen tool is
+  picked
 - The layer, card and drawing code load in a lazy chunk once the document
   loads, so pages without annotations do not pay for them in the entry
 - One identity store per page (`identities` in `identity.ts`), shared by
@@ -92,15 +125,6 @@ that others watch grow live and can replay stroke by stroke. Ported from
   streams and pushes stall; the local docker server shows it. Yorkie's
   cloud is HTTP/2. A follow-up could share one client per `rpc-addr` and
   key across widgets.
-- Touch drawing (pen and finger) is out of this release; touch pins only.
-- Notes are anchored to area fractions; anchoring to DOM content (selector
-  plus offset) could follow if reflowing pages need it.
-- Leading-zero flap tiles (`[0][3]`) read as a code on every board strip;
-  any change is system-wide, not for annotations alone (critique).
-- A marker takes the author's color and a stroke the pen's, so a coral
-  sketch can carry a violet marker (critique).
-- Resolved markers stay on the page; auto-hiding them, or a filter, is
-  undecided (critique).
 - The presence overlay could move onto `AreaLayer`, which this change
   extracted from it.
 - Markers and sketches are clipped to `area`'s rect only, not to its
