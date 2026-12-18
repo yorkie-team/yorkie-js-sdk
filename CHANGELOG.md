@@ -7,6 +7,12 @@ and Yorkie JS SDK adheres to [Semantic Versioning](https://semver.org/spec/v2.0.
 
 ## [Unreleased]
 
+## [v0.7.34] - 2026-12-18
+
+### Added
+
+- Add `<yorkie-annotations>` to `@yorkie-js/widgets`: notes pinned to spots of a page, each a text, a sketch or both, with replies and resolve, by @hackerwins in https://github.com/yorkie-team/yorkie-js-sdk/pull/1612.
+
 ### Changed
 
 - A value set on an array element that was moved now lands where the element is, not where it was before the move, by @hackerwins in https://github.com/yorkie-team/yorkie-js-sdk/pull/1606. The change is sent as an `add` plus a `remove`, so other clients receive those two operations in remote events instead of one `array-set`. Stored documents need no migration.
@@ -18,6 +24,8 @@ and Yorkie JS SDK adheres to [Semantic Versioning](https://semver.org/spec/v2.0.
 - Bring array elements back in their original order when several moves, sets and removals are undone one after another, and keep `getRoot()` in step with the document when an undo runs below a restored container, by @hackerwins in https://github.com/yorkie-team/yorkie-js-sdk/pull/1606.
 - Keep array edits made before `attach` applicable for other clients when the client is created with its own `key`, by @hackerwins in https://github.com/yorkie-team/yorkie-js-sdk/pull/1606.
 - Keep applying changes when a client types in a `Tree` element that another client removed at the same time, by @hackerwins in https://github.com/yorkie-team/yorkie-js-sdk/pull/1607. The typed content was collected before its author had seen the removal, so the author's next edit beside it failed with `ErrChangeApplyFailed`.
+- Read split text pieces back linked by their IDs when loading a snapshot, so an undo that brings collected text back places it where it was, by @hackerwins in https://github.com/yorkie-team/yorkie-js-sdk/pull/1609.
+- Stop sending a removal for an object key that is already deleted, by @hackerwins in https://github.com/yorkie-team/yorkie-js-sdk/pull/1611. A peer that had collected the member failed on every later sync. Deleting a missing key no longer emits an event.
 
 ## [v0.7.33] - 2026-12-14
 

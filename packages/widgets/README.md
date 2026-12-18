@@ -18,7 +18,7 @@ with no build step and no backend of your own. There are four widgets:
 ```html
 <script
   type="module"
-  src="https://cdn.jsdelivr.net/npm/@yorkie-js/widgets@0.7.33/dist/yorkie-js-widgets.js"
+  src="https://cdn.jsdelivr.net/npm/@yorkie-js/widgets@0.7.34/dist/yorkie-js-widgets.js"
 ></script>
 
 <yorkie-comments api-key="YOUR_PUBLIC_API_KEY"></yorkie-comments>
@@ -35,7 +35,7 @@ file with `@yorkie-js/sdk` (about 205 KB gzip) from next to itself while the
 page is idle. A range URL such as `@0` or no version at all can serve an
 entry from one release and, after a CDN cache refresh, ask for a chunk only
 an older or newer release has. unpkg serves the same files at
-`https://unpkg.com/@yorkie-js/widgets@0.7.33/dist/yorkie-js-widgets.js`. Get a
+`https://unpkg.com/@yorkie-js/widgets@0.7.34/dist/yorkie-js-widgets.js`. Get a
 public API key from your project in the
 [Yorkie Dashboard](https://yorkie.dev/dashboard).
 
@@ -440,7 +440,7 @@ export default defineConfig({
       'script',
       {
         type: 'module',
-        src: 'https://cdn.jsdelivr.net/npm/@yorkie-js/widgets@0.7.33/dist/yorkie-js-widgets.js',
+        src: 'https://cdn.jsdelivr.net/npm/@yorkie-js/widgets@0.7.34/dist/yorkie-js-widgets.js',
       },
     ],
   ],
