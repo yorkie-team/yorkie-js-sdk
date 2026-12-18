@@ -76,3 +76,32 @@ Design: [widgets.md](../../design/widgets.md)
   tag's text, a forced click) instead of geometry; check hit targets with
   a plain click and assert boxes against the viewport and each other.
 
+- **Review fixes** (a code review and a UX critique of the draft PR). The
+  code review found one bug: the keyboard pin kept its old spot after the
+  page scrolled or annotate mode ended, so it could start off screen. The
+  critique found that Annotate read as a label with nothing on screen to
+  say what to do, Escape threw away a sketch or text without asking and
+  posting ended annotate mode, the always-open eight-button pen row
+  covered the host's heading with two selection styles, the count did
+  nothing and notes had no previous or next, and touch could not add a
+  note at all. Minor: no sign of an unposted pin, no reply count on
+  markers, cards over the strip, no record of who resolved, no reply
+  name, authors never told, small touch targets, dark red Danger text on
+  the board at 2.7:1, the reply shortcut in a placeholder. The work was
+  split by file across three agents (layer, strip, card) against a
+  written contract with a Requests section for cross-file needs; the
+  seven commits cherry-picked with no conflicts, and the integrator wired
+  what crossed files.
+- Decision at integration: the strip agent put the caption inside the
+  widget's box as the contract asked and measured that it pushed the page
+  down 25 px, so a note drawn while annotating landed 25 px off. The
+  caption now hangs over the page like the pen popover, is cut out of the
+  capture surface, and goes after the first stroke or pin. Lesson: a
+  contract that says "inside the box, not over the page" for anything
+  that appears in a mode should say what that does to the host's layout;
+  a test now checks that what annotate mode shows is out of the flow.
+- **Review pass on the integrated diff** (one reviewer, 25-call budget,
+  no second round). One bug, fixed: a held Escape auto-repeats, and the
+  first repeat found the discard armed, so one long press threw the work
+  away. Repeated Escapes are now ignored. Left open: at 390 px with a
+  mouse the pen chip wraps the strip to two lines while annotating.

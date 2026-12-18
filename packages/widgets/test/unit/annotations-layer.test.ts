@@ -933,6 +933,17 @@ describe('AnnotationsLayer', () => {
     expect(hooks.say).toHaveBeenCalledWith(
       'Press Esc again to discard the note.',
     );
+    // Holding Escape is one press: its repeats discard nothing.
+    document.activeElement!.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'Escape',
+        repeat: true,
+        bubbles: true,
+        composed: true,
+        cancelable: true,
+      }),
+    );
+    expect(compose.hidden).toBe(false);
     // Typing on disarms it.
     key('s');
     expect(setArmed).toHaveBeenLastCalledWith(false);

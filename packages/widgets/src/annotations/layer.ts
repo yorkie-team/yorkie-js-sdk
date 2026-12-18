@@ -1469,6 +1469,12 @@ export class AnnotationsLayer {
       this.onUndoKey(event, path[0]);
       return;
     }
+    // A held Escape repeats: only a fresh press may take the next step, or
+    // one long press would close a card, arm and discard the note.
+    if (event.repeat) {
+      if (inside) event.preventDefault();
+      return;
+    }
     if (this.openId) {
       // Left for the host too when it came from the bare page.
       if (inside) event.preventDefault();
