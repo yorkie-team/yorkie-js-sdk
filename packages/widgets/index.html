@@ -51,6 +51,9 @@
         margin-top: 36px;
       }
       .meta {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
         margin: 0 0 20px;
       }
     </style>
@@ -60,6 +63,7 @@
       <article>
         <div class="meta">
           <yorkie-presence cursors ink area="article"></yorkie-presence>
+          <yorkie-annotations area="article"></yorkie-annotations>
         </div>
         <h1>Why a local edit never waits for the server</h1>
         <p>
@@ -92,12 +96,29 @@
       // Dev page: point the widget at the local server (no key needed) or at
       // the address and key from `.env`. `?key=` picks a comment thread; the
       // counter keeps its derived `views-` key.
-      const widget = document.querySelector('yorkie-comments');
-      const widgets = document.querySelectorAll(
-        'yorkie-comments, yorkie-counter, yorkie-presence',
-      );
       const env = import.meta.env;
       const params = new URLSearchParams(location.search);
+      // `?widgets=` picks the widgets to mount, e.g. `presence,annotations`.
+      // The local server speaks HTTP/1.1, where Chrome opens at most six
+      // connections per host, and each widget keeps its own streams (comments
+      // and the counter two each, presence and annotations one each): all
+      // four leave no connection for pushes. So against the local server the
+      // default leaves annotations out; set `?widgets=` to try them.
+      const picked = (
+        params.get('widgets') ||
+        (env.VITE_YORKIE_API_ADDR
+          ? 'comments,counter,presence,annotations'
+          : 'comments,counter,presence')
+      ).split(',');
+      for (const el of document.querySelectorAll(
+        'yorkie-comments, yorkie-counter, yorkie-presence, yorkie-annotations',
+      )) {
+        if (!picked.includes(el.localName.slice('yorkie-'.length))) el.remove();
+      }
+      const widget = document.querySelector('yorkie-comments');
+      const widgets = document.querySelectorAll(
+        'yorkie-comments, yorkie-counter, yorkie-presence, yorkie-annotations',
+      );
       // `?bare` leaves the widgets unconfigured, to see the setup message.
       for (const el of widgets) {
         if (!params.has('bare')) {
@@ -111,12 +132,18 @@
         }
         if (params.get('theme')) el.setAttribute('theme', params.get('theme'));
       }
-      if (params.get('key')) widget.setAttribute('document-key', params.get('key'));
+      if (params.get('key')) widget?.setAttribute('document-key', params.get('key'));
       // `?presence=` picks the presence strip's key, e.g. a throwaway one.
       if (params.get('presence')) {
         document
           .querySelector('yorkie-presence')
-          .setAttribute('document-key', params.get('presence'));
+          ?.setAttribute('document-key', params.get('presence'));
+      }
+      // `?notes=` picks the annotations' key.
+      if (params.get('notes')) {
+        document
+          .querySelector('yorkie-annotations')
+          ?.setAttribute('document-key', params.get('notes'));
       }
       await import('./src/index.ts');
     </script>

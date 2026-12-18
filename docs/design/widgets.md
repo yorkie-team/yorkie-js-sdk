@@ -1,7 +1,7 @@
 ---
 created: 2026-12-10
-updated: 2026-12-13
-tags: [widgets, web-components, comments, counter, presence, cursors]
+updated: 2026-12-18
+tags: [widgets, web-components, comments, counter, presence, cursors, annotations]
 ---
 
 # Widgets: drop-in realtime widgets for static pages
@@ -13,8 +13,9 @@ To add comments, developers reach for giscus, utterances, or Disqus, which are
 request/response; live updates are paid or absent. Collaboration SDKs with live
 UI (Liveblocks, Ably, Stream) ship React-only components and expect a token
 server. A page-view count needs a counter service of its own, and showing
-who else is on a page needs a realtime service of its own. Yorkie can offer
-live widgets that need only a public API key and one script tag.
+who else is on a page needs a realtime service of its own, and reviewing a
+deployed page together means screenshots pasted into a chat. Yorkie can
+offer live widgets that need only a public API key and one script tag.
 
 ### Goals
 
@@ -26,13 +27,17 @@ live widgets that need only a public API key and one script tag.
   small enough for a post header, a sidebar or a footer.
 - `<yorkie-presence>`: who is on this page right now, as a strip of avatar
   dots, with live cursors and short-lived ink that the host can turn on.
+- `<yorkie-annotations>`: notes pinned to spots of the page, each a text, a
+  sketch or both, that others watch being drawn, replay, reply to and
+  resolve.
 - A small ES module entry on unpkg and jsDelivr, with the SDK bundled in a
   chunk it loads itself, so the install is one `<script type="module">` tag
   plus one element. The same entry defines every widget.
 - Connect only when the widget scrolls near the viewport; release the
-  connection when the element leaves the DOM. The counter and the presence
-  strip are the exceptions: they connect once the page is idle, wherever
-  they sit, since they count page loads and readers, not scrolls.
+  connection when the element leaves the DOM. The counter, the presence
+  strip and annotations are the exceptions: they connect once the page is
+  idle, wherever they sit, since they count page loads and readers or pin
+  notes over the whole page.
 - Inherit the host page's font and colors; adapt to light and dark.
 
 ### Non-Goals
@@ -41,8 +46,11 @@ live widgets that need only a public API key and one script tag.
   `author` object so a provider can be added later.
 - Moderation, spam filtering, threading, Markdown, or editing.
 - Unique-visitor counts or analytics such as referrers and history.
-- Cursors pinned to page content, chat, or ink that stays. Presence cursors
-  are relative to one element, and ink fades within seconds.
+- Cursors or notes pinned to page content (DOM ranges, selectors), chat, or
+  presence ink that stays. Cursors and notes are relative to one element,
+  and presence ink fades within seconds; stored sketches belong to
+  annotations.
+- Drawing on touch screens in the first annotations release.
 - Dashboard integration (snippet generation) and pricing.
 - A React wrapper or framework-specific bindings.
 
@@ -468,6 +476,106 @@ is about 6 KB gzip of entry growth.
   are opt-in, and the always-on part is a small strip that works for one
   reader too.
 
+### Annotations widget
+
+```html
+<yorkie-annotations api-key="PUBLIC_API_KEY" area="main"></yorkie-annotations>
+```
+
+Annotations are for reviewing a deployed page with other people. A visitor
+pins a note to a spot of the page; a note is a text, a sketch or both.
+Everyone with the page open sees the sketch grow while it is drawn, the
+posted note at once, and its replies and Resolve. The widget generalizes
+`examples/react-drawing-comment` (sketch, comment, replay) to any page.
+
+**Attributes.** `api-key`, `rpc-addr`, `document-key` and `theme` as for the
+other widgets; the derived key uses the prefix `annotations-`. `area` is the
+CSS selector of the element notes are pinned over (`body` by default), with
+presence's semantics: looked up again when it is missing or replaced, no
+fallback to the body, `--yorkie-overlay-z-index` on the element.
+
+**The strip.** `● NOTES [0][3] OPEN` with an Annotate toggle and a Hide
+notes toggle. While annotating, a pen group follows: four palette colors,
+three sizes (2, 4, 8 px) and an eraser for strokes not posted yet. Annotate
+is hidden on coarse pointers. Screen readers hear "3 open notes, 2
+resolved."
+
+**Data model.** One root key per note, like comments:
+
+```ts
+type Root = { [key: `n_${string}`]: Note };
+type Note = {
+  author: string;        // browser-local id, from comments' identity
+  name: string;
+  color: string;         // presence palette
+  text: string;          // ≤ 2000 characters, cleaned like a comment body
+  createdAt: bigint;     // ms, a Yorkie Long
+  x: number; y: number;  // anchor, 0..100000 of area width and height
+  w: number;             // area width in CSS px when drawn
+  strokes: Array<{
+    color: string; size: number;
+    points: string;      // "x0,y0,x1,y1,...", 0..100000
+    dts: string;         // ms before each point; the first is the pause
+  }>;                    // ≤ 40 strokes, ≤ 4000 points per note
+  replies: { [id: string]: Reply };
+  resolved: boolean;
+};
+```
+
+- Root keys, not `root.notes[id]`: no container is created concurrently, so
+  two first notes both survive, as the comments task found.
+- Positions are integers from 0 to 100000, ten times presence's resolution:
+  a stored sketch on a 2000px canvas keeps sub-pixel steps. Pen sizes are
+  CSS pixels, not scaled with the area.
+- Points and timings are comma strings, not arrays of numbers. A posted
+  sketch never changes, and one string element per stroke keeps the CRDT at
+  a few elements per stroke instead of thousands.
+- `w` lets a viewer tell that the area has another width than when the note
+  was drawn: past 10% the marker is dashed and the card says the sketch may
+  not line up. Notes are never hidden for drifting.
+- Resolve is a field anyone can set; Delete removes the key, author only,
+  checked by the browser-local id as in comments.
+
+**Drafts in presence.** An unposted sketch travels in presence, as
+`{ name, color, draft: { x, y, strokes } | null }`, sent whole at most every
+80 ms from the frame loop, like presence ink (#1540: state a receiver must
+not lose is sent whole). Others see it grow with "Name is annotating"
+beside it. A draft is never stored: it vanishes when the visitor discards
+it or leaves. Posting writes the note and sets `draft: null` in the same
+`doc.update`, so no viewer sees the draft and the note together or neither.
+The widget opens no channel; presence carries everything live.
+
+**The layer.** A host on `document.body` with its own shadow root, kept over
+`area` (`AreaLayer`, the placement logic of the presence overlay, extracted).
+It holds one viewport canvas for every sketch, sized only while there is a
+sketch to draw and clipped to `area`; numbered marker buttons in a list, in
+note order; while annotating, a capture layer that lets the widget's strip
+through; and two non-modal dialogs, the note card and the compose card. The
+layer, the cards and the model are a lazy chunk loaded once the widget
+connects.
+
+**Replay.** Each point carries the delay before it, so Replay redraws the
+sketch at the pace it was drawn. Pauses between strokes are capped at
+600 ms and single deltas at 1 s, so a sketch drawn over lunch replays in
+seconds. Replay is hidden under `prefers-reduced-motion`.
+
+**Input.** Drawing needs a fine pointer. A press that moves less than 4 px
+is a click: on an empty draft it drops a pin for a text-only note; on a
+sketch it adds a dot. Points closer than 2 px are skipped. The eraser
+removes whole strokes of the unposted draft within 8 px. From the keyboard,
+turning Annotate on focuses the capture layer, where the arrow keys move a
+pin (10 px, 50 px with Shift) and Enter drops it. Escape closes an open
+card, else discards the draft, else leaves annotate mode.
+
+**Reading.** Anyone with the key can write anything, so `readNotes` never
+throws and re-applies every write-time cap: ids must match the identity id
+pattern, text is cleaned like a comment body, colors only from the palette,
+sizes only the three, coordinates clamped, point strings cut before they
+are split, at most 40 strokes and 4000 points, and only the newest 200
+notes and 100 replies per note are rendered. Numbers count every valid
+note, so the newest keep theirs when older ones fall out. Decoded strokes
+are cached per note and string, since a posted sketch never changes.
+
 ### Risks and Mitigation
 
 | Risk | Mitigation |
@@ -482,6 +590,10 @@ is about 6 KB gzip of entry growth.
 | A hostile client writes any presence (huge names, foreign colors, odd coordinates, endless ink) | Every peer goes through `readPeer`: names cleaned and capped like comment names, colors only from the palette, coordinates clamped to 0..10000, ink read from its newest 256 points only, anything else null; a peer's ink that stops changing is dropped after 3 s; presences that are not objects are skipped |
 | Live cursors distract readers or crowd the page | Cursors and ink are host opt-in; visitors get a Quiet toggle; at most 8 cursors draw; coarse pointers never send |
 | Anyone with the public key can inflate, reset or replace the view count | The count is a page-view count, not an audited number, and the README says so. A value that is not a Counter shows as unknown and is never overwritten; a negative value shows as 0 |
+| Annotations: anyone with the key can post, resolve or flood notes | The README says so; limits are enforced on write and again on read (2000 characters, 40 strokes, 4000 points, 200 notes, 100 replies), so a flooded page stays usable. Only the server's size limits stop a flood from being stored |
+| Annotations: a sketch lands on the wrong content after a reflow or a redeploy | Positions are area fractions plus the drawn width; a viewer past 10% off sees a dashed marker and a note on the card. The README advises an `area` that does not reflow |
+| Annotations: a long sketch costs every viewer | Points stored as strings, one element per stroke; strokes decoded once per note; the canvas draws only sketches on screen and is released when there are none |
+| Annotations: the entry grows | The element and its strip add 5.1 KB gzip to the entry (125 KB, 35.4 KB gzip with all four); the layer, cards and model are a lazy chunk (58 KB, 16.8 KB gzip) loaded only when the widget connects |
 
 ### Design Decisions
 
@@ -513,6 +625,13 @@ is about 6 KB gzip of entry growth.
 | Presence: coarse pointers do not send | Touch has no hover; a cursor would only be the last tap |
 | Presence: at most 8 cursors drawn | A busy page stays readable |
 | Presence: connects at idle | A strip in a header must count readers who never scroll |
+| Annotations: one root key per note (`n_<id>`) | As with comments, two first notes both survive; no container is created concurrently |
+| Annotations: positions 0..100000 of `area`, plus its width when drawn | Holds for fixed layouts across window sizes; the stored width lets a viewer see when a sketch may have drifted instead of trusting it silently |
+| Annotations: points and timings as comma strings | A posted sketch never changes; one string per stroke keeps the document small |
+| Annotations: the unposted sketch in presence, posted in one update with `draft: null` | Others watch it grow, nothing is stored until Post, and the switch from draft to note is atomic |
+| Annotations: identity shared with comments | One name per browser; the comments id already lets a visitor delete their own content |
+| Annotations: drawing for fine pointers only | Touch drawing fights scrolling and pinch zoom; touch visitors still read, reply and resolve |
+| Annotations: resolved notes keep a marker, sketch hidden | The history stays findable without cluttering the page |
 
 ## Alternatives Considered
 
@@ -532,9 +651,14 @@ is about 6 KB gzip of entry growth.
 | Presence: whole-session ink fade (tldraw laser) | Strokes linger until the drawer stops; the tail-eating fade keeps ink short and bounded |
 | Presence: cursors on by default | Distracting on pages meant for reading, and empty most of the time |
 | Counter: manual sync or polling | The count would move only on each poll and each poll is a request; the watch stream updates it as visitors arrive |
+| Annotations: anchor notes to DOM content (selectors, text ranges) | Breaks when the page changes in other ways, and a sketch has no text to anchor to; area fractions plus the drawn width are simple and say when they drift |
+| Annotations: points as Yorkie arrays | Thousands of CRDT elements per sketch for data that never changes after Post |
+| Annotations: store the draft in the document while drawing | Abandoned drafts would stay; presence drops them when the visitor leaves |
+| Annotations: notes in `root.notes` | Concurrent first notes would each create the map and one would be lost |
 
 ## Tasks
 
 - `docs/tasks/archive/2026/12/20261210-widgets-comments-todo.md`
 - `docs/tasks/archive/2026/12/20261212-widgets-counter-todo.md`
-- `docs/tasks/active/20261213-widgets-presence-todo.md`
+- `docs/tasks/archive/2026/12/20261213-widgets-presence-todo.md`
+- `docs/tasks/active/20261218-widgets-annotations-todo.md`

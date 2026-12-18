@@ -1,7 +1,7 @@
 # Yorkie Widgets
 
 Drop-in realtime widgets for static pages: one script tag and one element,
-with no build step and no backend of your own. There are three widgets:
+with no build step and no backend of your own. There are four widgets:
 
 - `<yorkie-comments>`: a live comment thread with reactions and a count of
   the people reading the page now.
@@ -9,6 +9,9 @@ with no build step and no backend of your own. There are three widgets:
   count, small enough for a post header, a sidebar or a footer.
 - `<yorkie-presence>`: who is on the page right now, with optional live
   cursors and short-lived ink.
+- `<yorkie-annotations>`: notes pinned to spots of the page, each with an
+  optional sketch that others watch being drawn and can replay, with
+  replies and Resolve. For reviewing a deployed page with other people.
 
 ## Install
 
@@ -21,12 +24,13 @@ with no build step and no backend of your own. There are three widgets:
 <yorkie-comments api-key="YOUR_PUBLIC_API_KEY"></yorkie-comments>
 <yorkie-counter api-key="YOUR_PUBLIC_API_KEY"></yorkie-counter>
 <yorkie-presence api-key="YOUR_PUBLIC_API_KEY"></yorkie-presence>
+<yorkie-annotations api-key="YOUR_PUBLIC_API_KEY"></yorkie-annotations>
 ```
 
-The one script defines all three elements; use any of them. Pin an exact version in the URL, as above, and keep the full
+The one script defines all four elements; use any of them. Pin an exact version in the URL, as above, and keep the full
 `/dist/yorkie-js-widgets.js` path: jsDelivr's bare package URL serves the
 entry from the package's parent directory, where it cannot find its SDK
-chunk. The entry file is small (about 30 KB gzip): it defines the elements and draws their frames, then loads a second
+chunk. The entry file is small (about 35 KB gzip): it defines the elements and draws their frames, then loads a second
 file with `@yorkie-js/sdk` (about 205 KB gzip) from next to itself while the
 page is idle. A range URL such as `@0` or no version at all can serve an
 entry from one release and, after a CDN cache refresh, ask for a chunk only
@@ -35,15 +39,23 @@ an older or newer release has. unpkg serves the same files at
 public API key from your project in the
 [Yorkie Dashboard](https://yorkie.dev/dashboard).
 
-Comments connect when they scroll within 200px of the viewport. The counter
-and presence connect as soon as they are on the page, once the browser is
-idle, since they count page loads and readers (see [Counter](#counter) and
-[Presence](#presence)). All three release the connection when the element
-leaves the page.
+Comments connect when they scroll within 200px of the viewport. The counter,
+presence and annotations connect as soon as they are on the page, once the
+browser is idle, since they count page loads and readers or pin notes over
+the whole page (see [Counter](#counter), [Presence](#presence) and
+[Annotations](#annotations)). All four release the connection when the
+element leaves the page.
+
+Each widget keeps its own streams to the server: comments and the counter
+two each, presence and annotations one each. Yorkie's cloud serves HTTP/2,
+where they share one connection. A self-hosted server reached over HTTP/1.1
+gets at most six connections per host from a browser, which all four
+widgets on one page fill, and their writes then stall. Serve a self-hosted
+API over HTTP/2 (behind TLS), or put fewer widgets on a page.
 
 ## Attributes
 
-All widgets take the same attributes; `<yorkie-presence>` adds three more (see [Presence](#presence)).
+All widgets take the same attributes; `<yorkie-presence>` adds three more (see [Presence](#presence)) and `<yorkie-annotations>` one (see [Annotations](#annotations)).
 
 | Attribute      | Default                         | Meaning                                                        |
 | -------------- | ------------------------------- | -------------------------------------------------------------- |
@@ -178,14 +190,89 @@ Leave `document-key` unset or give the widget its own: its derived key uses
 the prefix `presence-`, and it must not share a key with comments or the
 counter.
 
+## Annotations
+
+`<yorkie-annotations>` pins notes to spots of a page. A note is a short text,
+a sketch drawn over the page, or both. It is for reviewing a deployed page
+with other people: a designer circles a misaligned button, a reviewer pins
+"typo here", and everyone with the page open sees it at once.
+
+```html
+<yorkie-annotations api-key="YOUR_PUBLIC_API_KEY" area="main"></yorkie-annotations>
+```
+
+| Attribute | Default | Meaning                                              |
+| --------- | ------- | ---------------------------------------------------- |
+| `area`    | `body`  | CSS selector of the element notes are pinned over    |
+
+Visitors see a small board strip, `● NOTES [0][3] OPEN`, with two toggles:
+
+- **Annotate.** Turns the pen on over `area`. Drag to draw; the strip offers
+  four colors, three sizes and an eraser for strokes not posted yet. A click
+  without dragging drops a pin for a text-only note. A card opens next to
+  the sketch or pin for the text and a name, with Post and Discard. Escape
+  discards the unposted note, and a second Escape leaves annotate mode.
+- **Hide notes.** Hides every note on the page until pressed again;
+  annotating shows them.
+
+While a visitor draws, everyone else sees the sketch grow, with "Amber
+Otter is annotating" beside it. The sketch is not stored until it is posted:
+it vanishes if the visitor discards it or leaves first. Posting stores the
+sketch and the text together.
+
+Posted notes show as numbered markers over `area`, in the author's color,
+with their sketches. Clicking a marker opens the note: its text, author and
+time, a Replay button that redraws the sketch stroke by stroke at the speed
+it was drawn, the replies, a reply field, Resolve or Reopen, and Delete for
+the note's author. Resolved notes keep their marker in a lighter style and
+hide their sketch until opened. The strip counts the open notes.
+
+**Where notes land.** A note's spot and sketch are stored as fractions of
+`area`'s width and height, plus the width `area` had when the note was
+drawn. Pick an `area` whose layout does not reflow with the window width,
+such as a fixed-width canvas or app frame: on reflowing text, a sketch can
+land on different words in a narrower window. When a viewer's `area` is
+more than 10% narrower or wider than when the note was drawn, the marker is
+dashed and the card says the sketch may not line up. A redeploy that moves
+the layout moves notes the same way. Like presence, pick an `area` that
+scrolls with the page itself, not inside a nested scroller. If `area`
+matches nothing yet, notes wait for it.
+
+**Touch screens.** Phones and tablets can open notes, reply, resolve and
+replay; drawing and pinning need a mouse, pen or trackpad in this version,
+so the Annotate toggle is hidden on touch screens.
+
+**Keyboard and screen readers.** The markers are buttons in note order,
+labeled with the author and the start of the text, and a note opens as a
+dialog that Escape closes, returning focus to its marker. Turning Annotate
+on from the keyboard moves focus to the page area: the arrow keys move a
+pin (Shift for larger steps), Enter drops it, and focus moves to the note's
+text. New notes from
+others are announced. Replay is hidden under `prefers-reduced-motion`.
+
+**Limits.** A note holds 2,000 characters of text, 40 strokes and 4,000
+points. A page shows its newest 200 notes and each note its newest 100
+replies. The widget enforces these when it writes and again when it reads,
+so a page someone floods stays usable.
+
+Notes draw in a layer above the page, like presence, and take the same
+`--yorkie-overlay-z-index`. The strip and the note cards take the board
+properties under [Styling](#styling), set on `yorkie-annotations`. Names are the ones visitors use in comments,
+kept in this browser; a visitor who has not set one posts under their
+random presence name. The derived key uses the prefix `annotations-`; do
+not share a key with the other widgets.
+
+The layer, the cards and the notes model are a separate file (about 17 KB
+gzip), loaded only when `<yorkie-annotations>` connects.
+
 ## Bundlers and TypeScript
 
 `npm install @yorkie-js/widgets` and `import '@yorkie-js/widgets'` define the
 elements the same way. The package ships type declarations: `YorkieComments`,
-`YorkieCounter`, `YorkiePresence`, `defaultRpcAddr`, `deriveDocumentKey`,
-`isValidDocumentKey`, and `HTMLElementTagNameMap` entries, so
-`document.querySelector('yorkie-comments')`, `'yorkie-counter'` and
-`'yorkie-presence'` are typed. The import defines a Custom Element, so it runs in the browser
+`YorkieCounter`, `YorkiePresence`, `YorkieAnnotations`, `defaultRpcAddr`,
+`deriveDocumentKey`, `isValidDocumentKey`, and `HTMLElementTagNameMap`
+entries, so `document.querySelector('yorkie-comments')`, `'yorkie-counter'`,
+`'yorkie-presence'` and `'yorkie-annotations'` are typed. The import defines a Custom Element, so it runs in the browser
 only: with server rendering (Astro frontmatter, a Next.js server
 component), import it from client code.
 
@@ -391,6 +478,14 @@ Presence names are random and kept in this browser. Nothing is written but
 presence: the presence document's root stays empty, and cursors and ink
 vanish when visitors leave or strokes fade.
 
+Annotations follow the same model. The id kept in this browser is what
+lets a visitor delete their own notes; anyone with the public API key can
+post, reply to, resolve and reopen any note, and a script with the key can
+write any note it likes. The widget reads every note defensively and
+enforces the limits above on read, but it cannot stop a flood from being
+stored. Unposted sketches travel only in presence and are gone when their
+author leaves.
+
 There is no moderation yet.
 
 ## Development
@@ -399,11 +494,14 @@ Run these from the repository root:
 
 ```sh
 docker compose -f docker/docker-compose.yml up --build -d  # local server
-pnpm widgets dev          # dev page at http://localhost:5173 (?key=, ?theme=)
+pnpm widgets dev          # dev page at http://localhost:5173 (?key=, ?notes=, ?theme=, ?widgets=)
 pnpm widgets build        # dist/yorkie-js-widgets.js and its SDK chunk
 pnpm widgets test:unit    # no server needed
 pnpm widgets test         # unit and integration, against the server
 ```
 
 The dev page reads `VITE_YORKIE_API_ADDR` (default `http://localhost:8080`)
-and `VITE_YORKIE_API_KEY`. Design notes: `docs/design/widgets.md`.
+and `VITE_YORKIE_API_KEY`. Against the local server it leaves annotations
+out, since all four widgets' streams fill the six HTTP/1.1 connections a
+browser opens per host; open it with `?widgets=presence,annotations` to try
+them. Design notes: `docs/design/widgets.md`.

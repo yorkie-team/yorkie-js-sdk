@@ -295,6 +295,17 @@ Until a post saves a name in this browser, one Ink Text label-type line closes t
 - **Ink:** 3px strokes in the drawer's color with round joins, in six bands rising from 35% to full alpha toward the head, so the tail fades as it is eaten. Bands meet with butt caps; the head ends in a full-alpha dot. While drawing, the pointer is a Board Ink pen with a Flap White edge.
 - **Motion:** cursors glide on a critically damped spring and snap on long jumps, on reappearance and always under reduced motion; the toggles take the 160ms color transition. Nothing else moves.
 
+### Annotations
+`<yorkie-annotations>` is the presence strip's sibling for review: notes pinned over `area`, each with an optional sketch. Its markers, sketches and cards are, with presence's cursors, the only things a widget draws outside its own box, so they follow the same overlay rules.
+- **Anatomy:** the compact strip with the live dot, "Notes" with its flap tiles (open notes), "Open", then the Annotate toggle (a pen icon and the word, the strip's main action) and the Hide notes toggle (an eye struck through, with Quiet's masked gap), and the status word with "Try again" in the error phase. While annotating, a pen group follows: four color swatches, three size dots and the eraser, each a 24px toggle like the presence toggles; a picked swatch is ringed in the board's figures rather than filled. A labeled group ("Notes on this page"); the screen-reader sentence carries the counts: "2 open notes, 1 resolved."
+- **Pen colors:** four of the presence palette (coral, sky, leaf, violet), each clearing 3:1 against white and against Board Ink, so a stroke reads on light and dark pages. A stored stroke paints only palette colors; anything else falls back to coral. Sizes are 2, 4 and 8 CSS pixels, never scaled with the area, so a sketch keeps its weight in a narrower window.
+- **Markers:** 28px circles at the note's spot, or 12px outside the top-right corner of its sketch, kept 14px inside the area. Filled with the author's palette color and the number in Board Ink, with a 2px white edge and a 1px Board Ink rim at 35%, like the presence cursor, so they read on any page. Resolved: a Flap White fill with the author's color as the edge. Drawn at an area width more than 10% away from the viewer's: a dashed edge at 70% opacity. Hover and the open note scale the marker 1.15 over 160ms.
+- **Sketches:** quadratic-smoothed strokes with round caps and joins at full alpha, drawn on one viewport canvas clipped to `area`. Open notes always show; resolved ones only while their card is open. Replay redraws the strokes at the pace they were drawn, with pauses between strokes capped at 600ms; it is hidden under reduced motion.
+- **"Is annotating" tags:** a peer's unposted sketch draws as it grows, with a tag beside it in the presence name-tag style (the visitor's color, Board Ink text, 600 12px system sans, 4px corners). Tags are `aria-hidden`; the sketch has no marker until it is posted.
+- **Cards:** the note card and the compose card are the board, opened: Board Ink ground (read from the strip, so a host's `--yorkie-board-bg` and the dark lift reach them), Flap White text, `--yorkie-radius` corners, 12px padding, 320px wide, no shadow. They sit 22px beside their marker and flip to its left near the viewport edge; under a 560px viewport they dock to the bottom of the screen, 8px in from each edge. Buttons are 28px outline controls in the board's figures; Post and Reply fill with the figures. Delete arms to Danger on a first press, as in comments.
+- **Pointer:** while annotating, the pointer over `area` is a Board Ink pen with a Flap White edge (the presence draw cursor), or a translucent ring for the eraser. Over the widget's own strip it passes through, so the toggles stay usable.
+- **Motion:** marker scale and the 160ms color transitions; the replay is the only drawn motion and runs only on request.
+
 ### Heading
 A visually hidden `<h2>Comments</h2>` opens the section and labels it, so heading navigation finds the thread; the board stays the visible title.
 
@@ -315,7 +326,7 @@ Motion is limited to the flips, the board opening from its quiet line, the arriv
 ### Don't:
 - **Don't** use signal amber for anything that is not live: not for focus, hover, links, errors or a stale count.
 - **Don't** set the font, text color or background of the composer, rows or notices; they belong to the host.
-- **Don't** add drop shadows, cards, avatars or bordered message boxes. The presence strip's avatar dots are the one exception, on the board only.
+- **Don't** add drop shadows, cards, avatars or bordered message boxes. The presence strip's avatar dots are one exception, on the board only; the annotation cards are the other, drawn as the board itself and only over the page, never in the host's column.
 - **Don't** strike a line through a flap figure; the split is a gap behind it.
 - **Don't** fill Delete before it is armed.
 - **Don't** give the counter outer margins, a block display or a link of its own; it is a guest in a line of the host's text.
