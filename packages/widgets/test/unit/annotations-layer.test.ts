@@ -1,0 +1,536 @@
+/*
+ * Copyright 2026 The Yorkie Authors. All rights reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  AnnotationsLayer,
+  type LayerOptions,
+  type PostInput,
+} from '../../src/annotations/layer';
+import {
+  addNote,
+  type AnnotationsRoot,
+  maxStrokes,
+  type NoteInput,
+  readNotes,
+  type SentDraft,
+  type Stroke,
+} from '../../src/annotations/model';
+import { penColors } from '../../src/annotations/pens';
+
+// jsdom has no layout and no animation frames: the clock, the frames and
+// every rect are driven by hand.
+let now = 0;
+let frames = new Map<number, FrameRequestCallback>();
+let nextFrame = 1;
+let strokes = 0;
+let made: Array<AnnotationsLayer> = [];
+
+/**
+ * `advance` moves the clock by `ms`, running frames every 16 ms.
+ */
+function advance(ms: number): void {
+  for (let left = ms; left > 0; left -= 16) {
+    const step = Math.min(16, left);
+    now += step;
+    vi.advanceTimersByTime(step);
+    const due = [...frames.values()];
+    frames.clear();
+    for (const cb of due) cb(now);
+  }
+}
+
+/**
+ * `setRect` gives `el` a fixed client rect.
+ */
+function setRect(
+  el: Element,
+  { left = 0, top = 0, width = 0, height = 0 },
+): void {
+  el.getBoundingClientRect = () =>
+    ({
+      left,
+      top,
+      width,
+      height,
+      x: left,
+      y: top,
+      right: left + width,
+      bottom: top + height,
+    }) as DOMRect;
+}
+
+const coral = penColors[0].color;
+const sky = penColors[1].color;
+
+const stroke = (points: Array<number>): Stroke => ({
+  color: coral,
+  size: 4,
+  points,
+  dts: points.filter((_, i) => i % 2 === 0).map((_, i) => (i ? 16 : 0)),
+});
+
+const note = (over: Partial<NoteInput> = {}): NoteInput => ({
+  id: 'note-1',
+  author: 'other',
+  name: 'Ada',
+  color: sky,
+  text: 'Move this button left',
+  createdAt: 1_700_000_000_000,
+  x: 50000,
+  y: 25000,
+  w: 1000,
+  strokes: [stroke([10000, 10000, 20000, 20000])],
+  ...over,
+});
+
+/**
+ * `notesOf` reads `inputs` back as the layer gets them.
+ */
+function notesOf(...inputs: Array<Partial<NoteInput>>) {
+  const root = {} as AnnotationsRoot;
+  for (const input of inputs) addNote(root, note(input));
+  return readNotes(root, 'me');
+}
+
+/**
+ * `make` creates a layer over a 1000 x 1000 `main`, recording what it
+ * sends.
+ */
+function make(options: Partial<LayerOptions> = {}) {
+  const main = document.createElement('main');
+  setRect(main, { width: 1000, height: 1000 });
+  const strip = document.createElement('div');
+  setRect(strip, { left: 2000, top: 0, width: 200, height: 30 });
+  document.body.append(main, strip);
+  const sent: Array<SentDraft> = [];
+  const posts: Array<PostInput> = [];
+  const hooks = {
+    resolve: vi.fn(() => true),
+    remove: vi.fn(() => true),
+    reply: vi.fn(() => true),
+    onAnnotateEnd: vi.fn(),
+    focusStrip: vi.fn(),
+    say: vi.fn(),
+  };
+  const layer = new AnnotationsLayer({
+    area: () => document.querySelector('main') ?? undefined,
+    strip,
+    canDraw: true,
+    sendDraft: (draft) => sent.push(draft),
+    post: (input) => {
+      posts.push(input);
+      return true;
+    },
+    names: () => ({ saved: '', fallback: 'Amber Otter' }),
+    ...hooks,
+    ...options,
+  });
+  made.push(layer);
+  advance(16);
+  const shadow = layer.host.shadowRoot!;
+  const $ = <T extends Element>(s: string) => shadow.querySelector<T>(s)!;
+  return {
+    layer,
+    sent,
+    posts,
+    hooks,
+    shadow,
+    $,
+    root: $<HTMLElement>('.root'),
+    capture: $<HTMLElement>('.capture'),
+  };
+}
+
+/**
+ * `pointer` dispatches a mouse pointer event of `type` at (`x`, `y`).
+ */
+function pointer(type: string, x: number, y: number, target: EventTarget) {
+  target.dispatchEvent(
+    new PointerEvent(type, {
+      clientX: x,
+      clientY: y,
+      button: 0,
+      pointerType: 'mouse',
+      bubbles: true,
+      composed: true,
+      cancelable: true,
+    }),
+  );
+}
+
+/**
+ * `draw` drags the pen through `points`, pairs of client pixels.
+ */
+function draw(capture: HTMLElement, ...points: Array<[number, number]>) {
+  const [first, ...rest] = points;
+  pointer('pointerdown', first[0], first[1], capture);
+  for (const [x, y] of rest) {
+    advance(16);
+    pointer('pointermove', x, y, capture);
+  }
+  pointer('pointerup', points.at(-1)![0], points.at(-1)![1], capture);
+}
+
+const key = (k: string, target: EventTarget = document, shiftKey = false) =>
+  target.dispatchEvent(
+    new KeyboardEvent('keydown', {
+      key: k,
+      shiftKey,
+      bubbles: true,
+      composed: true,
+      cancelable: true,
+    }),
+  );
+
+describe('AnnotationsLayer', () => {
+  beforeEach(() => {
+    now = 1000;
+    frames = new Map();
+    strokes = 0;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+      frames.set(nextFrame, cb);
+      return nextFrame++;
+    });
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => frames.delete(id));
+    const ctx = new Proxy(
+      {},
+      {
+        get: (_, k) => (k === 'stroke' ? () => strokes++ : () => undefined),
+        set: () => true,
+      },
+    );
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(
+      () => ctx as CanvasRenderingContext2D,
+    );
+  });
+
+  afterEach(() => {
+    for (const layer of made) layer.destroy();
+    made = [];
+    document.body.replaceChildren();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('lists markers in note order, placed at their anchors', () => {
+    const { layer, shadow } = make();
+    layer.setNotes(
+      notesOf(
+        { id: 'b', createdAt: 2, text: 'Second', strokes: [] },
+        { id: 'a', createdAt: 1, text: 'First' },
+      ),
+    );
+    advance(16);
+    const markers = [...shadow.querySelectorAll('.marker')];
+    expect(markers.map((m) => m.textContent)).toEqual(['1', '2']);
+    expect(markers[0].getAttribute('aria-label')).toBe('Note 1 by Ada: First');
+    // A pin sits on its spot; a sketch's marker beside its box.
+    const items = [...shadow.querySelectorAll<HTMLElement>('.markers li')];
+    expect(items[1].style.transform).toBe('translate(500px, 250px)');
+    expect(items[0].style.transform).toBe('translate(512px, 238px)');
+    expect(strokes).toBeGreaterThan(0);
+  });
+
+  it('opens a note as a dialog and closes it with Escape', () => {
+    const { layer, shadow, hooks, $ } = make();
+    layer.setNotes(notesOf({}));
+    advance(16);
+    const marker = $<HTMLButtonElement>('.marker');
+    marker.click();
+    const card = $<HTMLElement>('.note');
+    expect(card.hidden).toBe(false);
+    expect(card.getAttribute('role')).toBe('dialog');
+    expect(shadow.activeElement).toBe(card);
+    expect(marker.getAttribute('aria-expanded')).toBe('true');
+    expect($('.note .text').textContent).toBe('Move this button left');
+    expect($('.note .who').textContent).toBe('Ada');
+    expect($<HTMLElement>('.note .delete').hidden).toBe(true);
+
+    $<HTMLButtonElement>('.resolve').click();
+    expect(hooks.resolve).toHaveBeenCalledWith('note-1', true);
+
+    key('Escape');
+    expect(card.hidden).toBe(true);
+    expect(shadow.activeElement).toBe(marker);
+    expect(marker.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('offers Delete to the author, behind a second press', () => {
+    const { layer, hooks, $ } = make();
+    layer.setNotes(notesOf({ author: 'me' }));
+    advance(16);
+    $<HTMLButtonElement>('.marker').click();
+    const del = $<HTMLButtonElement>('.note .delete');
+    expect(del.hidden).toBe(false);
+    del.click();
+    expect(hooks.remove).not.toHaveBeenCalled();
+    expect(del.textContent).toBe('Confirm');
+    del.click();
+    expect(hooks.remove).toHaveBeenCalledWith('note-1');
+    expect($<HTMLElement>('.note').hidden).toBe(true);
+  });
+
+  it('sends replies and shows how many earlier ones are left out', () => {
+    const { layer, hooks, $ } = make();
+    layer.setNotes(notesOf({}));
+    advance(16);
+    $<HTMLButtonElement>('.marker').click();
+    const form = $<HTMLFormElement>('.reply-form');
+    form.dispatchEvent(new Event('submit', { cancelable: true }));
+    expect(hooks.reply).not.toHaveBeenCalled();
+    expect($('.note .error').textContent).toBe('Write a reply first.');
+    $<HTMLTextAreaElement>('#reply-text').value = 'Agreed';
+    form.dispatchEvent(new Event('submit', { cancelable: true }));
+    expect(hooks.reply).toHaveBeenCalledWith('note-1', 'Agreed');
+    expect($<HTMLTextAreaElement>('#reply-text').value).toBe('');
+  });
+
+  it('subdues a marker drawn at another width and says why', () => {
+    const { layer, $ } = make();
+    layer.setNotes(notesOf({ w: 600 }));
+    advance(16);
+    const marker = $<HTMLButtonElement>('.marker');
+    expect(marker.classList.contains('drift')).toBe(true);
+    marker.click();
+    expect($<HTMLElement>('.drift-note').hidden).toBe(false);
+    expect($('.drift-note').textContent).toContain('600px');
+  });
+
+  it('hides Replay when the visitor prefers reduced motion', () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query.includes('reduced-motion'),
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    }));
+    const { layer, $ } = make();
+    layer.setNotes(notesOf({}));
+    advance(16);
+    $<HTMLButtonElement>('.marker').click();
+    expect($<HTMLElement>('.replay').hidden).toBe(true);
+  });
+
+  it('replays a sketch stroke by stroke, then stops', () => {
+    const { layer, $ } = make();
+    layer.setNotes(notesOf({}));
+    advance(16);
+    $<HTMLButtonElement>('.marker').click();
+    const replay = $<HTMLButtonElement>('.replay');
+    expect(replay.hidden).toBe(false);
+    replay.click();
+    expect(replay.textContent).toBe('Stop');
+    advance(200);
+    expect(replay.textContent).toBe('Replay');
+  });
+
+  it('drops a pin on a click and posts it with its text', () => {
+    const { layer, capture, sent, posts, hooks, $ } = make();
+    layer.setAnnotating(true);
+    pointer('pointerdown', 300, 400, capture);
+    pointer('pointerup', 300, 400, capture);
+    const compose = $<HTMLElement>('.compose');
+    expect(compose.hidden).toBe(false);
+    expect($<HTMLInputElement>('#compose-name').placeholder).toBe(
+      'Amber Otter',
+    );
+    advance(16);
+    expect(sent.at(-1)).toEqual({ x: 30000, y: 40000, strokes: [] });
+
+    $<HTMLTextAreaElement>('#compose-text').value = 'Typo here';
+    compose
+      .querySelector('form')!
+      .dispatchEvent(new Event('submit', { cancelable: true }));
+    expect(posts).toEqual([
+      { name: '', text: 'Typo here', x: 30000, y: 40000, w: 1000, strokes: [] },
+    ]);
+    expect(compose.hidden).toBe(true);
+    expect(hooks.onAnnotateEnd).toHaveBeenCalled();
+  });
+
+  it('refuses to post an empty pin', () => {
+    const { layer, capture, posts, $ } = make();
+    layer.setAnnotating(true);
+    pointer('pointerdown', 300, 400, capture);
+    pointer('pointerup', 300, 400, capture);
+    $<HTMLElement>('.compose form').dispatchEvent(
+      new Event('submit', { cancelable: true }),
+    );
+    expect(posts).toEqual([]);
+    expect($('.compose .error').textContent).toBe('Write a note first.');
+  });
+
+  it('sends a sketch while it grows, and null once discarded', () => {
+    const { layer, capture, sent, hooks } = make();
+    layer.setAnnotating(true);
+    pointer('pointerdown', 100, 100, capture);
+    advance(16);
+    pointer('pointermove', 150, 120, capture);
+    advance(100);
+    // The stroke being drawn already travels.
+    const growing = sent.at(-1)!;
+    expect(growing!.strokes).toHaveLength(1);
+    expect(growing!.strokes[0].points).toBe('10000,10000,15000,12000');
+    pointer('pointermove', 200, 150, capture);
+    pointer('pointerup', 200, 150, capture);
+    advance(100);
+    const done = sent.at(-1)!;
+    expect(done!.strokes[0].points).toBe('10000,10000,15000,12000,20000,15000');
+    // Anchored at the box's top-right corner.
+    expect([done!.x, done!.y]).toEqual([20000, 10000]);
+
+    key('Escape');
+    advance(100);
+    expect(sent.at(-1)).toBeNull();
+    expect(hooks.say).toHaveBeenCalledWith('Note discarded.');
+    // A second Escape leaves annotate mode.
+    key('Escape');
+    expect(hooks.onAnnotateEnd).toHaveBeenCalled();
+  });
+
+  it('posts a sketch with its strokes, timings and area width', () => {
+    const { layer, capture, posts, $ } = make();
+    layer.setAnnotating(true);
+    draw(capture, [100, 100], [150, 120], [200, 150]);
+    $<HTMLElement>('.compose form').dispatchEvent(
+      new Event('submit', { cancelable: true }),
+    );
+    expect(posts).toHaveLength(1);
+    const [posted] = posts;
+    expect(posted.w).toBe(1000);
+    expect(posted.strokes).toEqual([
+      {
+        color: coral,
+        size: 4,
+        points: [10000, 10000, 15000, 12000, 20000, 15000],
+        dts: [0, 16, 16],
+      },
+    ]);
+  });
+
+  it('erases strokes of the unposted sketch only', () => {
+    const { layer, capture, sent } = make();
+    layer.setAnnotating(true);
+    draw(capture, [100, 100], [200, 100]);
+    draw(capture, [100, 500], [200, 500]);
+    advance(100);
+    expect(sent.at(-1)!.strokes).toHaveLength(2);
+    layer.setPen({ tool: 'eraser', color: coral, size: 4 });
+    pointer('pointerdown', 150, 502, capture);
+    pointer('pointerup', 150, 502, capture);
+    advance(100);
+    expect(sent.at(-1)!.strokes).toHaveLength(1);
+    expect(sent.at(-1)!.strokes[0].points).toBe('10000,10000,20000,10000');
+  });
+
+  it('stops a note at the stroke limit and says so', () => {
+    const { layer, capture, sent, hooks } = make();
+    layer.setAnnotating(true);
+    for (let i = 0; i <= maxStrokes; i++) {
+      draw(capture, [10, 10 + i * 10], [60, 10 + i * 10]);
+    }
+    advance(100);
+    expect(sent.at(-1)!.strokes).toHaveLength(maxStrokes);
+    expect(hooks.say).toHaveBeenCalledWith('This note is full.');
+  });
+
+  it('drops a pin from the keyboard', () => {
+    const { layer, capture, shadow, sent, $ } = make();
+    layer.setAnnotating(true, true);
+    expect(shadow.activeElement).toBe(capture);
+    expect($<HTMLElement>('.crosshair').hidden).toBe(false);
+    // The middle of the part of the area on screen (jsdom: 1024 x 768).
+    key('ArrowRight', capture);
+    key('ArrowDown', capture, true);
+    key('Enter', capture);
+    expect(shadow.activeElement).toBe($('#compose-text'));
+    advance(16);
+    expect(sent.at(-1)).toEqual({ x: 51000, y: 43400, strokes: [] });
+  });
+
+  it('shows who else is annotating, and drops them when they stop', () => {
+    const { layer, $, shadow } = make();
+    const draft = { x: 50000, y: 50000, strokes: [] };
+    layer.setVisitors([
+      { clientID: 'b', visitor: { name: 'Blue Heron', color: sky, draft } },
+      { clientID: 'c', visitor: { name: 'Quiet Fox', color: sky } },
+    ]);
+    expect($('.tag').textContent).toBe('Blue Heron is annotating');
+    expect(shadow.querySelectorAll('.tag')).toHaveLength(1);
+    layer.setVisitors([]);
+    expect(shadow.querySelectorAll('.tag')).toHaveLength(0);
+  });
+
+  it('hides every note but the visitor’s own draft', () => {
+    const { layer, root, $ } = make();
+    layer.setNotes(notesOf({}));
+    advance(16);
+    $<HTMLButtonElement>('.marker').click();
+    layer.setShown(false);
+    expect(root.classList.contains('hide-notes')).toBe(true);
+    expect($<HTMLElement>('.note').hidden).toBe(true);
+  });
+
+  it('closes the card of a note deleted elsewhere', () => {
+    const { layer, hooks, $ } = make();
+    layer.setNotes(notesOf({}));
+    advance(16);
+    $<HTMLButtonElement>('.marker').click();
+    layer.setNotes([]);
+    expect($<HTMLElement>('.note').hidden).toBe(true);
+    expect(hooks.say).toHaveBeenCalledWith('The note was deleted.');
+  });
+
+  it('puts a refused note back as the draft', () => {
+    const { layer, sent, $ } = make();
+    layer.restore({
+      name: 'Ada',
+      text: 'Lost',
+      x: 1000,
+      y: 2000,
+      w: 1000,
+      strokes: [],
+    });
+    expect($<HTMLElement>('.compose').hidden).toBe(false);
+    expect($<HTMLTextAreaElement>('#compose-text').value).toBe('Lost');
+    advance(16);
+    expect(sent.at(-1)).toEqual({ x: 1000, y: 2000, strokes: [] });
+  });
+
+  it('waits for an area that is not on the page yet', () => {
+    const { layer, $ } = make({
+      area: () => document.querySelector('#later') ?? undefined,
+    });
+    layer.setNotes(notesOf({}));
+    advance(16);
+    expect($<HTMLElement>('.markers').hidden).toBe(true);
+    const later = document.createElement('section');
+    later.id = 'later';
+    setRect(later, { width: 800, height: 400 });
+    document.body.append(later);
+    advance(400);
+    expect($<HTMLElement>('.markers').hidden).toBe(false);
+  });
+
+  it('removes the host and its listeners on destroy', () => {
+    const { layer } = make();
+    const host = layer.host;
+    layer.destroy();
+    expect(host.isConnected).toBe(false);
+    expect(() => key('Escape')).not.toThrow();
+  });
+});

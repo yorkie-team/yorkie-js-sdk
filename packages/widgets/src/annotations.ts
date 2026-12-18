@@ -1,0 +1,762 @@
+/*
+ * Copyright 2026 The Yorkie Authors. All rights reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+import type { Document, Indexable } from '@yorkie-js/sdk';
+import { annotationsStyles } from './annotations-styles';
+import type { AnnotationsLayer, PostInput } from './annotations/layer';
+import type {
+  AnnotationsRoot,
+  SentDraft,
+  NoteView,
+  StrokeCache,
+  Visitor,
+} from './annotations/model';
+import { defaultPen, type Pen, penColors, penSizes } from './annotations/pens';
+import { renderFlaps } from './flaps';
+import { digits } from './format';
+import { identities, identityStorageKey, newId } from './identity';
+import { annotationsKeyPrefix, deriveDocumentKey } from './key';
+import { loadIdentity } from './presence';
+import { Phase, Sdk, Session, WidgetCore, widgetAttributes } from './widget';
+
+/**
+ * `Lib` is the lazy part of the widget: the layer over the page, the cards
+ * and the notes model.
+ */
+type Lib = typeof import('./annotations/layer');
+let libLoad: Promise<Lib> | undefined;
+
+/**
+ * `loadLib` fetches the layer chunk once per page; a failed load is
+ * forgotten so a reconnect fetches it again.
+ */
+function loadLib(): Promise<Lib> {
+  if (!libLoad) {
+    libLoad = import('./annotations/layer').catch((err) => {
+      libLoad = undefined;
+      throw err;
+    });
+  }
+  return libLoad;
+}
+
+/**
+ * `coarsePointer` reports whether the primary pointer is a finger. Drawing
+ * is for fine pointers in this version; touch can read, reply and resolve.
+ */
+function coarsePointer(): boolean {
+  return !!window.matchMedia?.('(pointer: coarse)').matches;
+}
+
+// The board tokens the layer's cards and markers take from the strip.
+const themeVars = [
+  '--board-bg',
+  '--board-fg',
+  '--tile',
+  '--muted',
+  '--focus',
+  '--danger',
+  '--danger-ink',
+  '--radius',
+  '--ui',
+];
+
+const svg = (body: string) =>
+  `<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round">${body}</svg>`;
+const annotateIcon = svg(
+  '<path d="M10.5 2.5l3 3-7.8 7.8-3.7.7.7-3.7z"/><path d="M9 4l3 3"/>',
+);
+// An eye struck through, with a gap masked out around the slash like the
+// presence strip's Quiet icon. The mask id stays inside the shadow root.
+const hideIcon = svg(
+  '<mask id="hide-gap" maskUnits="userSpaceOnUse" x="0" y="0" width="16" height="16"><rect width="16" height="16" fill="#fff"/><path d="M13.5 2.5l-11 11" stroke="#000" stroke-width="3"/></mask><g mask="url(#hide-gap)"><path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8 12.1 12.5 8 12.5 1.5 8 1.5 8z"/><circle cx="8" cy="8" r="2"/></g><path d="M13.5 2.5l-11 11"/>',
+);
+const eraserIcon = svg(
+  '<path d="M6 13.5h7.5"/><path d="M2.6 9.4l6-6a1.5 1.5 0 0 1 2.1 0l2.4 2.4a1.5 1.5 0 0 1 0 2.1L8.3 12.7H5.9z"/><path d="M5.5 6.5l4.5 4.5"/>',
+);
+
+const pens = [
+  ...penColors.map(
+    ({ color, name }) =>
+      `<button class="tool swatch" data-color="${color}" type="button" aria-pressed="false" aria-label="${name} pen" title="${name}" style="--c: ${color}"></button>`,
+  ),
+  '<span class="sep" aria-hidden="true"></span>',
+  ...penSizes.map(
+    ({ size, name }) =>
+      `<button class="tool size" data-size="${size}" type="button" aria-pressed="false" aria-label="${name} pen" title="${name}" style="--s: ${size}"></button>`,
+  ),
+  '<span class="sep" aria-hidden="true"></span>',
+  `<button class="tool" data-tool="eraser" type="button" aria-pressed="false" aria-label="Eraser" title="Eraser: erase strokes of the note you are drawing">${eraserIcon}</button>`,
+].join('');
+
+// The status word moves to the accessible text while live, as on the
+// counter and the presence strip: the amber dot says it.
+const shell = `
+<div class="w" data-phase="idle" data-strip="full" role="group" aria-label="Notes on this page">
+  <i class="probe" hidden></i>
+  <div class="board">
+    <span class="unit">
+      <span class="dot" aria-hidden="true"></span>
+      <span class="notes-label" aria-hidden="true">Notes</span>
+      <span class="flaps" data-count="open" aria-hidden="true"></span>
+      <span class="open-label" aria-hidden="true">Open</span>
+    </span>
+    <span class="sr" data-sr="notes"></span>
+    <span class="tools">
+      <button class="tool annotate" data-tool="annotate" type="button" aria-pressed="false" title="Draw on the page or click to pin a note (Esc to stop)" disabled>${annotateIcon}<span>Annotate</span></button>
+      <button class="tool" data-tool="hide" type="button" aria-pressed="false" aria-label="Hide notes" title="Hide notes" disabled>${hideIcon}</button>
+    </span>
+    <span class="pens" role="group" aria-label="Pen" hidden>${pens}</span>
+    <span class="end">
+      <span class="status"></span>
+      <button class="again" type="button" hidden>Try again</button>
+    </span>
+  </div>
+  <p class="notice" hidden></p>
+  <div class="sr" data-status aria-live="polite" aria-atomic="true"></div>
+</div>`;
+
+/**
+ * `YorkieAnnotations` is the `<yorkie-annotations>` element: notes pinned
+ * to spots of the page, each with an optional sketch that others watch
+ * grow while it is drawn and can replay stroke by stroke, with replies and
+ * Resolve. For reviewing a deployed page with other people.
+ *
+ * Attributes: `api-key`, `rpc-addr`, `document-key` (defaults to one
+ * derived from the page location with the `annotations-` prefix) and
+ * `theme`, as for the other widgets, and `area`, the CSS selector of the
+ * element notes are pinned over (`body` by default), followed at any time.
+ * Like the counter, it connects once the page is idle, since its markers
+ * sit over the page rather than near the strip. The layer, the cards and
+ * the notes model load on their own once it connects.
+ */
+export class YorkieAnnotations extends HTMLElement {
+  /**
+   * `observedAttributes` lists the attributes followed after connect.
+   */
+  static get observedAttributes(): Array<string> {
+    return [...widgetAttributes, 'area'];
+  }
+
+  private core: WidgetCore<AnnotationsRoot>;
+  private notice: HTMLParagraphElement;
+  private annotateButton: HTMLButtonElement;
+  private hideButton: HTMLButtonElement;
+  private pensGroup: HTMLElement;
+  private identity = loadIdentity();
+  private lib?: Lib;
+  private cache?: StrokeCache;
+  private layer?: AnnotationsLayer;
+  private annotating = false;
+  private shown = true;
+  private pen: Pen = defaultPen;
+  private open = -1;
+  private resolved = -1;
+  // Note ids seen so far, to announce arrivals; undefined before the first
+  // render of a session.
+  private known?: Set<string>;
+  // The note last posted, until the server has it, to put back as the
+  // draft if the server refuses it.
+  private pendingPost?: PostInput;
+  private renderQueued = false;
+  private visitorsQueued = false;
+  private sendFailed = false;
+  private areaWarned?: string;
+  private theme?: MutationObserver;
+
+  constructor() {
+    super();
+    this.core = new WidgetCore<AnnotationsRoot>(
+      this,
+      shell,
+      annotationsStyles,
+      {
+        tag: 'yorkie-annotations',
+        keyNeeded: 'Annotations need an API key. ',
+        eager: true,
+        readers: false,
+        defaultDocumentKey: () =>
+          deriveDocumentKey(window.location, annotationsKeyPrefix),
+        initialPresence: () => this.initialPresence(),
+        createDocument: (sdk, session, documentKey) =>
+          this.createDocument(sdk, session, documentKey),
+        onLoaded: () => {
+          this.render();
+          this.renderVisitors();
+          this.syncLayer();
+        },
+        reset: () => this.reset(),
+        showSetup: (message) => {
+          this.notice.replaceChildren(...message);
+          this.notice.hidden = false;
+        },
+        hideSetup: () => (this.notice.hidden = true),
+        phaseChanged: (was, phase) => this.phaseChanged(was, phase),
+        documentChanged: () => this.dropLayer(),
+        onConnected: () => this.onConnected(),
+        onDisconnected: () => this.onDisconnected(),
+      },
+    );
+    this.notice = this.core.$('.notice');
+    this.annotateButton = this.core.$('[data-tool="annotate"]');
+    this.hideButton = this.core.$('[data-tool="hide"]');
+    this.pensGroup = this.core.$('.pens');
+    this.annotateButton.addEventListener('click', (event) =>
+      this.setAnnotating(!this.annotating, event.detail === 0),
+    );
+    this.hideButton.addEventListener('click', () => this.setShown(!this.shown));
+    this.pensGroup.addEventListener('click', (event) => {
+      const button = (event.target as Element).closest<HTMLElement>('button');
+      if (!button) return;
+      if (button.dataset.color) {
+        this.setPen({ ...this.pen, tool: 'pen', color: button.dataset.color });
+      } else if (button.dataset.size) {
+        this.setPen({ ...this.pen, tool: 'pen', size: +button.dataset.size });
+      } else if (button.dataset.tool === 'eraser') {
+        this.setPen({ ...this.pen, tool: 'eraser' });
+      }
+    });
+    this.renderCount();
+    this.renderTools();
+  }
+
+  /**
+   * `session` is the current connection, if any.
+   */
+  private get session(): Session<AnnotationsRoot> | undefined {
+    return this.core.session;
+  }
+
+  /**
+   * `connectedCallback` renders the shell and connects once the page is
+   * idle.
+   */
+  connectedCallback(): void {
+    this.core.connected();
+  }
+
+  /**
+   * `disconnectedCallback` removes the layer and releases the connection
+   * once the element has left the document.
+   */
+  disconnectedCallback(): void {
+    this.core.disconnected();
+  }
+
+  /**
+   * `attributeChangedCallback` moves the layer to a new `area`; the shared
+   * attributes go to the core.
+   */
+  attributeChangedCallback(name: string, old: unknown, value: unknown): void {
+    if (name === 'area') {
+      if (old !== value) this.syncLayer();
+      return;
+    }
+    this.core.attributeChanged(name, old, value);
+  }
+
+  /**
+   * `displayName` is the name the visitor posts under: the one saved in
+   * this browser, shared with comments, or their random presence name.
+   */
+  private displayName(): string {
+    return identities.load()?.name || this.identity.name;
+  }
+
+  private initialPresence(): Indexable {
+    return {
+      name: this.displayName(),
+      color: this.identity.color,
+      draft: this.layer?.encodedDraft() ?? null,
+    };
+  }
+
+  /**
+   * `createDocument` makes the notes document, with presence for drafts,
+   * and renders whenever a note or a draft changes.
+   */
+  private createDocument(
+    sdk: Sdk,
+    session: Session<AnnotationsRoot>,
+    documentKey: string,
+  ): Document<AnnotationsRoot> {
+    const doc = new sdk.Document<AnnotationsRoot>(documentKey);
+    session.unsubs.push(
+      doc.subscribe((event) => {
+        if (
+          event.type === sdk.DocEventType.RemoteChange ||
+          event.type === sdk.DocEventType.LocalChange ||
+          event.type === sdk.DocEventType.Snapshot
+        ) {
+          this.scheduleRender();
+        }
+      }),
+      doc.subscribe('presence', () => this.scheduleVisitors()),
+      doc.subscribe('sync', (event) => {
+        if (event.value !== sdk.DocSyncStatus.Synced) return;
+        // A push or pull went through, so the fresh attach worked.
+        session.recovered = false;
+        if (!doc.hasLocalChanges()) this.pendingPost = undefined;
+      }),
+      doc.subscribe('write-rejected', () => {
+        queueMicrotask(() => this.recover(session, true));
+      }),
+      doc.subscribe('epoch-mismatch', () => {
+        queueMicrotask(() => this.recover(session, false));
+      }),
+    );
+    return doc;
+  }
+
+  /**
+   * `recover` attaches fresh once after a refused write or an epoch
+   * mismatch: the SDK stops syncing the document after either. A note the
+   * server never stored goes back to the draft. A fresh session that hits
+   * either again before syncing anything waits for "Try again".
+   */
+  private recover(session: Session<AnnotationsRoot>, refused: boolean): void {
+    if (this.session !== session) return;
+    const pending = this.pendingPost;
+    this.core.close(false);
+    if (pending) this.layer?.restore(pending);
+    if (refused) {
+      this.core.say(
+        pending
+          ? 'The server refused your note, so it wasn’t saved. It is back as a draft.'
+          : 'The server refused the last change, so it wasn’t saved.',
+      );
+    }
+    if (session.recovered) {
+      this.core.failure = 'The notes changed on the server.';
+      this.core.setPhase('error');
+      return;
+    }
+    void this.core.connect(true);
+  }
+
+  private onConnected(): void {
+    window.addEventListener('storage', this.onStorage);
+    this.theme ??= new MutationObserver(() => this.syncTheme());
+    this.theme.observe(this.core.w, {
+      attributes: true,
+      attributeFilter: ['class', 'data-board'],
+    });
+    // Fetched while the page is idle, with the SDK chunk.
+    loadLib()
+      .then((lib) => {
+        this.lib = lib;
+        this.render();
+        this.renderVisitors();
+        this.syncLayer();
+      })
+      .catch((err) => this.core.warn(err));
+  }
+
+  private onDisconnected(): void {
+    window.removeEventListener('storage', this.onStorage);
+    this.theme?.disconnect();
+    this.dropLayer();
+  }
+
+  // Another tab created or renamed the identity: "mine" follows it.
+  private onStorage = (event: StorageEvent) => {
+    if (event.key !== identityStorageKey && event.key !== null) return;
+    identities.forget();
+    this.scheduleRender();
+  };
+
+  private scheduleRender(): void {
+    if (this.renderQueued) return;
+    this.renderQueued = true;
+    queueMicrotask(() => {
+      this.renderQueued = false;
+      this.render();
+    });
+  }
+
+  private scheduleVisitors(): void {
+    if (this.visitorsQueued) return;
+    this.visitorsQueued = true;
+    queueMicrotask(() => {
+      this.visitorsQueued = false;
+      this.renderVisitors();
+    });
+  }
+
+  /**
+   * `render` reads the notes, counts them on the board, hands them to the
+   * layer and announces notes that others just posted.
+   */
+  private render(): void {
+    const doc = this.session?.doc;
+    const lib = this.lib;
+    if (!doc || !lib || !this.core.loaded) return;
+    this.cache ??= new lib.StrokeCache();
+    const viewer = identities.load()?.id;
+    let notes: Array<NoteView>;
+    try {
+      notes = lib.readNotes(doc.getRoot(), viewer, this.cache);
+    } catch (err) {
+      this.core.warn(err);
+      return;
+    }
+    const resolved = notes.filter((n) => n.resolved).length;
+    this.setCounts(notes.length - resolved, resolved);
+    this.layer?.setNotes(notes);
+    const known = this.known;
+    this.known = new Set(notes.map((n) => n.id));
+    if (!known) return;
+    const arrived = notes.filter((n) => !known.has(n.id) && !n.mine);
+    if (arrived.length === 1) {
+      const [note] = arrived;
+      this.core.say(`New note ${note.number} from ${note.name}.`);
+    } else if (arrived.length > 1) {
+      this.core.say(`${arrived.length} new notes.`);
+    }
+  }
+
+  /**
+   * `renderVisitors` reads every other visitor's presence through
+   * `readVisitor`, since anyone with the API key can write any presence,
+   * and hands their drafts to the layer.
+   */
+  private renderVisitors(): void {
+    const doc = this.session?.doc;
+    const lib = this.lib;
+    if (!doc || !lib || !this.core.loaded || !this.layer) return;
+    const self = doc.getChangeID().getActorID();
+    const visitors: Array<{ clientID: string; visitor: Visitor }> = [];
+    for (const { clientID, presence } of doc.getPresences()) {
+      if (clientID === self) continue;
+      const visitor = lib.readVisitor(presence);
+      if (visitor) visitors.push({ clientID, visitor });
+    }
+    this.layer.setVisitors(visitors);
+  }
+
+  private setCounts(open: number, resolved: number): void {
+    if (open === this.open && resolved === this.resolved) return;
+    this.open = open;
+    this.resolved = resolved;
+    this.renderCount();
+  }
+
+  private renderCount(): void {
+    const known = this.open >= 0;
+    renderFlaps(
+      this.core.$('[data-count="open"]'),
+      known ? digits(this.open) : ['–', '–'],
+    );
+    let label = '';
+    if (known) {
+      label = `${this.open} open ${this.open === 1 ? 'note' : 'notes'}`;
+      if (this.resolved > 0) label += `, ${this.resolved} resolved`;
+      label += '.';
+    }
+    this.core.$('[data-sr="notes"]').textContent = label;
+  }
+
+  private renderTools(): void {
+    const ready = !!this.layer;
+    this.annotateButton.hidden = coarsePointer();
+    this.annotateButton.disabled = !ready;
+    this.annotateButton.setAttribute('aria-pressed', String(this.annotating));
+    this.hideButton.disabled = !ready;
+    this.hideButton.setAttribute('aria-pressed', String(!this.shown));
+    this.pensGroup.hidden = !this.annotating;
+    for (const button of this.pensGroup.querySelectorAll<HTMLElement>(
+      'button',
+    )) {
+      const { color, size, tool } = button.dataset;
+      const pressed =
+        tool === 'eraser'
+          ? this.pen.tool === 'eraser'
+          : this.pen.tool === 'pen' &&
+            (color ? color === this.pen.color : Number(size) === this.pen.size);
+      button.setAttribute('aria-pressed', String(pressed));
+    }
+  }
+
+  /**
+   * `setAnnotating` enters or leaves annotate mode. Entering shows the
+   * notes; from the keyboard, it moves focus to the page for the keyboard
+   * pin.
+   */
+  private setAnnotating(annotating: boolean, keyboard = false): void {
+    const layer = this.layer;
+    const next = annotating && !!layer && !coarsePointer();
+    const focusInLayer = !!layer && document.activeElement === layer.host;
+    this.annotating = next;
+    if (next) this.setShown(true);
+    layer?.setAnnotating(next, keyboard);
+    this.renderTools();
+    if (next) {
+      this.core.say(
+        keyboard
+          ? 'Annotating. Move the pin with the arrow keys and press Enter, or draw with a pointer. Escape stops.'
+          : 'Annotating. Draw on the page, or click to pin a note. Escape stops.',
+      );
+    } else if (focusInLayer) {
+      this.focusStrip();
+    }
+  }
+
+  private setShown(shown: boolean): void {
+    this.shown = shown;
+    this.layer?.setShown(shown);
+    this.renderTools();
+  }
+
+  private setPen(pen: Pen): void {
+    this.pen = pen;
+    this.layer?.setPen(pen);
+    this.renderTools();
+  }
+
+  /**
+   * `focusStrip` puts focus back on the strip after what held it in the
+   * layer went away.
+   */
+  private focusStrip(): void {
+    const target = this.annotateButton.hidden
+      ? this.hideButton
+      : this.annotateButton;
+    target.focus();
+  }
+
+  /**
+   * `syncTheme` hands the board's resolved tokens to the layer, whose
+   * cards are the board, opened.
+   */
+  private syncTheme(): void {
+    if (!this.layer) return;
+    const style = getComputedStyle(this.core.w);
+    const vars: Record<string, string> = {};
+    for (const name of themeVars) {
+      vars[name] = style.getPropertyValue(name).trim();
+    }
+    this.layer.setTheme(vars);
+  }
+
+  /**
+   * `syncLayer` makes the layer once the notes have loaded and the chunk
+   * is here, or moves it to a new `area`.
+   */
+  private syncLayer(): void {
+    if (!this.isConnected || !this.core.loaded || !this.lib) return;
+    this.checkArea();
+    if (this.layer) {
+      this.layer.refreshArea();
+      return;
+    }
+    const lib = this.lib;
+    this.layer = new lib.AnnotationsLayer({
+      area: () => this.findArea(),
+      strip: this,
+      stripBoxes: () =>
+        [this, this.pensGroup]
+          .filter((el) => !el.hidden)
+          .map((el) => el.getBoundingClientRect()),
+      canDraw: !coarsePointer(),
+      sendDraft: (draft) => this.sendDraft(draft),
+      post: (input) => this.post(input),
+      reply: (noteId, text) => this.reply(noteId, text),
+      resolve: (noteId, resolved) =>
+        this.write((root) => lib.setResolved(root, noteId, resolved)),
+      remove: (noteId) => {
+        const me = identities.load();
+        return (
+          !!me && this.write((root) => lib.removeNote(root, noteId, me.id))
+        );
+      },
+      names: () => ({
+        saved: identities.load()?.name ?? '',
+        fallback: this.identity.name,
+      }),
+      onAnnotateEnd: () => this.setAnnotating(false),
+      focusStrip: () => this.focusStrip(),
+      say: (text) => this.core.say(text),
+    });
+    this.layer.setPen(this.pen);
+    this.layer.setShown(this.shown);
+    this.syncTheme();
+    this.renderTools();
+    this.render();
+    this.renderVisitors();
+  }
+
+  private dropLayer(): void {
+    this.layer?.destroy();
+    this.layer = undefined;
+    this.annotating = false;
+    this.renderTools();
+  }
+
+  private get areaSelector(): string {
+    return this.getAttribute('area')?.trim() || 'body';
+  }
+
+  /**
+   * `findArea` resolves the `area` selector, or undefined when it is
+   * invalid or matches nothing yet. There is no fallback to the body:
+   * notes pinned relative to different elements would land in the wrong
+   * place.
+   */
+  private findArea(): Element | undefined {
+    try {
+      return document.querySelector(this.areaSelector) ?? undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
+   * `checkArea` warns once per selector that matches nothing yet.
+   */
+  private checkArea(): void {
+    const selector = this.areaSelector;
+    if (this.findArea() || this.areaWarned === selector) return;
+    this.areaWarned = selector;
+    this.core.warn(
+      `area "${selector}" matches no element yet; notes wait for it.`,
+    );
+  }
+
+  /**
+   * `sendDraft` writes the visitor's unposted sketch into presence.
+   */
+  private sendDraft(draft: SentDraft): void {
+    const doc = this.session?.doc;
+    if (!doc || !this.core.loaded) return;
+    try {
+      doc.update((_, presence) => presence.set({ draft } as Indexable));
+    } catch (err) {
+      // A removed or read-only document refuses updates; say so once.
+      if (!this.sendFailed) this.core.warn(err);
+      this.sendFailed = true;
+    }
+  }
+
+  /**
+   * `write` runs `edit` on the root and reports whether it changed
+   * anything.
+   */
+  private write(edit: (root: AnnotationsRoot) => boolean): boolean {
+    const doc = this.session?.doc;
+    if (!doc || !this.core.loaded) return false;
+    let done = false;
+    try {
+      doc.update((root) => {
+        done = edit(root);
+      });
+    } catch (err) {
+      this.core.warn(err);
+      return false;
+    }
+    return done;
+  }
+
+  /**
+   * `post` stores the visitor's note and clears their draft from presence
+   * in the same update. A name typed in the compose card is saved in this
+   * browser, as a comment's is.
+   */
+  private post(input: PostInput): boolean {
+    const doc = this.session?.doc;
+    const lib = this.lib;
+    if (!doc || !lib || !this.core.loaded) return false;
+    const me = identities.ensure(input.name);
+    const name = me.name || this.identity.name;
+    let posted = false;
+    try {
+      doc.update((root, presence) => {
+        posted = lib.addNote(root, {
+          id: newId(),
+          author: me.id,
+          name,
+          color: this.identity.color,
+          text: input.text,
+          createdAt: Date.now(),
+          x: input.x,
+          y: input.y,
+          w: input.w,
+          strokes: input.strokes,
+        });
+        if (posted) presence.set({ name, draft: null } as Indexable);
+      }, 'post a note');
+    } catch (err) {
+      this.core.warn(err);
+      return false;
+    }
+    if (posted) {
+      this.pendingPost = input;
+      this.core.say('Note posted.');
+    }
+    return posted;
+  }
+
+  private reply(noteId: string, text: string): boolean {
+    const lib = this.lib;
+    if (!lib) return false;
+    const me = identities.ensure();
+    return this.write((root) =>
+      lib.addReply(root, noteId, {
+        id: newId(),
+        author: me.id,
+        name: me.name || this.identity.name,
+        text,
+        createdAt: Date.now(),
+      }),
+    );
+  }
+
+  /**
+   * `reset` drops a closed session's notes, drafts and counts. The layer
+   * and the visitor's own draft stay for the next session.
+   */
+  private reset(): void {
+    this.layer?.setNotes([]);
+    this.layer?.setVisitors([]);
+    this.known = undefined;
+    this.pendingPost = undefined;
+    this.sendFailed = false;
+    this.setCounts(-1, -1);
+  }
+
+  /**
+   * `phaseChanged` shows and announces a failure and announces losing and
+   * regaining the connection.
+   */
+  private phaseChanged(was: Phase, phase: Phase): void {
+    if (phase === 'error') {
+      const text = `Couldn’t load the notes. ${this.core.failure}`;
+      this.notice.replaceChildren(document.createTextNode(text));
+      this.notice.hidden = false;
+      if (was !== phase) this.core.say(text);
+    } else if (was === 'error') {
+      this.notice.hidden = true;
+    } else if (was === 'live' && phase === 'offline') {
+      this.core.say(
+        'Connection lost. Notes you post will send when you are back online.',
+      );
+    } else if (was === 'offline' && phase === 'live') {
+      this.core.say('Back online.');
+    }
+    if (this.core.refocus && phase !== 'idle' && phase !== 'connecting') {
+      this.core.refocus = false;
+      if (phase === 'error') this.core.again.focus();
+    }
+  }
+}

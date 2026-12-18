@@ -1,0 +1,1181 @@
+/*
+ * Copyright 2026 The Yorkie Authors. All rights reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+import { AreaLayer } from '../area-layer';
+import { el } from '../dom';
+import { textOn } from '../presence/names';
+import { ComposeCard, NoteCard } from './card';
+import { layerStyles } from './layer-styles';
+import {
+  anchorOf,
+  boundsOf,
+  type Bounds,
+  type Draft,
+  drift,
+  driftLimit,
+  encodeDraft,
+  type SentDraft,
+  fromUnit,
+  maxPoints,
+  maxStrokes,
+  type NoteView,
+  type Stroke,
+  textMax,
+  toUnit,
+  type Visitor,
+} from './model';
+import { defaultPen, type Pen } from './pens';
+import {
+  type Box,
+  drawStroke,
+  type Timeline,
+  timelineOf,
+  touchesStroke,
+} from './sketch';
+
+// The whole lazy chunk: the element loads it once and reaches the model
+// through it, so a page without annotations never downloads either.
+export {
+  addNote,
+  addReply,
+  readNotes,
+  readVisitor,
+  removeNote,
+  setResolved,
+  StrokeCache,
+} from './model';
+
+// A draft goes to presence at most this often (ms), like presence ink.
+const sendInterval = 80;
+// Points closer than this (px) to the last one are skipped.
+const pointSpacing = 2;
+// A press that moves less than this (px) is a click: a pin, not a stroke.
+const clickSlop = 4;
+// The eraser takes strokes this close (px) to the pointer.
+const eraserReach = 8;
+// Arrow keys move the keyboard pin this far (px), Shift five times as far.
+const keyStep = 10;
+// Below this viewport width, cards dock to the bottom of the screen.
+export const dockWidth = 560;
+// A card opens this far (px) beside its marker.
+const cardGap = 22;
+// A sketch's marker sits this far (px) outside its box's top-right corner.
+const sketchOffset = 12;
+// Half a marker (px): markers are kept this far inside the area.
+const markerRadius = 14;
+// While `area` matches nothing, it is looked up again this often (ms).
+const areaRetry = 300;
+
+/**
+ * `PostInput` is a note the visitor posts from the compose card.
+ */
+export type PostInput = {
+  name: string;
+  text: string;
+  x: number;
+  y: number;
+  w: number;
+  strokes: Array<Stroke>;
+};
+
+export type LayerOptions = {
+  // Finds the element notes are pinned over, or undefined while it is not
+  // on the page.
+  area: () => Element | undefined;
+  // The widget's element: pointer events over it pass through the capture
+  // layer, so its toggles work while annotating.
+  strip: Element;
+  // The strip's boxes on screen, when it draws outside its element (the
+  // pen row hangs below it); the element's box by default.
+  stripBoxes?: () => Array<{
+    left: number;
+    top: number;
+    right: number;
+    bottom: number;
+  }>;
+  // Whether this visitor can draw: a fine pointer.
+  canDraw: boolean;
+  sendDraft: (draft: SentDraft) => void;
+  post: (input: PostInput) => boolean;
+  reply: (noteId: string, text: string) => boolean;
+  resolve: (noteId: string, resolved: boolean) => boolean;
+  remove: (noteId: string) => boolean;
+  // The name saved in this browser ('' before the first post) and the
+  // visitor's random one.
+  names: () => { saved: string; fallback: string };
+  // The layer left annotate mode: Escape, or a note was posted.
+  onAnnotateEnd: () => void;
+  // Moves focus to the widget's strip, when what held it went away.
+  focusStrip: () => void;
+  say: (text: string) => void;
+};
+
+type Live = {
+  stroke: Stroke;
+  pointerId: number;
+  last: number;
+  startX: number;
+  startY: number;
+  lastX: number;
+  lastY: number;
+  moved: boolean;
+};
+
+type Marker = { li: HTMLLIElement; button: HTMLButtonElement };
+
+/**
+ * `AnnotationsLayer` draws the notes over `area` and lets the visitor add
+ * one. It lives in a host on `document.body` (see `AreaLayer`):
+ *
+ * - a canvas fixed to the viewport for every sketch, sized only while
+ *   there is one to draw, since a canvas as tall as a long page would cost
+ *   hundreds of megabytes;
+ * - numbered marker buttons in a list, in note order, placed at each
+ *   note's anchor;
+ * - while annotating, a capture layer over the area that takes the pen,
+ *   lets the widget's strip through, and takes arrow keys and Enter to
+ *   drop a pin from the keyboard;
+ * - the note card and the compose card, non-modal dialogs.
+ *
+ * One animation loop places the host, sends the draft, runs the replay
+ * and redraws the canvas, and stops when nothing changes.
+ */
+export class AnnotationsLayer {
+  private readonly options: LayerOptions;
+  private readonly layer: AreaLayer;
+  private readonly root: HTMLElement;
+  private readonly canvas: HTMLCanvasElement;
+  private readonly capture: HTMLElement;
+  private readonly crosshair: HTMLElement;
+  private readonly list: HTMLOListElement;
+  private readonly noteCard: NoteCard;
+  private readonly compose: ComposeCard;
+
+  private notes: Array<NoteView> = [];
+  private byId = new Map<string, NoteView>();
+  // A posted sketch never changes, and the stroke cache hands back the
+  // same array for it, so its box is measured once.
+  private bounds = new WeakMap<Array<Stroke>, Bounds | undefined>();
+  private markers = new Map<string, Marker>();
+  private visitors: Array<{ clientID: string; visitor: Visitor }> = [];
+  private tags = new Map<string, HTMLElement>();
+  private shown = true;
+  private annotating = false;
+  private pen: Pen = defaultPen;
+  private draft?: Draft;
+  private live?: Live;
+  private erasing?: number;
+  private lastEnd = 0;
+  private draftDirty = false;
+  private sentAt = -Infinity;
+  private fullSaid = false;
+  private openId?: string;
+  private replay?: { id: string; timeline: Timeline; start: number; t: number };
+  private reducedMotion: boolean;
+  private motion?: MediaQueryList;
+  private keyPin?: { x: number; y: number };
+  private passing = false;
+  private frame = 0;
+  private placeQueued = true;
+  private canvasDirty = true;
+  private areaRetry?: ReturnType<typeof setTimeout>;
+  private destroyed = false;
+
+  constructor(options: LayerOptions) {
+    this.options = options;
+    this.motion = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+    this.reducedMotion = !!this.motion?.matches;
+    this.layer = new AreaLayer({
+      tag: 'yorkie-annotations-layer',
+      styles: layerStyles,
+      area: options.area,
+      strip: options.strip,
+      onQueue: this.queuePlace,
+    });
+    this.root = el('div', 'root');
+    this.canvas = el('canvas');
+    this.canvas.setAttribute('aria-hidden', 'true');
+    this.capture = el('div', 'capture');
+    this.capture.setAttribute('role', 'application');
+    this.capture.setAttribute('aria-roledescription', 'note position');
+    this.capture.setAttribute(
+      'aria-label',
+      'Where to pin a note. Arrow keys move the pin, Enter drops it, Escape stops annotating.',
+    );
+    this.capture.tabIndex = -1;
+    this.crosshair = el('span', 'crosshair');
+    this.crosshair.hidden = true;
+    this.capture.append(this.crosshair);
+    this.list = el('ol', 'markers');
+    this.list.setAttribute('aria-label', 'Notes on this page');
+    this.noteCard = new NoteCard({
+      close: () => this.closeCard(true),
+      replay: (play) => this.setReplay(play),
+      resolve: (resolved) => this.resolve(resolved),
+      remove: () => this.remove(),
+      reply: (text) =>
+        this.openId ? this.options.reply(this.openId, text) : false,
+      say: (text) => this.options.say(text),
+    });
+    this.noteCard.el.id = 'note-card';
+    this.compose = new ComposeCard({
+      post: (name, text) => this.post(name, text),
+      discard: () => this.discard(true),
+    });
+    this.root.append(
+      this.canvas,
+      this.capture,
+      this.list,
+      this.noteCard.el,
+      this.compose.el,
+    );
+    this.layer.shadow.append(this.root);
+
+    window.addEventListener('resize', this.onResize);
+    window.addEventListener('scroll', this.onScroll, {
+      capture: true,
+      passive: true,
+    });
+    window.addEventListener('pointerup', this.onUp, true);
+    window.addEventListener('blur', this.onBlur);
+    this.motion?.addEventListener?.('change', this.onMotion);
+    document.addEventListener('keydown', this.onKey, true);
+    document.addEventListener('pointermove', this.onHover, {
+      capture: true,
+      passive: true,
+    });
+    this.capture.addEventListener('pointerdown', this.onDown);
+    this.capture.addEventListener('pointermove', this.onMove);
+    this.capture.addEventListener('pointerup', this.onUp);
+    this.capture.addEventListener('pointercancel', this.onUp);
+    this.capture.addEventListener('lostpointercapture', this.onUp);
+    this.capture.addEventListener('keydown', this.onCaptureKey);
+    this.capture.addEventListener('focus', this.onCaptureFocus);
+    this.capture.addEventListener('blur', () => (this.crosshair.hidden = true));
+    this.kick();
+  }
+
+  /**
+   * `host` is the layer's element on the page.
+   */
+  get host(): HTMLElement {
+    return this.layer.host;
+  }
+
+  /**
+   * `setNotes` takes the notes, read through `readNotes`, and redraws.
+   */
+  setNotes(notes: Array<NoteView>): void {
+    if (this.destroyed) return;
+    this.notes = notes;
+    this.byId = new Map(notes.map((n) => [n.id, n]));
+    for (const note of notes) {
+      if (!this.bounds.has(note.strokes)) {
+        this.bounds.set(note.strokes, boundsOf(note.strokes));
+      }
+    }
+    this.renderMarkers();
+    if (this.openId) {
+      const open = this.byId.get(this.openId);
+      if (open) {
+        this.showCard(open);
+      } else {
+        this.closeCard(false);
+        this.options.say('The note was deleted.');
+      }
+    }
+    this.canvasDirty = true;
+    this.kick();
+  }
+
+  /**
+   * `setVisitors` takes the other visitors, read through `readVisitor`,
+   * and draws the notes they are sketching now.
+   */
+  setVisitors(visitors: Array<{ clientID: string; visitor: Visitor }>): void {
+    if (this.destroyed) return;
+    this.visitors = visitors;
+    const seen = new Set<string>();
+    for (const { clientID, visitor } of visitors) {
+      if (!visitor.draft) continue;
+      seen.add(clientID);
+      let tag = this.tags.get(clientID);
+      if (!tag) {
+        tag = el('span', 'tag');
+        tag.setAttribute('aria-hidden', 'true');
+        this.tags.set(clientID, tag);
+        this.root.insertBefore(tag, this.noteCard.el);
+      }
+      tag.textContent = `${visitor.name} is annotating`;
+      tag.style.setProperty('--c', visitor.color);
+      tag.style.setProperty('--t', textOn(visitor.color));
+    }
+    for (const [id, tag] of this.tags) {
+      if (seen.has(id)) continue;
+      tag.remove();
+      this.tags.delete(id);
+    }
+    this.placeTags();
+    this.canvasDirty = true;
+    this.kick();
+  }
+
+  /**
+   * `setShown` shows or hides every note and peers' sketches. The
+   * visitor's own draft stays.
+   */
+  setShown(shown: boolean): void {
+    this.shown = shown;
+    this.root.classList.toggle('hide-notes', !shown);
+    if (!shown && this.openId) this.closeCard(false);
+    this.canvasDirty = true;
+    this.kick();
+  }
+
+  /**
+   * `setAnnotating` turns the capture layer on or off. With `focus`, it
+   * takes keyboard focus for the keyboard pin.
+   */
+  setAnnotating(annotating: boolean, focus = false): void {
+    annotating = annotating && this.options.canDraw;
+    if (annotating !== this.annotating) {
+      this.annotating = annotating;
+      this.root.classList.toggle('annotating', annotating);
+      this.capture.tabIndex = annotating ? 0 : -1;
+      if (!annotating) {
+        this.endStroke();
+        this.erasing = undefined;
+        this.setPassing(false);
+      }
+    }
+    if (annotating && focus) this.capture.focus({ preventScroll: true });
+  }
+
+  /**
+   * `setPen` picks what the next stroke draws with.
+   */
+  setPen(pen: Pen): void {
+    this.pen = pen;
+    this.root.classList.toggle('eraser', pen.tool === 'eraser');
+  }
+
+  /**
+   * `setTheme` copies the widget's board tokens, so a host's theme on the
+   * widget reaches the cards.
+   */
+  setTheme(vars: Record<string, string>): void {
+    for (const [name, value] of Object.entries(vars)) {
+      if (value) this.root.style.setProperty(name, value);
+    }
+  }
+
+  /**
+   * `refreshArea` looks `area` up again, after its selector changed.
+   */
+  refreshArea(): void {
+    this.layer.currentArea(true);
+    this.queuePlace();
+  }
+
+  /**
+   * `encodedDraft` is the draft as presence carries it, or null.
+   */
+  encodedDraft(): SentDraft {
+    const draft = this.currentDraft();
+    return draft ? encodeDraft(draft) : null;
+  }
+
+  /**
+   * `restore` puts a note the server refused back as the draft, with its
+   * text in the compose card.
+   */
+  restore(input: PostInput): void {
+    this.draft = { x: input.x, y: input.y, strokes: input.strokes };
+    this.draftDirty = true;
+    this.openCompose(false);
+    if (!this.compose.text) this.compose.text = input.text;
+    this.canvasDirty = true;
+    this.kick();
+  }
+
+  /**
+   * `destroy` removes the layer and every listener.
+   */
+  destroy(): void {
+    if (this.destroyed) return;
+    this.destroyed = true;
+    cancelAnimationFrame(this.frame);
+    clearTimeout(this.areaRetry);
+    window.removeEventListener('resize', this.onResize);
+    window.removeEventListener('scroll', this.onScroll, true);
+    window.removeEventListener('pointerup', this.onUp, true);
+    window.removeEventListener('blur', this.onBlur);
+    this.motion?.removeEventListener?.('change', this.onMotion);
+    document.removeEventListener('keydown', this.onKey, true);
+    document.removeEventListener('pointermove', this.onHover, true);
+    this.noteCard.hide();
+    this.layer.destroy();
+  }
+
+  // --- Markers and cards ---------------------------------------------
+
+  private renderMarkers(): void {
+    const seen = new Set<string>();
+    this.notes.forEach((note, index) => {
+      seen.add(note.id);
+      let marker = this.markers.get(note.id);
+      if (!marker) {
+        const li = el('li');
+        const button = el('button', 'marker');
+        button.type = 'button';
+        button.setAttribute('aria-controls', 'note-card');
+        button.addEventListener('click', (event) => {
+          if (this.openId === note.id) this.closeCard(false);
+          else this.openCard(note.id, event.detail === 0);
+        });
+        li.append(button);
+        marker = { li, button };
+        this.markers.set(note.id, marker);
+      }
+      const { li, button } = marker;
+      button.textContent = String(note.number);
+      button.style.setProperty('--c', note.color);
+      button.style.setProperty('--t', textOn(note.color));
+      button.classList.toggle('resolved', note.resolved);
+      button.setAttribute('aria-expanded', String(this.openId === note.id));
+      const excerpt = note.text
+        ? `: ${[...note.text].slice(0, 80).join('')}`
+        : ', a sketch';
+      button.setAttribute(
+        'aria-label',
+        `Note ${note.number} by ${note.name}${note.resolved ? ', resolved' : ''}${excerpt}`,
+      );
+      button.title = note.text
+        ? [...note.text].slice(0, 120).join('')
+        : `Sketch by ${note.name}`;
+      const at = this.list.children[index];
+      if (at !== li) this.list.insertBefore(li, at ?? null);
+    });
+    for (const [id, marker] of this.markers) {
+      if (seen.has(id)) continue;
+      if (marker.li.contains(this.layer.shadow.activeElement)) {
+        this.options.focusStrip();
+      }
+      marker.li.remove();
+      this.markers.delete(id);
+    }
+    this.placeMarkers();
+  }
+
+  /**
+   * `markerPoint` is where a note's marker sits, in area pixels: at its
+   * anchor, or beside a sketch's box, kept inside the area.
+   */
+  private markerPoint(x: number, y: number, sketch: boolean) {
+    const { width, height } = this.layer;
+    let px = fromUnit(x, width) + (sketch ? sketchOffset : 0);
+    let py = fromUnit(y, height) - (sketch ? sketchOffset : 0);
+    px = Math.min(
+      Math.max(px, markerRadius),
+      Math.max(markerRadius, width - markerRadius),
+    );
+    py = Math.min(
+      Math.max(py, markerRadius),
+      Math.max(markerRadius, height - markerRadius),
+    );
+    return { x: px, y: py };
+  }
+
+  private placeMarkers(): void {
+    const width = this.layer.width;
+    this.list.hidden = !(width > 0);
+    for (const note of this.notes) {
+      const marker = this.markers.get(note.id);
+      if (!marker) continue;
+      const at = this.markerPoint(note.x, note.y, note.strokes.length > 0);
+      marker.li.style.transform = `translate(${at.x}px, ${at.y}px)`;
+      marker.button.classList.toggle(
+        'drift',
+        drift(note.w, width) > driftLimit,
+      );
+    }
+    this.placeTags();
+    this.placeCards();
+  }
+
+  private placeTags(): void {
+    for (const { clientID, visitor } of this.visitors) {
+      const tag = this.tags.get(clientID);
+      if (!tag || !visitor.draft) continue;
+      const { x, y } = visitor.draft;
+      const at = this.markerPoint(x, y, visitor.draft.strokes.length > 0);
+      tag.style.left = `${at.x}px`;
+      tag.style.top = `${at.y}px`;
+    }
+  }
+
+  private openCard(id: string, focus: boolean): void {
+    const note = this.byId.get(id);
+    if (!note) return;
+    if (this.openId && this.openId !== id) {
+      this.markers
+        .get(this.openId)
+        ?.button.setAttribute('aria-expanded', 'false');
+    }
+    this.openId = id;
+    this.replay = undefined;
+    this.markers.get(id)?.button.setAttribute('aria-expanded', 'true');
+    this.showCard(note);
+    this.placeCards();
+    this.canvasDirty = true;
+    this.kick();
+    // A dialog takes focus when it opens; a pointer click leaves the
+    // marker focused for a second click to close.
+    if (focus) this.noteCard.el.focus({ preventScroll: true });
+  }
+
+  private showCard(note: NoteView): void {
+    const width = this.layer.width;
+    this.noteCard.show(note, {
+      playing: this.replay?.id === note.id,
+      canReplay: note.strokes.length > 0 && !this.reducedMotion,
+      drift:
+        drift(note.w, width) > driftLimit
+          ? { drawn: note.w, now: width }
+          : undefined,
+    });
+  }
+
+  /**
+   * `closeCard` closes the note card, and with `refocus` moves focus back
+   * to its marker.
+   */
+  private closeCard(refocus: boolean): void {
+    const id = this.openId;
+    if (!id) return;
+    const inside = this.noteCard.el.contains(this.layer.shadow.activeElement);
+    this.openId = undefined;
+    this.replay = undefined;
+    this.noteCard.hide();
+    const marker = this.markers.get(id)?.button;
+    marker?.setAttribute('aria-expanded', 'false');
+    if ((refocus || inside) && marker) marker.focus({ preventScroll: true });
+    this.canvasDirty = true;
+    this.kick();
+  }
+
+  /**
+   * `placeCards` puts each open card beside its anchor, flipped to the
+   * other side when it would leave the viewport, or docked to the bottom
+   * of a phone's screen.
+   */
+  private placeCards(): void {
+    const docked = window.innerWidth < dockWidth;
+    const rect = this.layer.rect();
+    const note = this.openId ? this.byId.get(this.openId) : undefined;
+    if (note) {
+      const at = this.markerPoint(note.x, note.y, note.strokes.length > 0);
+      this.placeCard(this.noteCard.el, at, rect, docked);
+    }
+    const draft = this.currentDraft();
+    if (this.compose.isOpen && draft) {
+      const at = this.markerPoint(draft.x, draft.y, draft.strokes.length > 0);
+      this.placeCard(this.compose.el, at, rect, docked);
+    }
+  }
+
+  private placeCard(
+    card: HTMLElement,
+    at: { x: number; y: number },
+    rect: { left: number; width: number },
+    docked: boolean,
+  ): void {
+    card.classList.toggle('docked', docked);
+    if (docked) {
+      card.style.left = '';
+      card.style.top = '';
+      return;
+    }
+    const width = card.offsetWidth || 320;
+    const view = window.innerWidth;
+    let left = at.x + cardGap;
+    if (rect.left + left + width > view - 8) left = at.x - cardGap - width;
+    left = Math.max(
+      8 - rect.left,
+      Math.min(left, view - 8 - rect.left - width),
+    );
+    card.style.left = `${left}px`;
+    card.style.top = `${Math.max(0, at.y - 16)}px`;
+  }
+
+  private setReplay(play: boolean): void {
+    const note = this.openId ? this.byId.get(this.openId) : undefined;
+    if (!play || !note || note.strokes.length === 0 || this.reducedMotion) {
+      this.replay = undefined;
+      this.noteCard.setPlaying(false);
+    } else {
+      this.replay = {
+        id: note.id,
+        timeline: timelineOf(note.strokes),
+        start: performance.now(),
+        t: 0,
+      };
+      this.noteCard.setPlaying(true);
+    }
+    this.canvasDirty = true;
+    this.kick();
+  }
+
+  private resolve(resolved: boolean): void {
+    const id = this.openId;
+    if (!id) return;
+    if (!this.options.resolve(id, resolved)) {
+      this.noteCard.setError('Couldn’t change the note. Try again.');
+      return;
+    }
+    this.options.say(resolved ? 'Note resolved.' : 'Note reopened.');
+  }
+
+  private remove(): boolean {
+    const id = this.openId;
+    if (!id || !this.options.remove(id)) return false;
+    this.closeCard(false);
+    this.options.say('Note deleted.');
+    this.options.focusStrip();
+    return true;
+  }
+
+  // --- The draft -----------------------------------------------------
+
+  /**
+   * `currentDraft` is the draft with the stroke being drawn, if any.
+   */
+  private currentDraft(): Draft | undefined {
+    const live = this.live?.stroke;
+    if (!live) return this.draft;
+    const strokes = [...(this.draft?.strokes ?? []), live];
+    const anchor = anchorOf(strokes)!;
+    return { x: anchor.x, y: anchor.y, strokes };
+  }
+
+  private pointCount(): number {
+    let n = this.live ? this.live.stroke.points.length / 2 : 0;
+    for (const s of this.draft?.strokes ?? []) n += s.points.length / 2;
+    return n;
+  }
+
+  private full(): void {
+    if (this.fullSaid) return;
+    this.fullSaid = true;
+    this.compose.setError(
+      `A note holds ${maxStrokes} strokes and ${maxPoints} points at most. Post it, or erase some strokes.`,
+    );
+    this.options.say('This note is full.');
+  }
+
+  private changed(): void {
+    this.draftDirty = true;
+    this.canvasDirty = true;
+    this.kick();
+  }
+
+  /**
+   * `openCompose` shows the compose card beside the draft and, with
+   * `focus`, moves focus to its text.
+   */
+  private openCompose(focus: boolean): void {
+    const wasOpen = this.compose.isOpen;
+    const { saved, fallback } = this.options.names();
+    this.compose.open(saved, fallback);
+    this.placeCards();
+    if (focus && !wasOpen) this.compose.focus();
+  }
+
+  private post(name: string, text: string): boolean {
+    const draft = this.currentDraft();
+    if (!draft) return false;
+    if (text.length > textMax) {
+      this.compose.setError(
+        `Shorten your note to ${textMax} characters first.`,
+      );
+      return false;
+    }
+    if (draft.strokes.length === 0 && !text.trim()) {
+      this.compose.setError('Write a note first.');
+      this.compose.focus();
+      return false;
+    }
+    const posted = this.options.post({
+      name,
+      text,
+      x: draft.x,
+      y: draft.y,
+      w: Math.round(this.layer.width),
+      strokes: draft.strokes,
+    });
+    if (!posted) {
+      this.compose.setError('Couldn’t post your note. Try again.');
+      return false;
+    }
+    // The post cleared the draft from presence in the same update.
+    this.draft = undefined;
+    this.live = undefined;
+    this.draftDirty = false;
+    this.fullSaid = false;
+    this.compose.close();
+    this.canvasDirty = true;
+    this.kick();
+    this.options.onAnnotateEnd();
+    return true;
+  }
+
+  /**
+   * `discard` drops the draft and its compose card.
+   */
+  private discard(announce: boolean): void {
+    if (!this.draft && !this.live) return;
+    const inside = this.compose.el.contains(this.layer.shadow.activeElement);
+    this.draft = undefined;
+    this.live = undefined;
+    this.erasing = undefined;
+    this.fullSaid = false;
+    this.compose.close();
+    this.changed();
+    if (announce) this.options.say('Note discarded.');
+    if (inside) {
+      if (this.annotating) this.capture.focus({ preventScroll: true });
+      else this.options.focusStrip();
+    }
+  }
+
+  // --- Pointer and keyboard ------------------------------------------
+
+  /**
+   * `overStrip` reports whether a point lies on the widget's own boxes.
+   */
+  private overStrip(x: number, y: number): boolean {
+    const boxes = this.options.stripBoxes?.() ?? [
+      this.options.strip.getBoundingClientRect(),
+    ];
+    return boxes.some(
+      (r) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom,
+    );
+  }
+
+  private setPassing(passing: boolean): void {
+    if (passing === this.passing) return;
+    this.passing = passing;
+    this.root.classList.toggle('pass', passing);
+  }
+
+  private onHover = (event: PointerEvent) => {
+    if (this.annotating && !this.live && this.erasing === undefined) {
+      this.setPassing(this.overStrip(event.clientX, event.clientY));
+    }
+  };
+
+  /**
+   * `areaPoint` is a pointer's position in area pixels, kept inside it.
+   */
+  private areaPoint(event: { clientX: number; clientY: number }) {
+    const rect = this.layer.rect();
+    return {
+      x: Math.min(rect.width, Math.max(0, event.clientX - rect.left)),
+      y: Math.min(rect.height, Math.max(0, event.clientY - rect.top)),
+      width: rect.width,
+      height: rect.height,
+    };
+  }
+
+  private onDown = (event: PointerEvent) => {
+    if (!this.annotating || event.button !== 0 || this.live) return;
+    if (this.overStrip(event.clientX, event.clientY)) {
+      // A press with no hover before it, such as a pen tap: pass the
+      // following ones through, and hand this one to the toggle under it.
+      event.preventDefault();
+      this.setPassing(true);
+      const root = this.options.strip.shadowRoot;
+      const target = root?.elementFromPoint?.(event.clientX, event.clientY);
+      target?.closest<HTMLElement>('button')?.click();
+      return;
+    }
+    const at = this.areaPoint(event);
+    if (!(at.width > 0)) return;
+    event.preventDefault();
+    this.capture.setPointerCapture?.(event.pointerId);
+    if (this.pen.tool === 'eraser') {
+      this.erasing = event.pointerId;
+      this.eraseAt(at.x, at.y);
+      return;
+    }
+    if (
+      (this.draft?.strokes.length ?? 0) >= maxStrokes ||
+      this.pointCount() >= maxPoints
+    ) {
+      this.full();
+      return;
+    }
+    const now = performance.now();
+    const gap = this.draft?.strokes.length ? now - this.lastEnd : 0;
+    this.live = {
+      stroke: {
+        color: this.pen.color,
+        size: this.pen.size,
+        points: [toUnit(at.x, at.width), toUnit(at.y, at.height)],
+        dts: [Math.round(gap)],
+      },
+      pointerId: event.pointerId,
+      last: now,
+      startX: at.x,
+      startY: at.y,
+      lastX: at.x,
+      lastY: at.y,
+      moved: false,
+    };
+    this.changed();
+  };
+
+  private onMove = (event: PointerEvent) => {
+    if (this.erasing === event.pointerId) {
+      const at = this.areaPoint(event);
+      this.eraseAt(at.x, at.y);
+      return;
+    }
+    const live = this.live;
+    if (!live || live.pointerId !== event.pointerId) return;
+    const coalesced = event.getCoalescedEvents?.() ?? [];
+    const now = performance.now();
+    for (const e of coalesced.length ? coalesced : [event]) {
+      const at = this.areaPoint(e);
+      if (Math.hypot(at.x - live.lastX, at.y - live.lastY) < pointSpacing) {
+        continue;
+      }
+      if (Math.hypot(at.x - live.startX, at.y - live.startY) > clickSlop) {
+        live.moved = true;
+      }
+      if (this.pointCount() >= maxPoints) {
+        this.full();
+        break;
+      }
+      live.stroke.points.push(toUnit(at.x, at.width), toUnit(at.y, at.height));
+      live.stroke.dts.push(Math.round(now - live.last));
+      live.last = now;
+      live.lastX = at.x;
+      live.lastY = at.y;
+    }
+    this.changed();
+  };
+
+  private onUp = (event: Event) => {
+    const id = (event as PointerEvent).pointerId;
+    if (
+      this.erasing !== undefined &&
+      (id === undefined || id === this.erasing)
+    ) {
+      this.erasing = undefined;
+    }
+    if (!this.live || (id !== undefined && id !== this.live.pointerId)) return;
+    this.endStroke();
+  };
+
+  private onBlur = () => {
+    this.erasing = undefined;
+    this.endStroke();
+  };
+
+  /**
+   * `endStroke` finishes the stroke being drawn. A press that never moved
+   * drops a pin on an empty draft and a dot on a sketch.
+   */
+  private endStroke(): void {
+    const live = this.live;
+    if (!live) return;
+    this.live = undefined;
+    this.lastEnd = performance.now();
+    const stroke = live.stroke;
+    if (!live.moved) {
+      if (!this.draft || this.draft.strokes.length === 0) {
+        this.draft = { x: stroke.points[0], y: stroke.points[1], strokes: [] };
+        this.changed();
+        this.openCompose(true);
+        this.options.say('Pin dropped. Write your note.');
+        return;
+      }
+      stroke.points = stroke.points.slice(0, 2);
+      stroke.dts = stroke.dts.slice(0, 1);
+    }
+    const strokes = [...(this.draft?.strokes ?? []), stroke];
+    const anchor = anchorOf(strokes)!;
+    this.draft = { x: anchor.x, y: anchor.y, strokes };
+    this.changed();
+    this.openCompose(true);
+  }
+
+  private eraseAt(x: number, y: number): void {
+    const draft = this.draft;
+    if (!draft || draft.strokes.length === 0) return;
+    const { width, height } = this.layer;
+    const kept = draft.strokes.filter(
+      (s) => !touchesStroke(s, x, y, width, height, eraserReach),
+    );
+    if (kept.length === draft.strokes.length) return;
+    // Erasing the last stroke leaves a pin where the sketch was.
+    const anchor = anchorOf(kept) ?? { x: draft.x, y: draft.y };
+    this.draft = { x: anchor.x, y: anchor.y, strokes: kept };
+    this.fullSaid = false;
+    this.compose.setError('');
+    this.changed();
+  }
+
+  private onCaptureFocus = () => {
+    if (!this.keyPin) {
+      // The middle of the part of the area on screen.
+      const rect = this.layer.rect();
+      const left = Math.max(0, -rect.left);
+      const top = Math.max(0, -rect.top);
+      const right = Math.min(rect.width, window.innerWidth - rect.left);
+      const bottom = Math.min(rect.height, window.innerHeight - rect.top);
+      this.keyPin = {
+        x: Math.max(0, (left + right) / 2),
+        y: Math.max(0, (top + bottom) / 2),
+      };
+    }
+    this.placeCrosshair();
+    this.crosshair.hidden = false;
+  };
+
+  private placeCrosshair(): void {
+    if (!this.keyPin) return;
+    this.crosshair.style.transform = `translate(${this.keyPin.x}px, ${this.keyPin.y}px)`;
+  }
+
+  private onCaptureKey = (event: KeyboardEvent) => {
+    if (!this.annotating || !this.keyPin) return;
+    const step = event.shiftKey ? keyStep * 5 : keyStep;
+    const { width, height } = this.layer;
+    const moves: Record<string, [number, number]> = {
+      ArrowLeft: [-step, 0],
+      ArrowRight: [step, 0],
+      ArrowUp: [0, -step],
+      ArrowDown: [0, step],
+    };
+    const move = moves[event.key];
+    if (move) {
+      event.preventDefault();
+      this.keyPin = {
+        x: Math.min(width, Math.max(0, this.keyPin.x + move[0])),
+        y: Math.min(height, Math.max(0, this.keyPin.y + move[1])),
+      };
+      this.placeCrosshair();
+      return;
+    }
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    event.preventDefault();
+    if (!this.draft || this.draft.strokes.length === 0) {
+      this.draft = {
+        x: toUnit(this.keyPin.x, width),
+        y: toUnit(this.keyPin.y, height),
+        strokes: [],
+      };
+      this.changed();
+    }
+    this.openCompose(false);
+    this.compose.focus();
+  };
+
+  private onKey = (event: KeyboardEvent) => {
+    if (event.key !== 'Escape' || event.isComposing) return;
+    if (this.openId) {
+      // Focus goes back to the marker only from inside the card.
+      event.preventDefault();
+      this.closeCard(false);
+    } else if (this.draft || this.live) {
+      event.preventDefault();
+      this.discard(true);
+    } else if (this.annotating) {
+      event.preventDefault();
+      this.options.onAnnotateEnd();
+    }
+  };
+
+  // --- Frames --------------------------------------------------------
+
+  private queuePlace = () => {
+    if (this.destroyed) return;
+    this.placeQueued = true;
+    this.kick();
+  };
+
+  private onResize = () => {
+    this.queuePlace();
+    this.canvasDirty = true;
+  };
+
+  private onScroll = () => {
+    this.queuePlace();
+    this.canvasDirty = true;
+  };
+
+  private onMotion = () => {
+    this.reducedMotion = !!this.motion?.matches;
+    if (this.reducedMotion) this.setReplay(false);
+    const open = this.openId ? this.byId.get(this.openId) : undefined;
+    if (open) this.showCard(open);
+  };
+
+  private kick(): void {
+    if (this.destroyed || this.frame) return;
+    this.frame = requestAnimationFrame(this.tick);
+  }
+
+  private tick = (now: number) => {
+    this.frame = 0;
+    if (this.destroyed) return;
+    if (this.placeQueued) {
+      this.placeQueued = false;
+      const resized = this.layer.place();
+      this.placeMarkers();
+      // An area that is not on the page yet is looked up again soon.
+      if (!this.layer.area && !this.areaRetry) {
+        this.areaRetry = setTimeout(() => {
+          this.areaRetry = undefined;
+          this.queuePlace();
+        }, areaRetry);
+      }
+      if (resized) {
+        this.canvasDirty = true;
+        const open = this.openId ? this.byId.get(this.openId) : undefined;
+        if (open) this.showCard(open);
+      }
+    }
+    let more = this.pump(now);
+    if (this.replay) {
+      const t = now - this.replay.start;
+      if (t >= this.replay.timeline.duration) {
+        this.replay = undefined;
+        this.noteCard.setPlaying(false);
+      } else {
+        this.replay.t = t;
+        more = true;
+      }
+      this.canvasDirty = true;
+    }
+    if (this.canvasDirty) this.draw();
+    if (more) this.kick();
+  };
+
+  /**
+   * `pump` sends the draft when it changed, at most every `sendInterval`,
+   * and reports whether it needs more frames.
+   */
+  private pump(now: number): boolean {
+    if (!this.draftDirty) return false;
+    if (now - this.sentAt < sendInterval) return true;
+    this.draftDirty = false;
+    this.sentAt = now;
+    this.options.sendDraft(this.encodedDraft());
+    return false;
+  }
+
+  // --- Drawing -------------------------------------------------------
+
+  private hasSketch(): boolean {
+    if (this.live || this.draft?.strokes.length) return true;
+    if (!this.shown) return false;
+    if (
+      this.notes.some(
+        (n) => n.strokes.length && (!n.resolved || n.id === this.openId),
+      )
+    ) {
+      return true;
+    }
+    return this.visitors.some((v) => v.visitor.draft?.strokes.length);
+  }
+
+  /**
+   * `draw` redraws every sketch on screen: the notes (a resolved one only
+   * while its card is open, the open one up to its replay time), peers'
+   * drafts, then the visitor's own. The canvas is released when there is
+   * nothing to draw.
+   */
+  private draw(): void {
+    this.canvasDirty = false;
+    const canvas = this.canvas;
+    const rect = this.layer.rect();
+    if (!(rect.width > 0) || !this.hasSketch()) {
+      canvas.width = 0;
+      canvas.height = 0;
+      return;
+    }
+    const dpr = window.devicePixelRatio || 1;
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    if (canvas.width !== Math.round(w * dpr))
+      canvas.width = Math.round(w * dpr);
+    if (canvas.height !== Math.round(h * dpr)) {
+      canvas.height = Math.round(h * dpr);
+    }
+    canvas.style.width = `${w}px`;
+    canvas.style.height = `${h}px`;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(rect.left, rect.top, rect.width, rect.height);
+    ctx.clip();
+    const box: Box = rect;
+    if (this.shown) {
+      for (const note of this.notes) {
+        const open = note.id === this.openId;
+        if (note.resolved && !open) continue;
+        if (!this.onScreen(this.bounds.get(note.strokes), box, w, h)) continue;
+        const replay = this.replay?.id === note.id ? this.replay : undefined;
+        note.strokes.forEach((stroke, i) =>
+          drawStroke(ctx, stroke, box, replay?.timeline.times[i], replay?.t),
+        );
+      }
+      for (const { visitor } of this.visitors) {
+        for (const stroke of visitor.draft?.strokes ?? []) {
+          drawStroke(ctx, stroke, box);
+        }
+      }
+    }
+    for (const stroke of this.currentDraft()?.strokes ?? []) {
+      drawStroke(ctx, stroke, box);
+    }
+    ctx.restore();
+  }
+
+  /**
+   * `onScreen` reports whether a sketch's box, plus a thick stroke's
+   * margin, meets the viewport.
+   */
+  private onScreen(
+    bounds: Bounds | undefined,
+    box: Box,
+    w: number,
+    h: number,
+  ): boolean {
+    if (!bounds) return false;
+    const pad = 8;
+    const left = box.left + fromUnit(bounds.minX, box.width) - pad;
+    const right = box.left + fromUnit(bounds.maxX, box.width) + pad;
+    const top = box.top + fromUnit(bounds.minY, box.height) - pad;
+    const bottom = box.top + fromUnit(bounds.maxY, box.height) + pad;
+    return right >= 0 && left <= w && bottom >= 0 && top <= h;
+  }
+}

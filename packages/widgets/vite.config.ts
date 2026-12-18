@@ -12,6 +12,7 @@ declare global {
         'yorkie-comments': YorkieComments;
         'yorkie-counter': YorkieCounter;
         'yorkie-presence': YorkiePresence;
+        'yorkie-annotations': YorkieAnnotations;
     }
 }
 `;
