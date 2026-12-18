@@ -71,6 +71,12 @@ const keyStep = 10;
 export const dockWidth = 560;
 // A card opens this far (px) beside its marker.
 const cardGap = 22;
+// Space (px) kept around a sketch's box when a card or a scroll avoids it.
+const sketchPad = 8;
+// Space (px) kept between the viewport's edges and a card or a tag.
+const edge = 8;
+// How far (px) right of its anchor a peer's "is annotating" tag starts.
+const tagGap = 10;
 // A sketch's marker sits this far (px) outside its box's top-right corner.
 const sketchOffset = 12;
 // Half a marker (px): markers are kept this far inside the area.
@@ -357,6 +363,8 @@ export class AnnotationsLayer {
       this.annotating = annotating;
       this.root.classList.toggle('annotating', annotating);
       this.capture.tabIndex = annotating ? 0 : -1;
+      // The pen row shows or hides with annotate mode: cut it out next frame.
+      this.queuePlace();
       if (!annotating) {
         this.endStroke();
         this.erasing = undefined;
@@ -521,14 +529,38 @@ export class AnnotationsLayer {
     this.placeCards();
   }
 
+  /**
+   * `placeTags` puts each "is annotating" tag above and right of its
+   * draft's anchor, kept inside the viewport: across always, and up and
+   * down while the anchor is on screen, so a tag still follows a draft
+   * scrolled away.
+   */
   private placeTags(): void {
+    const rect = this.layer.rect();
+    const view = viewport();
     for (const { clientID, visitor } of this.visitors) {
       const tag = this.tags.get(clientID);
       if (!tag || !visitor.draft) continue;
       const { x, y } = visitor.draft;
       const at = this.markerPoint(x, y, visitor.draft.strokes.length > 0);
-      tag.style.left = `${at.x}px`;
-      tag.style.top = `${at.y}px`;
+      const width = tag.offsetWidth;
+      const height = tag.offsetHeight;
+      const left = clamp(
+        at.x + tagGap,
+        edge - rect.left,
+        view.width - edge - rect.left - width,
+      );
+      let top = at.y - height;
+      const anchorY = rect.top + at.y;
+      if (anchorY >= 0 && anchorY <= view.height) {
+        top = clamp(
+          top,
+          edge - rect.top,
+          view.height - edge - rect.top - height,
+        );
+      }
+      tag.style.left = `${left}px`;
+      tag.style.top = `${top}px`;
     }
   }
 
@@ -545,11 +577,52 @@ export class AnnotationsLayer {
     this.markers.get(id)?.button.setAttribute('aria-expanded', 'true');
     this.showCard(note);
     this.placeCards();
+    this.revealSketch(note);
     this.canvasDirty = true;
     this.kick();
     // A dialog takes focus when it opens; a pointer click leaves the
     // marker focused for a second click to close.
     if (focus) this.noteCard.el.focus({ preventScroll: true });
+  }
+
+  /**
+   * `sketchBox` is the box around `strokes` in area pixels, padded, or
+   * undefined for a pin.
+   */
+  private sketchBox(strokes: Array<Stroke>): Bounds | undefined {
+    const units = this.bounds.get(strokes) ?? boundsOf(strokes);
+    if (!units) return undefined;
+    const { width, height } = this.layer;
+    return {
+      minX: fromUnit(units.minX, width) - sketchPad,
+      minY: fromUnit(units.minY, height) - sketchPad,
+      maxX: fromUnit(units.maxX, width) + sketchPad,
+      maxY: fromUnit(units.maxY, height) + sketchPad,
+    };
+  }
+
+  /**
+   * `revealSketch` scrolls a sketch that a docked card covers up into the
+   * space above the card, as far as the page scrolls and without moving
+   * the sketch's top off screen. What it cannot reveal, the card's shrink
+   * during replay does.
+   */
+  private revealSketch(note: NoteView): void {
+    const card = this.noteCard.el;
+    if (card.hidden || !card.classList.contains('docked')) return;
+    const box = this.sketchBox(note.strokes);
+    if (!box) return;
+    const rect = this.layer.rect();
+    const free = card.getBoundingClientRect().top - edge;
+    const delta = Math.min(
+      rect.top + box.maxY - free,
+      rect.top + box.minY - edge,
+    );
+    if (!(delta > 0)) return;
+    window.scrollBy({
+      top: delta,
+      behavior: this.reducedMotion ? 'auto' : 'smooth',
+    });
   }
 
   private showCard(note: NoteView): void {
@@ -597,19 +670,28 @@ export class AnnotationsLayer {
     const note = this.openId ? this.byId.get(this.openId) : undefined;
     if (note) {
       const at = this.markerPoint(note.x, note.y, note.strokes.length > 0);
-      this.placeCard(this.noteCard.el, at, rect, docked);
+      const box = this.sketchBox(note.strokes);
+      this.placeCard(this.noteCard.el, at, box, rect, docked);
     }
     const draft = this.currentDraft();
     if (this.compose.isOpen && draft) {
       const at = this.markerPoint(draft.x, draft.y, draft.strokes.length > 0);
-      this.placeCard(this.compose.el, at, rect, docked);
+      const box = this.sketchBox(draft.strokes);
+      this.placeCard(this.compose.el, at, box, rect, docked);
     }
   }
 
+  /**
+   * `placeCard` puts a card beside its marker and clear of its sketch's
+   * `box`: right of both, else left of both, else, when neither side has
+   * room, below or above the sketch. Only when none fits does it cover
+   * the sketch. All in area pixels, kept inside the viewport.
+   */
   private placeCard(
     card: HTMLElement,
     at: { x: number; y: number },
-    rect: { left: number; top: number; width: number },
+    box: Bounds | undefined,
+    rect: { left: number; top: number },
     docked: boolean,
   ): void {
     card.classList.toggle('docked', docked);
@@ -618,26 +700,45 @@ export class AnnotationsLayer {
       card.style.top = '';
       return;
     }
+    const view = viewport();
     const width = card.offsetWidth || 320;
-    const view = window.innerWidth;
-    let left = at.x + cardGap;
-    if (rect.left + left + width > view - 8) left = at.x - cardGap - width;
-    left = Math.max(
-      8 - rect.left,
-      Math.min(left, view - 8 - rect.left - width),
-    );
-    card.style.left = `${left}px`;
-    // Kept inside the viewport, so a pin dropped near the bottom does not
-    // open its card below the fold, but always level with its marker, so
-    // it scrolls away with the marker instead of jumping.
-    const markerY = rect.top + at.y;
     const height = card.offsetHeight;
-    let top = Math.max(
-      8,
-      Math.min(markerY - 16, window.innerHeight - 8 - height),
-    );
-    top = Math.min(markerY - 16, Math.max(top, markerY + 16 - height));
-    card.style.top = `${top - rect.top}px`;
+    // The marker's own circle counts as part of what to keep clear.
+    const keep = {
+      minX: Math.min(at.x - markerRadius, box?.minX ?? Infinity),
+      minY: Math.min(at.y - markerRadius, box?.minY ?? Infinity),
+      maxX: Math.max(at.x + markerRadius, box?.maxX ?? -Infinity),
+      maxY: Math.max(at.y + markerRadius, box?.maxY ?? -Infinity),
+    };
+    const minLeft = edge - rect.left;
+    const maxLeft = view.width - edge - rect.left - width;
+    const minTop = edge - rect.top;
+    const maxTop = view.height - edge - rect.top - height;
+    const right = keep.maxX + cardGap - markerRadius;
+    const left = keep.minX - cardGap + markerRadius - width;
+    let x: number;
+    let y: number | undefined;
+    if (right <= maxLeft) {
+      x = right;
+    } else if (left >= minLeft) {
+      x = left;
+    } else {
+      x = at.x + cardGap;
+      const below = keep.maxY + sketchPad;
+      const above = keep.minY - sketchPad - height;
+      if (below <= maxTop) y = below;
+      else if (above >= minTop) y = above;
+    }
+    card.style.left = `${clamp(x, minLeft, maxLeft)}px`;
+    if (y === undefined) {
+      // Beside the sketch: kept inside the viewport, so a pin dropped near
+      // the bottom does not open its card below the fold, but always level
+      // with its marker, so it scrolls away with the marker instead of
+      // jumping.
+      y = clamp(at.y - 16, minTop, maxTop);
+      y = Math.min(at.y - 16, Math.max(y, at.y + 16 - height));
+    }
+    card.style.top = `${y}px`;
   }
 
   private setReplay(play: boolean): void {
@@ -653,6 +754,7 @@ export class AnnotationsLayer {
         t: 0,
       };
       this.noteCard.setPlaying(true);
+      this.revealSketch(note);
     }
     this.canvasDirty = true;
     this.kick();
@@ -786,12 +888,55 @@ export class AnnotationsLayer {
    * `overStrip` reports whether a point lies on the widget's own boxes.
    */
   private overStrip(x: number, y: number): boolean {
-    const boxes = this.options.stripBoxes?.() ?? [
-      this.options.strip.getBoundingClientRect(),
-    ];
-    return boxes.some(
+    return this.stripRects().some(
       (r) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom,
     );
+  }
+
+  private stripRects() {
+    return (
+      this.options.stripBoxes?.() ?? [
+        this.options.strip.getBoundingClientRect(),
+      ]
+    );
+  }
+
+  /**
+   * `clipStrip` cuts the widget's own boxes, the strip and its pen row,
+   * out of the capture surface while annotating, so wherever they sit over
+   * `area` they take hover, focus and clicks natively, and
+   * `elementFromPoint` finds them. The hover hand-off in `onHover` and
+   * `onDown` covers the frame before the cut is placed.
+   */
+  private clipStrip(): void {
+    const style = this.capture.style;
+    if (!this.annotating) {
+      style.removeProperty('--strip-holes');
+      return;
+    }
+    const area = this.layer.rect();
+    const { width, height } = this.layer;
+    const holes: Array<string> = [];
+    for (const r of this.stripRects()) {
+      const left = Math.max(0, r.left - area.left);
+      const top = Math.max(0, r.top - area.top);
+      const right = Math.min(width, r.right - area.left);
+      const bottom = Math.min(height, r.bottom - area.top);
+      if (!(right > left && bottom > top)) continue;
+      // Each hole is a second ring; even-odd filling leaves it out.
+      holes.push(
+        `${left}px ${top}px, ${right}px ${top}px, ${right}px ${bottom}px, ` +
+          `${left}px ${bottom}px, ${left}px ${top}px, 0 0`,
+      );
+    }
+    if (holes.length === 0) {
+      style.removeProperty('--strip-holes');
+    } else {
+      style.setProperty(
+        '--strip-holes',
+        `polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0, ${holes.join(', ')})`,
+      );
+    }
   }
 
   private setPassing(passing: boolean): void {
@@ -1085,6 +1230,7 @@ export class AnnotationsLayer {
       this.placeQueued = false;
       const resized = this.layer.place();
       this.placeMarkers();
+      this.clipStrip();
       // An area that is not on the page yet is looked up again soon.
       if (this.layer.area) {
         this.areaRetryMs = areaRetryFirst;
@@ -1219,4 +1365,23 @@ export class AnnotationsLayer {
     const bottom = box.top + fromUnit(bounds.maxY, box.height) + pad;
     return right >= 0 && left <= w && bottom >= 0 && top <= h;
   }
+}
+
+/**
+ * `clamp` keeps `value` within `min` and `max`, preferring `min` when the
+ * range is empty.
+ */
+function clamp(value: number, min: number, max: number): number {
+  return Math.max(min, Math.min(value, max));
+}
+
+/**
+ * `viewport` is the visible size of the page, without scrollbars.
+ */
+function viewport(): { width: number; height: number } {
+  const root = document.documentElement;
+  return {
+    width: root.clientWidth || window.innerWidth,
+    height: root.clientHeight || window.innerHeight,
+  };
 }

@@ -241,6 +241,7 @@ export class NoteCard {
    */
   setPlaying(playing: boolean): void {
     this.playing = playing;
+    this.el.classList.toggle('playing', playing);
     this.replayButton.replaceChildren(
       fromTemplate(playing ? stopIcon : playIcon),
       document.createTextNode(playing ? 'Stop' : 'Replay'),

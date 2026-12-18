@@ -78,6 +78,9 @@ canvas {
 .annotating .capture {
   display: block;
   pointer-events: auto;
+  /* The strip and its pen row are cut out where they sit over the area,
+     so they take hover and clicks natively. */
+  clip-path: var(--strip-holes, none);
   touch-action: none;
   cursor: ${penCursor};
 }
@@ -194,7 +197,6 @@ canvas {
   letter-spacing: 0.01em;
   white-space: nowrap;
   pointer-events: none;
-  transform: translate(10px, -100%);
 }
 
 /* Cards: the board, opened. */
@@ -231,6 +233,11 @@ canvas {
   width: auto;
   max-width: none;
   max-height: 60vh;
+}
+/* A docked card shrinks to its head and buttons while the sketch replays,
+   so a sketch the page cannot scroll above it still shows. */
+.card.docked.playing :is(.drift-note, .text, .earlier, .replies, .reply-form) {
+  display: none;
 }
 .head {
   display: flex;

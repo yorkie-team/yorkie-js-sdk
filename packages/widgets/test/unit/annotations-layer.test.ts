@@ -97,6 +97,32 @@ const note = (over: Partial<NoteInput> = {}): NoteInput => ({
 });
 
 /**
+ * `withViewport` runs `run` with the window sized `width` x `height`.
+ */
+function withViewport(width: number, height: number, run: () => void) {
+  const saved = {
+    innerWidth: Object.getOwnPropertyDescriptor(window, 'innerWidth'),
+    innerHeight: Object.getOwnPropertyDescriptor(window, 'innerHeight'),
+  };
+  Object.defineProperty(window, 'innerWidth', {
+    configurable: true,
+    value: width,
+  });
+  Object.defineProperty(window, 'innerHeight', {
+    configurable: true,
+    value: height,
+  });
+  try {
+    run();
+  } finally {
+    for (const [name, descriptor] of Object.entries(saved)) {
+      if (descriptor) Object.defineProperty(window, name, descriptor);
+      else delete (window as unknown as Record<string, unknown>)[name];
+    }
+  }
+}
+
+/**
  * `notesOf` reads `inputs` back as the layer gets them.
  */
 function notesOf(...inputs: Array<Partial<NoteInput>>) {
@@ -587,6 +613,116 @@ describe('AnnotationsLayer', () => {
     document.body.dispatchEvent(event);
     expect(event.defaultPrevented).toBe(false);
     expect($<HTMLElement>('.compose').hidden).toBe(false);
+  });
+
+  it('cuts the strip and its pen row out of the capture surface', () => {
+    // The strip sits inside the area, its pen row hanging below it.
+    const boxes = [
+      { left: 100, top: 40, right: 400, bottom: 70 },
+      { left: 100, top: 74, right: 300, bottom: 106 },
+    ];
+    const { layer, capture } = make({ stripBoxes: () => boxes });
+    expect(capture.style.getPropertyValue('--strip-holes')).toBe('');
+    layer.setAnnotating(true);
+    advance(16);
+    const holes = capture.style.getPropertyValue('--strip-holes');
+    expect(holes).toMatch(/^polygon\(evenodd, 0 0, 100% 0, 100% 100%, 0 100%/);
+    expect(holes).toContain('100px 40px, 400px 40px, 400px 70px, 100px 70px');
+    expect(holes).toContain('100px 74px, 300px 74px, 300px 106px, 100px 106px');
+    layer.setAnnotating(false);
+    advance(16);
+    expect(capture.style.getPropertyValue('--strip-holes')).toBe('');
+  });
+
+  it('keeps a peer’s tag inside the viewport at the area’s right edge', () => {
+    const { layer, $ } = make();
+    const visitors = [
+      {
+        clientID: 'b',
+        visitor: {
+          name: 'Blue Heron',
+          color: sky,
+          draft: { x: 100000, y: 50000, strokes: [] },
+        },
+      },
+    ];
+    layer.setVisitors(visitors);
+    const tag = $<HTMLElement>('.tag');
+    Object.defineProperty(tag, 'offsetWidth', { value: 140 });
+    Object.defineProperty(tag, 'offsetHeight', { value: 20 });
+    layer.setVisitors(visitors);
+    advance(16);
+    // The anchor is at 986 px; the viewport is 1024 px wide.
+    expect(tag.style.left).toBe(`${1024 - 8 - 140}px`);
+    expect(tag.style.top).toBe('480px');
+  });
+
+  it('opens a card beside its sketch, not over it', () => {
+    const { layer, $ } = make();
+    // A sketch from 600 to 900 px across, too near the right to have the
+    // card on that side of a 1024 px viewport.
+    layer.setNotes(
+      notesOf({
+        x: 90000,
+        y: 10000,
+        strokes: [stroke([60000, 10000, 90000, 20000])],
+      }),
+    );
+    advance(16);
+    layer.host.shadowRoot!.querySelector<HTMLButtonElement>('.marker')!.click();
+    const card = $<HTMLElement>('.note');
+    expect(parseFloat(card.style.left) + 320).toBeLessThanOrEqual(600);
+  });
+
+  it('opens a card below its sketch when neither side has room', () => {
+    withViewport(700, 768, () => {
+      const { layer, $ } = make();
+      // 150 to 650 px across, 100 to 200 down.
+      layer.setNotes(
+        notesOf({
+          x: 65000,
+          y: 10000,
+          strokes: [stroke([15000, 10000, 65000, 20000])],
+        }),
+      );
+      advance(16);
+      layer.host
+        .shadowRoot!.querySelector<HTMLButtonElement>('.marker')!
+        .click();
+      const card = $<HTMLElement>('.note');
+      expect(card.classList.contains('docked')).toBe(false);
+      expect(parseFloat(card.style.top)).toBeGreaterThanOrEqual(200);
+    });
+  });
+
+  it('scrolls a sketch above a docked card and shrinks the card in replay', () => {
+    withViewport(390, 800, () => {
+      const scroll = vi.spyOn(window, 'scrollBy').mockImplementation(() => {});
+      try {
+        const { layer, $ } = make();
+        const card = $<HTMLElement>('.note');
+        setRect(card, { left: 8, top: 500, width: 374, height: 292 });
+        // 100 to 300 px across, 600 to 700 down: under the docked card.
+        layer.setNotes(
+          notesOf({
+            x: 30000,
+            y: 60000,
+            strokes: [stroke([10000, 60000, 30000, 70000])],
+          }),
+        );
+        advance(16);
+        layer.host
+          .shadowRoot!.querySelector<HTMLButtonElement>('.marker')!
+          .click();
+        expect(card.classList.contains('docked')).toBe(true);
+        // The sketch's padded bottom, 708 px, goes 8 px above the card.
+        expect(scroll).toHaveBeenCalledWith({ top: 216, behavior: 'smooth' });
+        $<HTMLButtonElement>('.replay').click();
+        expect(card.classList.contains('playing')).toBe(true);
+      } finally {
+        scroll.mockRestore();
+      }
+    });
   });
 
   it('moves focus to the strip when the open note is deleted elsewhere', () => {
