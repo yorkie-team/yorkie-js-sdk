@@ -51,4 +51,16 @@ Design: [widgets.md](../../design/widgets.md)
   and kept level with the marker); a draft discarded while attaching
   stayed visible to peers (the current draft, null included, is sent once
   loaded).
+- **Round 3** (one reviewer on the round-2 fix commit, 13 tool calls).
+  Blocking, fixed: counting a draft as a reason to take Escape from the
+  bare page let an Escape meant for a host overlay discard a note kept
+  after leaving annotate mode, text included. From the bare page Escape
+  now only closes a card (without `preventDefault`, so the host sees it
+  too) or, while annotating, discards the draft. Non-blocking, left: the
+  card can overlap the viewport edge by up to 16 px when its marker is
+  within 16 px of it; one redundant `draft: null` presence write per
+  connect. Three rounds is the cap, so this last fix was not re-reviewed.
+- Lesson: each Escape fix widened or narrowed one condition and the next
+  round found the case on the other side. Write the cases as a table
+  first (where focus is × what is open × annotating) and test each row.
 

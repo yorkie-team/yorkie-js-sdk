@@ -566,9 +566,11 @@ removes whole strokes of the unposted draft within 8 px. From the keyboard,
 turning Annotate on focuses the capture layer, where the arrow keys move a
 pin (10 px, 50 px with Shift) and Enter drops it. Escape closes an open
 card, else discards the draft, else leaves annotate mode. It is taken only
-from the layer, the strip, or the bare page while one of those is there
-(Safari does not focus a clicked marker), after the host: Escape in the
-host's own fields and dialogs stays theirs.
+from the layer or the strip, after the host: Escape in the host's own
+fields and dialogs stays theirs. From the bare page it also closes an open
+card (Safari does not focus a clicked marker) or, while annotating,
+discards the draft; a draft kept after leaving annotate mode is never
+discarded by an Escape meant for a host overlay.
 
 **Recovery.** A refused write or an epoch mismatch re-attaches once, as
 the counter does. Posts are tracked by their change's client sequence

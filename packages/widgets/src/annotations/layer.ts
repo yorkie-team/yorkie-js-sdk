@@ -1025,17 +1025,18 @@ export class AnnotationsLayer {
     if (event.key !== 'Escape' || event.defaultPrevented) return;
     if (composing(event)) return;
     const path = event.composedPath();
+    const inside =
+      path.includes(this.layer.host) || path.includes(this.options.strip);
     // Safari and Firefox on macOS do not focus a clicked button, so a card
-    // opened with the mouse leaves focus on the body.
+    // opened with the mouse leaves focus on the body. From there, Escape
+    // closes the card, which loses nothing, but discards a draft only
+    // while annotating: a host overlay may be what it was meant for.
     const idle =
       !document.activeElement || document.activeElement === document.body;
-    const ours =
-      path.includes(this.layer.host) ||
-      path.includes(this.options.strip) ||
-      (idle && (this.annotating || !!this.openId || !!this.draft));
-    if (!ours) return;
+    if (!inside && !(idle && (this.annotating || this.openId))) return;
     if (this.openId) {
-      event.preventDefault();
+      // Left for the host too when it came from the bare page.
+      if (inside) event.preventDefault();
       // Focus goes back to the marker only from inside the card.
       this.closeCard(false);
     } else if (this.draft || this.live) {

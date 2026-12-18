@@ -40,7 +40,8 @@ that others watch grow live and can replay stroke by stroke. Ported from
 - [x] Docs: README section with limits, PRODUCT.md, DESIGN.md,
       `docs/design/widgets.md`, dev page
 - [x] Browser check: two pages side by side, light and dark, narrow viewport
-- [ ] Self review (up to 3 rounds), rebase, draft PR, CI
+- [x] Self review: 3 rounds, all blocking findings fixed (see lessons)
+- [ ] Rebase, draft PR, CI
 
 ## Decided
 

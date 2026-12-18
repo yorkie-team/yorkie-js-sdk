@@ -569,6 +569,26 @@ describe('AnnotationsLayer', () => {
     expect($<HTMLElement>('.note').hidden).toBe(true);
   });
 
+  it('keeps a draft on Escape from the bare page outside annotate mode', () => {
+    const { layer, capture, $ } = make();
+    layer.setAnnotating(true);
+    pointer('pointerdown', 300, 400, capture);
+    pointer('pointerup', 300, 400, capture);
+    advance(16);
+    layer.setAnnotating(false);
+    (layer.host.shadowRoot!.activeElement as HTMLElement).blur();
+    expect(document.activeElement).toBe(document.body);
+    // Meant for a host overlay: the unposted note stays.
+    const event = new KeyboardEvent('keydown', {
+      key: 'Escape',
+      bubbles: true,
+      cancelable: true,
+    });
+    document.body.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(false);
+    expect($<HTMLElement>('.compose').hidden).toBe(false);
+  });
+
   it('moves focus to the strip when the open note is deleted elsewhere', () => {
     const { layer, hooks, $ } = make();
     layer.setNotes(
