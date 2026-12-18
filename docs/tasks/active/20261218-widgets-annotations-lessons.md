@@ -40,4 +40,15 @@ Design: [widgets.md](../../design/widgets.md)
   invalid entries could take the newest 200 slots; the stroke cache's
   fingerprint read raw values. Left open (todo): overflow clipping, clock
   skew in numbering, unbounded scans, a full document.
+- **Round 2** (one reviewer on the two fix commits, 19 tool calls).
+  Blocking, fixed: the chunk-failure error phase left the session open, so
+  a stream, offline or online event set the phase back to live without the
+  layer; it now closes the session first, as `recover` does (checked in
+  Chromium with the chunk request aborted, then offline/online events, then
+  Try again). Scoping Escape broke closing a card opened by a mouse click
+  in Safari and Firefox, which leave focus on the body. Non-blocking,
+  fixed: the card jumped when its marker left the viewport (now clamped
+  and kept level with the marker); a draft discarded while attaching
+  stayed visible to peers (the current draft, null included, is sent once
+  loaded).
 

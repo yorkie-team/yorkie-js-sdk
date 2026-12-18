@@ -565,7 +565,16 @@ sketch it adds a dot. Points closer than 2 px are skipped. The eraser
 removes whole strokes of the unposted draft within 8 px. From the keyboard,
 turning Annotate on focuses the capture layer, where the arrow keys move a
 pin (10 px, 50 px with Shift) and Enter drops it. Escape closes an open
-card, else discards the draft, else leaves annotate mode.
+card, else discards the draft, else leaves annotate mode. It is taken only
+from the layer, the strip, or the bare page while one of those is there
+(Safari does not focus a clicked marker), after the host: Escape in the
+host's own fields and dialogs stays theirs.
+
+**Recovery.** A refused write or an epoch mismatch re-attaches once, as
+the counter does. Posts are tracked by their change's client sequence
+until the checkpoint passes them; the last one the server never stored
+comes back as the draft, never over a sketch in progress, and the
+announcement says how many were lost.
 
 **Reading.** Anyone with the key can write anything, so `readNotes` never
 throws and re-applies every write-time cap: ids must match the identity id
