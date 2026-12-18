@@ -82,6 +82,35 @@ describe('<yorkie-comments> without a server', () => {
     }
   });
 
+  it('shows the counts with blank leading tiles and full screen-reader text', () => {
+    const node = mount({ theme: 'light' });
+    const root = node.shadowRoot!;
+    const counts = node as unknown as {
+      setCount(kind: 'readers' | 'comments', value: number): void;
+    };
+    const faces = (kind: string) =>
+      [...root.querySelectorAll(`[data-count="${kind}"] .flap`)].map(
+        (flap) => flap.textContent,
+      );
+    counts.setCount('readers', 2);
+    counts.setCount('comments', 0);
+    expect(faces('readers')).toEqual(['', '2']);
+    expect(faces('comments')).toEqual(['', '0']);
+    expect(root.querySelector('[data-count="readers"] .flap')).toHaveProperty(
+      'className',
+      'flap blank',
+    );
+    expect(root.querySelector('[data-sr="readers"]')!.textContent).toBe(
+      '2 reading now.',
+    );
+    expect(root.querySelector('[data-sr="comments"]')!.textContent).toBe(
+      '0 comments.',
+    );
+
+    counts.setCount('comments', 12);
+    expect(faces('comments')).toEqual(['1', '2']);
+  });
+
   it('gives the thread a heading for heading navigation', () => {
     const root = mount({ theme: 'light' }).shadowRoot!;
     const section = root.querySelector('.w')!;

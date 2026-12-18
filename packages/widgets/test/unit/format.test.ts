@@ -25,11 +25,23 @@ import {
 } from '../../src/format';
 
 describe('digits', () => {
-  it('pads to two tiles and grows past 99', () => {
-    expect(digits(3)).toEqual(['0', '3']);
+  it('fills to two tiles with blanks and grows past 99', () => {
+    expect(digits(3)).toEqual(['', '3']);
     expect(digits(34)).toEqual(['3', '4']);
     expect(digits(1204)).toEqual(['1', '2', '0', '4']);
-    expect(digits(-2)).toEqual(['0', '0']);
+  });
+
+  it('never pads with a zero, and the last tile always shows a figure', () => {
+    expect(digits(2)).not.toContain('0');
+    expect(digits(0)).toEqual(['', '0']);
+    expect(digits(-2)).toEqual(['', '0']);
+    expect(digits(10)).toEqual(['1', '0']);
+    expect(digits(100)).toEqual(['1', '0', '0']);
+  });
+
+  it('pads to a longer minimum with blanks', () => {
+    expect(digits(7, 4)).toEqual(['', '', '', '7']);
+    expect(digits(1204, 2)).toEqual(['1', '2', '0', '4']);
   });
 });
 
@@ -37,8 +49,8 @@ describe('viewFaces', () => {
   const face = (n: number) => viewFaces(n).join('');
 
   it('shows every digit, at least two, up to 999,999', () => {
-    expect(viewFaces(0)).toEqual(['0', '0']);
-    expect(viewFaces(7)).toEqual(['0', '7']);
+    expect(viewFaces(0)).toEqual(['', '0']);
+    expect(viewFaces(7)).toEqual(['', '7']);
     expect(viewFaces(1248)).toEqual(['1', '2', '4', '8']);
     expect(face(999_999)).toBe('999999');
   });
@@ -63,7 +75,7 @@ describe('viewFaces', () => {
   });
 
   it('shows a negative count as zero and an unknown one as dashes', () => {
-    expect(viewFaces(-5)).toEqual(['0', '0']);
+    expect(viewFaces(-5)).toEqual(['', '0']);
     expect(viewFaces(Number.NaN)).toEqual(['–', '–']);
     expect(viewFaces(Number.POSITIVE_INFINITY)).toEqual(['–', '–']);
   });

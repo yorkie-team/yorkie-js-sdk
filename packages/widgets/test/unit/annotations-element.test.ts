@@ -210,7 +210,7 @@ describe('<yorkie-annotations>', () => {
     setResolved(data, 'c', true);
     const node = mount({ 'rpc-addr': 'http://127.0.0.1:1' });
     await load(node, fakeDoc(data));
-    expect(faces(node)).toEqual(['0', '2']);
+    expect(faces(node)).toEqual(['', '2']);
     expect(sr(node)).toBe('2 open notes, 1 resolved.');
     expect(tool(node, 'annotate').disabled).toBe(false);
     expect(layerRoot().querySelectorAll('.marker')).toHaveLength(3);

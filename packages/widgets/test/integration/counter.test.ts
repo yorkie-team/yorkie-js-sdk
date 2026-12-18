@@ -80,7 +80,7 @@ describe('<yorkie-counter> against a server', () => {
       [...a.querySelectorAll('[data-count="views"] .flap')].map(
         (flap) => flap.textContent,
       ),
-    ).toEqual(['0', '1']);
+    ).toEqual(['', '1']);
 
     // A second counter with the same key on this page reads, not counts.
     const b = mount(key);
