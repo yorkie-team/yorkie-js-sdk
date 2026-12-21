@@ -295,8 +295,14 @@ export class CRDTCounter extends CRDTElement {
         'dedup counter requires actor',
       );
     }
+    // Only an integer delta of 1 counts, as in Go: a Double, even 1.0, is
+    // refused so that every replica skips the same operation.
     const val = v.getValue();
-    const isUnit = v.getType() === PrimitiveType.Long ? val === 1n : val === 1;
+    const type = v.getType();
+    const isUnit =
+      type === PrimitiveType.Long
+        ? val === 1n
+        : type === PrimitiveType.Integer && val === 1;
     if (!isUnit) {
       throw new YorkieError(
         Code.ErrInvalidArgument,

@@ -1280,6 +1280,23 @@ function fromCounterType(pbValueType: PbValueType): CounterType {
 }
 
 /**
+ * `fromIncreaseValue` converts the given Protobuf format to the delta of an
+ * increase operation. Unlike `fromElementSimple`, it keeps a whole-number
+ * Double such as 1.0 typed as Double, because a dedup counter refuses a
+ * Double delta and must skip it the same way Go does.
+ */
+function fromIncreaseValue(pbElementSimple: PbJSONElementSimple): CRDTElement {
+  if (pbElementSimple.type !== PbValueType.DOUBLE) {
+    return fromElementSimple(pbElementSimple);
+  }
+  return Primitive.of(
+    Primitive.valueFromBytes(PrimitiveType.Double, pbElementSimple.value),
+    fromTimeTicket(pbElementSimple.createdAt)!,
+    PrimitiveType.Double,
+  );
+}
+
+/**
  * `fromElementSimple` converts the given Protobuf format to model format.
  */
 function fromElementSimple(pbElementSimple: PbJSONElementSimple): CRDTElement {
@@ -1707,7 +1724,7 @@ export function fromOperation(pbOperation: PbOperation): Operation | undefined {
     const pbIncreaseOperation = pbOperation.body.value;
     return IncreaseOperation.create(
       fromTimeTicket(pbIncreaseOperation!.parentCreatedAt)!,
-      fromElementSimple(pbIncreaseOperation!.value!),
+      fromIncreaseValue(pbIncreaseOperation!.value!),
       fromTimeTicket(pbIncreaseOperation!.executedAt)!,
       pbIncreaseOperation!.actor || undefined,
     );

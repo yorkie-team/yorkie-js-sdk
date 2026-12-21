@@ -20,7 +20,10 @@ import {
   CounterType,
   CRDTCounter,
 } from '@yorkie-js/sdk/src/document/crdt/counter';
-import { Primitive } from '@yorkie-js/sdk/src/document/crdt/primitive';
+import {
+  Primitive,
+  PrimitiveType,
+} from '@yorkie-js/sdk/src/document/crdt/primitive';
 
 describe('Counter', function () {
   it('Can increase numeric data of Counter', function () {
@@ -143,4 +146,24 @@ it('Refuses a malformed HLL register payload without throwing', function () {
   );
   assert.isTrue(restored.restoreHLL(wellFormed));
   assert.equal(restored.getValue(), 1);
+});
+
+it('Refuses a Double delta on a dedup counter, even 1.0', function () {
+  const counter = CRDTCounter.create(
+    CounterType.IntDedup,
+    0,
+    InitialTimeTicket,
+  );
+  const doubleOne = Primitive.of(1, InitialTimeTicket, PrimitiveType.Double);
+  assert.equal(doubleOne.getType(), PrimitiveType.Double);
+  assert.equal(doubleOne.deepcopy().getType(), PrimitiveType.Double);
+  assert.throws(
+    () => counter.increaseDedup(doubleOne, 'actor-a'),
+    'dedup counter only supports increment by 1',
+  );
+  assert.equal(counter.getValue(), 0);
+
+  // An Integer 1 still counts.
+  counter.increaseDedup(Primitive.of(1, InitialTimeTicket), 'actor-a');
+  assert.equal(counter.getValue(), 1);
 });
