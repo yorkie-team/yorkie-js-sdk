@@ -26,6 +26,10 @@ pnpm verify:fast   # lint, licence headers, doc links, build, unit tests (~30s, 
 pnpm sdk test      # plus the integration suites, with the server above running
 ```
 
+## Language
+
+Write code comments, docs, commit messages, and PRs in English.
+
 ## Task Workflow
 
 1. **Plan** — write `docs/tasks/active/YYYYMMDD-<slug>-todo.md` before code;
