@@ -55,9 +55,19 @@ export class Primitive extends CRDTElement {
   private valueType: PrimitiveType;
   private value: PrimitiveValue;
 
-  constructor(value: PrimitiveValue, createdAt: TimeTicket) {
+  constructor(
+    value: PrimitiveValue,
+    createdAt: TimeTicket,
+    valueType?: PrimitiveType,
+  ) {
     super(createdAt);
     this.valueType = Primitive.getPrimitiveType(value)!;
+    // A whole-number Double, such as 1.0 from the wire, reads back as a plain
+    // JS number and would otherwise be typed Integer. Keep the Double type
+    // when the caller knows it, so type checks match the writer's.
+    if (valueType === PrimitiveType.Double && typeof value === 'number') {
+      this.valueType = PrimitiveType.Double;
+    }
     if (this.valueType === PrimitiveType.Long) {
       // Both the number path (promoted from out-of-int32 integers) and the
       // bigint path converge here. Reject magnitudes outside the int64 range
@@ -85,8 +95,12 @@ export class Primitive extends CRDTElement {
   /**
    * `of` creates a new instance of Primitive.
    */
-  public static of(value: PrimitiveValue, createdAt: TimeTicket): Primitive {
-    return new Primitive(value, createdAt);
+  public static of(
+    value: PrimitiveValue,
+    createdAt: TimeTicket,
+    valueType?: PrimitiveType,
+  ): Primitive {
+    return new Primitive(value, createdAt, valueType);
   }
 
   /**
@@ -222,7 +236,11 @@ export class Primitive extends CRDTElement {
    * `deepcopy` copies itself deeply.
    */
   public deepcopy(): Primitive {
-    const primitive = Primitive.of(this.value, this.getCreatedAt());
+    const primitive = Primitive.of(
+      this.value,
+      this.getCreatedAt(),
+      this.valueType,
+    );
     primitive.setMovedAt(this.getMovedAt());
     primitive.setRemovedAt(this.getRemovedAt());
     return primitive;

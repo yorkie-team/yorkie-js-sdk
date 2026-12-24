@@ -33,7 +33,10 @@ import { CRDTElement } from '@yorkie-js/sdk/src/document/crdt/element';
 import { CRDTObject } from '@yorkie-js/sdk/src/document/crdt/object';
 import { converter } from '@yorkie-js/sdk/src/api/converter';
 import { PresenceChangeType } from '@yorkie-js/sdk/src/document/presence/change';
-import { PresenceChange_ChangeType as PbPresenceChangeType } from '@yorkie-js/sdk/src/api/yorkie/v1/resources_pb';
+import {
+  PresenceChange_ChangeType as PbPresenceChangeType,
+  ValueType as PbValueType,
+} from '@yorkie-js/sdk/src/api/yorkie/v1/resources_pb';
 import { Code, YorkieError } from '@yorkie-js/sdk/src/util/error';
 
 type TestDoc = { uv?: DedupCounter; c?: Counter; k?: string };
@@ -184,6 +187,33 @@ describe('a remote change this SDK cannot apply', function () {
 
     const bad = remoteIncrease(doc, counterCreatedAt, 2, 'actor-a');
     assert.doesNotThrow(() => target.applyChange(bad, OpSource.Remote));
+    assert.equal(target.getRoot().uv!.getValue(), 0);
+  });
+
+  it('skips a dedup increase whose delta is a Double 1.0, as Go does', function () {
+    const { doc } = sourceWithCounter();
+    const target = new Document<TestDoc>('d');
+    target.applyChange(localChangesOf(doc)[0] as never, OpSource.Remote);
+
+    // Another SDK can send the unit delta as a Double. Go, iOS and Android
+    // refuse it for a dedup counter, so this SDK has to skip it too, or the
+    // replicas count a different number of actors.
+    doc.update((r) => {
+      r.uv!.add('actor-a');
+    });
+    const pbPack = converter.toChangePack(doc.createChangePack());
+    const body = pbPack.changes[1].operations[0].body;
+    if (body.case !== 'increase') {
+      assert.fail(`expected an increase operation, got ${body.case}`);
+    }
+    const pbValue = body.value.value!;
+    const doubleOne = new Uint8Array(8);
+    new DataView(doubleOne.buffer).setFloat64(0, 1.0, true);
+    pbValue.type = PbValueType.DOUBLE;
+    pbValue.value = doubleOne;
+
+    const change = converter.fromChangePack<never>(pbPack).getChanges()[1];
+    assert.doesNotThrow(() => target.applyChange(change, OpSource.Remote));
     assert.equal(target.getRoot().uv!.getValue(), 0);
   });
 
