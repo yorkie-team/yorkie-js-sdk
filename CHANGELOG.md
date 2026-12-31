@@ -26,6 +26,7 @@ and Yorkie JS SDK adheres to [Semantic Versioning](https://semver.org/spec/v2.0.
 - Keep applying changes when a client types in a `Tree` element that another client removed at the same time, by @hackerwins in https://github.com/yorkie-team/yorkie-js-sdk/pull/1607. The typed content was collected before its author had seen the removal, so the author's next edit beside it failed with `ErrChangeApplyFailed`.
 - Read split text pieces back linked by their IDs when loading a snapshot, so an undo that brings collected text back places it where it was, by @hackerwins in https://github.com/yorkie-team/yorkie-js-sdk/pull/1609.
 - Stop sending a removal for an object key that is already deleted, by @hackerwins in https://github.com/yorkie-team/yorkie-js-sdk/pull/1611. A peer that had collected the member failed on every later sync. Deleting a missing key no longer emits an event.
+- Check project limit errors before the generic `ResourceExhausted` retry by @Beehtrix in https://github.com/yorkie-team/yorkie-js-sdk/pull/1608. `ErrTooManyAttachments` is now classified as not retryable, as `isRetryableError` already did; `attach` never retried it.
 
 ## [v0.7.33] - 2026-12-14
 
